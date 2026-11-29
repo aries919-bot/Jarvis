@@ -16,8 +16,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -25,53 +27,50 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.cem.jarvis.R
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import retrofit2.http.GET
-import retrofit2.http.Path
-import retrofit2.http.Query
-
-/*
- * KURULUM
- * build.gradle:
- *   implementation("androidx.datastore:datastore-preferences:1.1.1")
- *   implementation("androidx.media3:media3-exoplayer:1.4.1")
- *   implementation("androidx.media3:media3-ui:1.4.1")
- *
- * (FilmDizi.kt içindeki gerekli değişiklikler yapıldı.)
- *
- * KULLANIM (FilmDizi.kt içinde):
- *   MediaRoot başına:      val lib: LibraryVM = viewModel()
- *   SearchScreen üstüne:   item { ContinueRow(lib) { detail = it.toItem() } }
- *                          item { FavoritesRow(lib) { detail = it.toItem() } }
- *   DetailScreen içine:    FavoriteButton(item, lib)  +  EpisodeList(item, lib)   (yalnızca dizilerde)
- *
- * NOT: TMDB hangi platformda izlediğini bilemez. "İzledim" işaretini sen dokunarak koyarsın.
- * Otomatik "kaldığın dakika" yalnızca kendi video bağlantını oynattığın ResumePlayer'da çalışır.
- */
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 // ---------- Modeller ----------
-data class TvInfo(val number_of_seasons: Int?)
+data class NextEpisodeInfo(
+    val episode_number: Int? = null,
+    val season_number: Int? = null,
+    val name: String? = null,
+    val air_date: String? = null
+)
+
+data class TvInfo(
+    val number_of_seasons: Int?,
+    val next_episode_to_air: NextEpisodeInfo? = null
+)
+
 data class Ep(val episode_number: Int, val name: String?, val runtime: Int?)
 data class Season(val episodes: List<Ep>?)
 
@@ -84,12 +83,17 @@ data class Entry(
     val updatedAt: Long = 0,
     val upNext: Boolean = false,                  // bölüm bitti, sıradaki bekliyor
     val dismissed: Boolean = false,               // "Devam et"ten kaldırıldı
-    val source: String? = null
+    val source: String? = null,
+    val watchlist: Boolean = false                // "İzlemek istediklerim"
 ) {
     val progress get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val hasProgress get() = updatedAt > 0
-    fun toItem() = Item(id, if (type == "movie") title else null, if (type == "tv") title else null,
-        null, poster, null, null, type, null, null, source = source)
+    fun toItem() = Item(
+        id,
+        if (type == "movie") title else null,
+        if (type == "tv") title else null,
+        null, poster, null, null, type, null, null, source = source
+    )
 }
 
 // ---------- Depolama ----------
@@ -104,12 +108,16 @@ class LibraryVM(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            ds.data.map { p -> gson.fromJson<List<Entry>>(p[KEY] ?: "[]", listType) ?: emptyList() }
-                .collect { entries = it }
+            ds.data.map { p ->
+                runCatching { gson.fromJson<List<Entry>>(p[KEY] ?: "[]", listType) ?: emptyList() }
+                    .getOrDefault(emptyList())
+            }.collect { entries = it }
         }
     }
 
     val favorites get() = entries.filter { it.favorite }
+    val watchlistItems get() = entries.filter { it.watchlist }
+
     // %90 altı = yarım kalan, bitirilen diziler = "Sıradaki bölüm"
     val continueWatching get() = entries
         .filter { !it.dismissed && ((it.hasProgress && it.progress < 0.9f) || it.upNext) }
@@ -120,6 +128,7 @@ class LibraryVM(app: Application) : AndroidViewModel(app) {
         entries = list
         viewModelScope.launch { ds.edit { it[KEY] = gson.toJson(list) } }
     }
+
     fun get(id: Int) = entries.firstOrNull { it.id == id }
 
     private fun update(item: Item, change: (Entry) -> Entry) {
@@ -137,6 +146,8 @@ class LibraryVM(app: Application) : AndroidViewModel(app) {
 
     fun toggleFavorite(item: Item) = update(item) { it.copy(favorite = !it.favorite) }
 
+    fun toggleWatchlist(item: Item) = update(item) { it.copy(watchlist = !it.watchlist) }
+
     fun toggleWatched(item: Item, s: Int, e: Int) = update(item) {
         val tag = "s${s}e$e"; val w = it.watched.orEmpty()
         it.copy(watched = if (tag in w) w - tag else w + tag, season = s, episode = e)
@@ -150,20 +161,55 @@ class LibraryVM(app: Application) : AndroidViewModel(app) {
             done && it.type == "tv" -> it.copy(
                 watched = (it.watched.orEmpty() + "s${s}e$e").distinct(),
                 season = s, episode = e + 1, positionMs = 0, durationMs = 0,
-                upNext = true, dismissed = false, updatedAt = now)
+                upNext = true, dismissed = false, updatedAt = now
+            )
             done -> it.copy(positionMs = 0, durationMs = 0, updatedAt = 0, upNext = false)
-            else -> it.copy(season = s, episode = e, positionMs = pos, durationMs = dur,
-                upNext = false, dismissed = false, updatedAt = now)
+            else -> it.copy(
+                season = s, episode = e, positionMs = pos, durationMs = dur,
+                upNext = false, dismissed = false, updatedAt = now
+            )
         }
     }
 }
 
-// ---------- Favori butonu ----------
+// ---------- Favori ve İzleme Listesi butonları ----------
 @Composable
 fun FavoriteButton(item: Item, lib: LibraryVM) {
     val fav = lib.get(item.id)?.favorite == true
-    OutlinedButton(onClick = { lib.toggleFavorite(item) }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (fav) "★ Favorilerde" else "☆ Favorilere ekle")
+    OutlinedButton(
+        onClick = { lib.toggleFavorite(item) },
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Ap.AccentText),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Ap.Line)
+    ) {
+        Icon(
+            painterResource(if (fav) R.drawable.ic_star_filled else R.drawable.ic_star_outline),
+            contentDescription = null,
+            tint = Ap.AccentText,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(if (fav) "Favorilerde" else "Favorilere ekle", color = Ap.AccentText)
+    }
+}
+
+@Composable
+fun WatchlistButton(item: Item, lib: LibraryVM) {
+    val inWatchlist = lib.get(item.id)?.watchlist == true
+    OutlinedButton(
+        onClick = { lib.toggleWatchlist(item) },
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Ap.AccentText),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Ap.Line)
+    ) {
+        Icon(
+            painterResource(if (inWatchlist) R.drawable.ic_bookmark else R.drawable.ic_bookmark_outline),
+            contentDescription = null,
+            tint = Ap.AccentText,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(if (inWatchlist) "İzleme listemde" else "İzlemek istediklerime ekle", color = Ap.AccentText)
     }
 }
 
@@ -173,22 +219,54 @@ fun ContinueRow(lib: LibraryVM, onOpen: (Entry) -> Unit) {
     val list = lib.continueWatching
     if (list.isEmpty()) return
     Column(Modifier.padding(top = 16.dp)) {
-        Text("Devam et", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Text("Devam et", color = Ap.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list) { e ->
                 Column(Modifier.width(120.dp).clickable { onOpen(e) }) {
                     Box {
-                        AsyncImage(webImg(e.poster), e.title, Modifier.size(120.dp, 170.dp).clip(RoundedCornerShape(12.dp)))
-                        Text("✕", color = Color.White, fontSize = 14.sp,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                .background(Color(0x99000000), RoundedCornerShape(50)).clickable { lib.dismiss(e.id) }
-                                .padding(horizontal = 7.dp, vertical = 2.dp))
+                        AsyncImage(webImg(e.poster), e.title, Modifier.size(120.dp, 170.dp).clip(RoundedCornerShape(12.dp)).background(Ap.Raised))
+                        IconButton(
+                            onClick = { lib.dismiss(e.id) },
+                            modifier = Modifier.align(Alignment.TopEnd).defaultMinSize(48.dp, 48.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(26.dp).background(Color(0xAA000000), RoundedCornerShape(50)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(painterResource(R.drawable.ic_jclose), contentDescription = "Listeden kaldır", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
                     }
-                    if (!e.upNext) LinearProgressIndicator(progress = { e.progress }, Modifier.fillMaxWidth().padding(top = 6.dp))
-                    Text(e.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!e.upNext) LinearProgressIndicator(
+                        progress = { e.progress },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        color = Ap.Accent,
+                        trackColor = Ap.Raised
+                    )
+                    Text(e.title, color = Ap.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val ep = if (e.type == "tv") "Sezon ${e.season} · Bölüm ${e.episode}" else ""
-                    Text(if (e.upNext) "Sıradaki: $ep" else listOf(ep, fmtRemaining(e.durationMs - e.positionMs)).filter { it.isNotEmpty() }.joinToString(" · "),
-                        color = Ap.Muted, fontSize = 11.sp, maxLines = 2)
+                    Text(
+                        if (e.upNext) "Sıradaki: $ep" else listOf(ep, fmtRemaining(e.durationMs - e.positionMs)).filter { it.isNotEmpty() }.joinToString(" · "),
+                        color = Ap.Muted, fontSize = 11.sp, maxLines = 2
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------- İzlemek İstediklerim ----------
+@Composable
+fun WatchlistRow(lib: LibraryVM, onOpen: (Entry) -> Unit) {
+    val list = lib.watchlistItems
+    if (list.isEmpty()) return
+    Column(Modifier.padding(top = 16.dp)) {
+        Text("İzlemek istediklerim", color = Ap.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(list) { e ->
+                Column(Modifier.width(100.dp).clickable { onOpen(e) }) {
+                    AsyncImage(webImg(e.poster), e.title, Modifier.size(100.dp, 145.dp).clip(RoundedCornerShape(12.dp)).background(Ap.Raised))
+                    Text(e.title, color = Ap.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -201,79 +279,103 @@ fun FavoritesRow(lib: LibraryVM, onOpen: (Entry) -> Unit) {
     val list = lib.favorites
     if (list.isEmpty()) return
     Column(Modifier.padding(top = 16.dp)) {
-        Text("Favorilerim", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Text("Favorilerim", color = Ap.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list) { e ->
                 Column(Modifier.width(100.dp).clickable { onOpen(e) }) {
-                    AsyncImage(webImg(e.poster), e.title, Modifier.size(100.dp, 145.dp).clip(RoundedCornerShape(12.dp)))
-                    Text(e.title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    AsyncImage(webImg(e.poster), e.title, Modifier.size(100.dp, 145.dp).clip(RoundedCornerShape(12.dp)).background(Ap.Raised))
+                    Text(e.title, color = Ap.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
     }
 }
 
-// ---------- Bölüm listesi + oynatma ve izleme işareti ----------
+// ---------- Bölüm listesi (TMDB) ve izleme işareti ----------
 @Composable
 fun EpisodeList(
     item: Item,
     lib: LibraryVM,
-    onPlay: (season: Int, episode: Int, totalEpisodes: Int) -> Unit
+    onPlay: ((season: Int, episode: Int, totalEpisodes: Int) -> Unit)? = null
 ) {
-    var seasons by remember(item.id, item.source) { mutableIntStateOf(1) }
-    var season by remember(item.id, item.source) { mutableIntStateOf(lib.get(item.id)?.season ?: 1) }
-    var eps by remember(item.id, item.source, season) { mutableStateOf<List<Ep>>(emptyList()) }
-    LaunchedEffect(item.id, item.source) {
+    var seasons by remember(item.id) { mutableIntStateOf(1) }
+    var season by remember(item.id) { mutableIntStateOf(lib.get(item.id)?.season ?: 1) }
+    var eps by remember(item.id, season) { mutableStateOf<List<Ep>>(emptyList()) }
+    var loadError by remember(item.id, season) { mutableStateOf(false) }
+
+    LaunchedEffect(item.id) {
+        if (!hasTmdbToken()) return@LaunchedEffect
         runCatching {
-            seasons = if (item.source == "tvmaze") tvmazeSeasonCount(item.id)
-                else api.tvInfo(item.id).number_of_seasons ?: 1
+            seasons = (api.tvInfo(item.id).number_of_seasons ?: 1).coerceAtLeast(1)
         }
     }
-    LaunchedEffect(item.id, season, item.source) {
+    LaunchedEffect(item.id, season) {
+        if (!hasTmdbToken()) return@LaunchedEffect
+        loadError = false
         runCatching {
-            eps = if (item.source == "tvmaze") tvmazeEpisodesForSeason(item.id, season)
-                else api.season(item.id, season).episodes.orEmpty()
+            eps = api.season(item.id, season).episodes.orEmpty()
+        }.onFailure {
+            eps = emptyList()
+            loadError = true
         }
     }
     val watched = lib.get(item.id)?.watched.orEmpty()
-    // Identical runtimes across every episode can be a generic show default; do not show them as episode data.
     val distinctEpisodeRuntimes = eps.mapNotNull { it.runtime?.takeIf { runtime -> runtime > 0 } }.distinct()
     val showEpisodeRuntime = distinctEpisodeRuntimes.size > 1
 
     Column {
-        Text("Bölümler", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
+        Text("Bölümler", color = Ap.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items((1..seasons).toList()) { s ->
                 FilterChip(selected = s == season, onClick = { season = s }, label = { Text("Sezon $s") })
             }
         }
         if (eps.isEmpty()) {
-            Text("Bu sezonun bölüm bilgileri yüklenemedi.", color = Ap.Muted, fontSize = 13.sp,
-                modifier = Modifier.padding(vertical = 12.dp))
+            Text(
+                if (loadError) "Bu sezonun bölüm bilgileri yüklenemedi." else "Bölüm bilgisi bulunamadı.",
+                color = Ap.Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp)
+            )
         }
         eps.forEach { ep ->
             val done = "s${season}e${ep.episode_number}" in watched
             Row(
                 Modifier.fillMaxWidth()
-                    .clickable { onPlay(season, ep.episode_number, eps.size) }
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable {
+                        if (onPlay != null) onPlay(season, ep.episode_number, eps.size)
+                        else lib.toggleWatched(item, season, ep.episode_number)
+                    }
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
-                    .background(if (done) Color(0xFF3A7D5C) else Ap.Raised), Alignment.Center) {
-                    Text(if (done) "✓" else "${ep.episode_number}", color = Color.White)
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (done) Ap.GreenFill else Ap.Raised),
+                    Alignment.Center
+                ) {
+                    if (done) {
+                        Icon(painterResource(R.drawable.ic_check), contentDescription = "İzlendi", tint = Ap.OnAccent, modifier = Modifier.size(18.dp))
+                    } else {
+                        Text("${ep.episode_number}", color = Ap.Text)
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(ep.name ?: "Bölüm ${ep.episode_number}", color = Color.White,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(ep.name ?: "Bölüm ${ep.episode_number}", color = Ap.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (showEpisodeRuntime) ep.runtime?.takeIf { it > 0 }?.let {
                         Text("$it dk", color = Ap.Muted, fontSize = 12.sp)
                     }
-                    Text("Oynatmak için dokun", color = Ap.Accent, fontSize = 11.sp)
                 }
-                TextButton(onClick = { lib.toggleWatched(item, season, ep.episode_number) }) {
-                    Text(if (done) "İzlendi ✓" else "İşaretle", fontSize = 12.sp)
+                TextButton(
+                    onClick = { lib.toggleWatched(item, season, ep.episode_number) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Ap.AccentText)
+                ) {
+                    if (done) {
+                        Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = Ap.AccentText, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(if (done) "İzlendi" else "İşaretle", fontSize = 12.sp, color = Ap.AccentText)
                 }
             }
         }
@@ -286,6 +388,7 @@ fun fmtTime(ms: Long): String {
     val t = ms / 1000; val h = t / 3600; val m = (t % 3600) / 60; val sec = t % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
 }
+
 /** "1 sa 12 dk kaldı", "53 dk kaldı", "1 dk'dan az kaldı" */
 fun fmtRemaining(ms: Long): String {
     val min = (ms / 60000).coerceAtLeast(0)
@@ -296,7 +399,8 @@ fun fmtRemaining(ms: Long): String {
     }
 }
 
-// ---------- Kaldığın yerden oynatan oynatıcı (kendi bağlantın: mp4 / m3u8) ----------
+// ---------- Kaldığın yerden oynatan oynatıcı ----------
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun ResumePlayer(
     url: String, item: Item, season: Int, episode: Int, lib: LibraryVM,
@@ -309,7 +413,6 @@ fun ResumePlayer(
 ) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    // İlk 30 sn içinde kalındıysa baştan başlar; aksi halde 5 sn geriden devam eder.
     val saved = remember(item.id, season, episode) {
         lib.get(item.id)?.takeIf { it.season == season && it.episode == episode && it.positionMs > 30_000 && it.progress < 0.9f }
     }
@@ -317,12 +420,28 @@ fun ResumePlayer(
     var ended by remember(item.id, season, episode) { mutableStateOf(false) }
     var videoSize by remember { mutableStateOf("Büyük") }
 
+    val detectedServerMime = remember(url, requestHeaders, mimeType) { AtomicReference<String?>(null) }
+    var retriedWithServerMime by remember(url, requestHeaders, mimeType) { mutableStateOf(false) }
+    var currentAttemptMime by remember(url, requestHeaders, mimeType) {
+        mutableStateOf(StreamResolver.resolveStreamMimeType(url, mimeType))
+    }
+
     val player = remember(url, requestHeaders, mimeType) {
+        val normalizedHeaders = StreamResolver.normalizeMediaRequestHeaders(requestHeaders)
+        val userAgent = normalizedHeaders.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+            ?.value
+            ?: "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(requestHeaders)
-        val dataSourceFactory = DefaultDataSource.Factory(ctx, httpFactory)
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(15_000)
+            .setUserAgent(userAgent)
+            .setDefaultRequestProperties(normalizedHeaders)
+        val guardedHttpFactory = ValidatingHttpDataSourceFactory(httpFactory, detectedServerMime)
+        val dataSourceFactory = DefaultDataSource.Factory(ctx, guardedHttpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val initialMime = StreamResolver.resolveStreamMimeType(url, mimeType)
         ExoPlayer.Builder(ctx)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(
@@ -336,7 +455,7 @@ fun ResumePlayer(
             .build()
             .apply {
                 val mediaItem = MediaItem.Builder().setUri(url).apply {
-                    mimeType?.takeIf { it.isNotBlank() }?.let { setMimeType(it) }
+                    initialMime?.takeIf { it.isNotBlank() }?.let { setMimeType(it) }
                 }.build()
                 setMediaItem(mediaItem)
                 prepare()
@@ -362,20 +481,37 @@ fun ResumePlayer(
             delay(1000)
         }
     }
-    LaunchedEffect(player) { while (true) { delay(5000); save() } }          // 5 sn'de bir
+    LaunchedEffect(player) { while (true) { delay(5000); save() } }
     LaunchedEffect(banner) { if (banner) { delay(6000); banner = false } }
 
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) { ended = true; save() } }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val isUnrecognized = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.cause is UnrecognizedInputFormatException
+                val serverMime = detectedServerMime.get()
+                if (isUnrecognized && !retriedWithServerMime && !serverMime.isNullOrBlank() && serverMime != currentAttemptMime) {
+                    retriedWithServerMime = true
+                    currentAttemptMime = serverMime
+                    val retryItem = MediaItem.Builder().setUri(url).setMimeType(serverMime).build()
+                    player.setMediaItem(retryItem)
+                    player.prepare()
+                    if (saved != null) player.seekTo((saved.positionMs - 5000).coerceAtLeast(0))
+                    player.playWhenReady = true
+                    return
+                }
                 val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("video kaynağı")
-                val kind = mimeType ?: "Tür otomatik"
-                android.widget.Toast.makeText(ctx, "Oynatma başarısız: " + error.errorCodeName + "\n" + host + "\n" + kind, android.widget.Toast.LENGTH_LONG).show()
+                val msg = if (isUnrecognized || error.cause is HttpDataSource.InvalidContentTypeException) {
+                    "Bu akış biçimi oynatılamadı ($host); sıradaki kaynak deneniyor."
+                } else {
+                    "Oynatma başarısız: ${error.errorCodeName} ($host)"
+                }
+                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
                 onPlaybackError(error)
             }
         }
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_PAUSE) save() }   // uygulama arka plana gidince
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_PAUSE) save() }
         player.addListener(l); owner.lifecycle.addObserver(obs)
         onDispose { save(); owner.lifecycle.removeObserver(obs); player.removeListener(l); player.release() }
     }
@@ -409,21 +545,22 @@ fun ResumePlayer(
         ) {
             Text("Kaldığın yerden devam: ${fmtTime(saved.positionMs)}", color = Color.White, fontSize = 13.sp)
             Spacer(Modifier.width(12.dp))
-            TextButton(onClick = { player.seekTo(0); banner = false }) { Text("Baştan başla") }
+            TextButton(
+                onClick = { player.seekTo(0); banner = false },
+                colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+            ) { Text("Baştan başla") }
         }
-        if (ended && hasNext) Button(onClick = onNext, modifier = Modifier.align(Alignment.Center)) { Text("Sonraki bölüm ▸") }
+        if (ended && hasNext) {
+            Button(onClick = onNext, modifier = Modifier.align(Alignment.Center).defaultMinSize(minHeight = 48.dp)) {
+                Text("Sonraki bölüm")
+                Spacer(Modifier.width(4.dp))
+                Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }
 
 // ---------- Aries ana sayfası: tek dokunuşla "Kaldığın yerden devam et" kartı ----------
-/*
- * Ana sayfada FilmDiziCard'ın hemen altına:
- *     val lib: LibraryVM = viewModel()
- *     FilmDiziCard { ekran = "film" }
- *     Spacer(Modifier.height(10.dp))
- *     HomeContinueCard(lib) { entry -> ekran = "film"; /* istersen doğrudan oynatıcıyı aç: entry.toItem(), entry.season, entry.episode */ }
- * Devam edilecek bir şey yoksa kart hiç görünmez.
- */
 @Composable
 fun HomeContinueCard(lib: LibraryVM, onResume: (Entry) -> Unit) {
     val e = lib.continueWatching.firstOrNull() ?: return
@@ -436,15 +573,90 @@ fun HomeContinueCard(lib: LibraryVM, onResume: (Entry) -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("Kaldığın yerden devam et", color = Ap.Muted, fontSize = 11.sp)
-            Text(e.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(e.title, color = Ap.Text, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val ep = if (e.type == "tv") "Sezon ${e.season} · Bölüm ${e.episode}" else ""
             Text(
                 if (e.upNext) "Sıradaki: $ep"
                 else listOf(ep, fmtRemaining(e.durationMs - e.positionMs)).filter { it.isNotEmpty() }.joinToString(" · "),
                 color = Ap.Muted, fontSize = 12.sp
             )
-            if (!e.upNext) LinearProgressIndicator(progress = { e.progress }, Modifier.fillMaxWidth().padding(top = 6.dp))
+            if (!e.upNext) LinearProgressIndicator(
+                progress = { e.progress },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                color = Ap.Accent,
+                trackColor = Ap.Raised
+            )
         }
-        Text("▶", color = Ap.Accent, fontSize = 24.sp, modifier = Modifier.padding(start = 10.dp))
+        Icon(
+            painterResource(R.drawable.ic_play),
+            contentDescription = "Devam et",
+            tint = Ap.AccentText,
+            modifier = Modifier.padding(start = 10.dp).size(24.dp)
+        )
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class ValidatingHttpDataSourceFactory(
+    private val upstream: HttpDataSource.Factory,
+    private val detectedMimeRef: AtomicReference<String?>
+) : DataSource.Factory {
+    override fun createDataSource(): DataSource = ValidatingHttpDataSource(upstream.createDataSource(), detectedMimeRef)
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class ValidatingHttpDataSource(
+    private val upstream: HttpDataSource,
+    private val detectedMimeRef: AtomicReference<String?>
+) : DataSource {
+    private var currentUri: String = ""
+    private var checkedHead = false
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        upstream.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        currentUri = dataSpec.uri.toString()
+        checkedHead = dataSpec.position > 0L
+        val length = upstream.open(dataSpec)
+        val contentType = upstream.responseHeaders.entries
+            .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+            ?.value?.firstOrNull()
+        if (StreamResolver.isNonMediaContentType(contentType)) {
+            runCatching { upstream.close() }
+            throw HttpDataSource.InvalidContentTypeException(contentType.orEmpty(), dataSpec)
+        }
+        StreamResolver.resolveStreamMimeType(currentUri, contentType)?.let { resolved ->
+            detectedMimeRef.compareAndSet(null, resolved)
+        }
+        return length
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val count = upstream.read(buffer, offset, length)
+        if (!checkedHead && count > 0) {
+            checkedHead = true
+            val head = String(buffer, offset, minOf(count, 96), Charsets.UTF_8)
+                .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            val lower = head.lowercase(Locale.ROOT)
+            when {
+                head.startsWith("#EXTM3U") ->
+                    detectedMimeRef.compareAndSet(null, androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                lower.startsWith("<mpd") || lower.contains("<mpd ") ->
+                    detectedMimeRef.compareAndSet(null, androidx.media3.common.MimeTypes.APPLICATION_MPD)
+                lower.startsWith("<!doctype html") || lower.startsWith("<html") ->
+                    throw IOException("Sunucu video yerine HTML sayfası döndürdü.")
+            }
+        }
+        return count
+    }
+
+    override fun getUri(): Uri? = upstream.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    override fun close() {
+        upstream.close()
     }
 }
