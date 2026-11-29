@@ -42,6 +42,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.View
 import android.widget.*
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -52,6 +55,17 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
+    companion object {
+        const val EXTRA_OPEN_PAGE = "open_page"
+        const val EXTRA_SETTINGS_SECTION = "settings_section"
+        const val SECTION_API_KEYS = "api_keys"
+        const val PAGE_HOME = 0
+        const val PAGE_VOICE = 1
+        const val PAGE_ASSIST = 2
+        const val PAGE_FILES = 3
+        const val PAGE_SETTINGS = 4
+        const val PAGE_FAVORITES = 5
+    }
 
     private lateinit var store: Store
     private var tts: TextToSpeech? = null
@@ -68,12 +82,18 @@ class MainActivity : Activity() {
     private var manualSession = false // DÜZELTİLDİ
     private var thinkingView: View? = null
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = java.util.concurrent.Executors.newFixedThreadPool(3)
+    private val stockExecutor = java.util.concurrent.Executors.newFixedThreadPool(4)
     private val tr = Locale("tr", "TR")
     private val pages = ArrayList<View>()
-    private val navBtns = ArrayList<Button>()
     private val micBtns = ArrayList<Button>()
     private val toggleBtns = HashMap<String, Button>()
+    private val settingSwitches = HashMap<String, Switch>()
     private val keyFields = HashMap<String, EditText>()
+    private var settingsScrollView: ScrollView? = null
+    private var apiKeysSectionView: View? = null
+    private var stockMissingContainer: LinearLayout? = null
+    private var stockReadyContainer: LinearLayout? = null
     private val NO_NET = "İnternet yok. Bu özellik internet gerektiriyor; yerel komutlar çalışıyor."
 
     private val PICK_FILE_REQUEST = 1001
@@ -115,14 +135,33 @@ Kalıpla yapılabilen bir istek varsa command'ı doldur, reply'ı boş bırak. A
 Aries telefonda çalışır. Sohbetler telefonda, hafıza hem telefonda hem Aries Bulut'ta saklanır. Hafıza komutları: hatırla: x (sormadan kaydeder), notlarım, notlarda ara: x, unut: x, unut hepsi, profilim: x. Kart, şifre, kimlik kaydedilmez. gizli: ile başlayan mesaj buluta kaydedilmez.
 İnternetsiz: saat, tarih, batarya, depolama, alarm, zamanlayıcı, hatırlatmalar, takvim etkinliği, arama (onaylı), WhatsApp ve SMS taslağı, müzik ve ses, uygulama açma, ayar sayfaları, fener, kamera, hesap makinesi, yol tarifi, görevler, hafıza, dosya yönetimi.
 İnternetle: yapay zekâ sohbeti, internet araştırması (kaynaklı), çeviri, haber, borsa.
+Film ve Dizi verileri: Bu ürün TMDB API'sini kullanır ancak TMDB tarafından onaylanmamış veya sertifikalandırılmıştır.
 Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uykudan uyandırması işletim sistemi tarafından kısıtlanmıştır.
 """.trimIndent()
 
+    private var currentPageIdx = 0
+    private var lastAppliedThemeSig = ""
+    private val themeListener: () -> Unit = {
+        runUiAlive {
+            val sig = themeSignature()
+            if (sig != lastAppliedThemeSig) applyThemeLive()
+        }
+    }
+
+    private fun themeSignature(): String {
+        val t = ThemeManager.current
+        return "${t.resolvedMode.id}:${t.accentChoice.id}:${t.fontScale.id}:${t.followSystem}"
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        ThemeManager.init(this)
+        com.cem.jarvis.media.TmdbAuth.refresh(this)
+        ThemeManager.syncSystemBars(window)
 
         Thread.setDefaultUncaughtExceptionHandler { _, e ->
             val crash = sanitizeCrashStackTrace(android.util.Log.getStackTraceString(e))
+            @Suppress("ApplySharedPref")
             getSharedPreferences("j", MODE_PRIVATE).edit()
                 .putString("crash", crash.take(2000)).commit()
             android.os.Process.killProcess(android.os.Process.myPid())
@@ -134,41 +173,55 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }
 
         store = Store(this)
+        ThemeManager.addListener(themeListener)
         buildUi()
+        lastAppliedThemeSig = themeSignature()
         val currentConv = store.current()
         val startupConv = if (store.flag("yeniAcilis", false) && currentConv.msgs.isNotEmpty()) {
             store.newConv().also { store.setCurrent(it) }
         } else currentConv
         renderConv(startupConv)
-        showPage(0)
+        val requestedPage = intent?.getIntExtra(EXTRA_OPEN_PAGE, PAGE_HOME)?.coerceIn(0, pages.lastIndex) ?: PAGE_HOME
+        val requestedSection = intent?.getStringExtra(EXTRA_SETTINGS_SECTION)
+        showPage(requestedPage)
+        if (requestedPage == PAGE_SETTINGS && requestedSection == SECTION_API_KEYS) {
+            scrollSettingsToApiKeys()
+        }
         setOrb(0)
 
         tts = TextToSpeech(this) { status -> onTtsInit(status) }
         val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.CALL_PHONE,
             Manifest.permission.READ_CONTACTS
         )
         if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
         requestPermissions(perms.toTypedArray(), 1)
 
-        Reminders.restoreAll(this)
         AriesNotifService.gizliSay = { t -> runOnUiThread { sayGizli(t) } }
         refreshStatus()
-        refreshTasks()
-        refreshReminders()
-        refreshDevice()
-        sayGizli(greeting())
+        ioExecutor.execute { Reminders.restoreAll(applicationContext) }
+        if (requestedPage == PAGE_HOME) sayGizli(greeting())
     }
 
     override fun onResume() {
         super.onResume()
         try { if (AriesNotifService.instance == null) android.service.notification.NotificationListenerService.requestRebind(android.content.ComponentName(this, AriesNotifService::class.java)) } catch (e: Exception) {}
         if (!::store.isInitialized) return
+        ThemeManager.reload(this)
+        ThemeManager.syncSystemBars(window)
         refreshStatus()
         refreshTasks()
         refreshReminders()
+        refreshAssistStockSection()
         if (store.flag("heyJarvis", false) && hasMic()) listen()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::store.isInitialized) {
+            ThemeManager.reload(this)
+            ThemeManager.syncSystemBars(window)
+        }
     }
 
     override fun onPause() {
@@ -183,12 +236,16 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     }
 
     override fun onDestroy() {
+        ThemeManager.removeListener(themeListener)
         uiHandler.removeCallbacksAndMessages(null)
+        ioExecutor.shutdownNow()
+        stockExecutor.shutdownNow()
         rec?.destroy()
         tts?.shutdown()
         super.onDestroy()
     }
 
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (chatOpen && kbOpen()) { hideKeyboard(); return }
         if (::sidePanel.isInitialized && sidePanel.visibility == View.VISIBLE) {
@@ -210,8 +267,15 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         return CrashTraceSanitizer.sanitizeCrashStackTrace(stackTrace)
     }
 
+    private inline fun runUiAlive(crossinline block: () -> Unit) {
+        if (isFinishing || isDestroyed) return
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) block()
+        }
+    }
+
     private fun showCrash(msg: String) {
-        getSharedPreferences("j", MODE_PRIVATE).edit().remove("crash").commit()
+        getSharedPreferences("j", MODE_PRIVATE).edit().remove("crash").apply()
         val sv = ScrollView(this)
         sv.setBackgroundColor(Color.BLACK)
         val tv = TextView(this)
@@ -241,7 +305,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     private lateinit var scrim: View
     private lateinit var sidePanel: LinearLayout
     private lateinit var sideList: LinearLayout
+    private lateinit var backdropView: UltraBackdropView
+    private lateinit var mainContentView: LinearLayout
     private lateinit var taskBox: LinearLayout
+    private lateinit var factsBox: LinearLayout
     private lateinit var assistInput: EditText
     private lateinit var reminderBox: TextView
     private lateinit var deviceView: TextView
@@ -260,49 +327,146 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     private val ORB_DP = 300
     private val ORB_MIN = 0.18f
 
-    private fun buildUi() {
-        val root = FrameLayout(this)
-        root.setBackgroundColor(Color.parseColor(Pal.BG))
+    private fun applyThemeLive() {
+        if (!::store.isInitialized) return
+        ThemeManager.syncSystemBars(window)
+        val savedPage = currentPageIdx
+        val wasChat = chatOpen
+        val wasSide = ::sidePanel.isInitialized && sidePanel.visibility == View.VISIBLE
+        val draft = if (::composer.isInitialized) composer.text?.toString().orEmpty() else ""
+        val savedTest = if (::testOut.isInitialized) testOut.text?.toString().orEmpty() else ""
+        val savedNews = if (::newsView.isInitialized) newsView.text?.toString().orEmpty() else ""
+        val savedStock = if (::stockView.isInitialized) stockView.text?.toString().orEmpty() else ""
 
-        val main = Ui.column(this)
-        main.setPadding(dp(18), dp(40), dp(18), dp(10))
+        chatOpen = false
+        pages.clear()
+        micBtns.clear()
+        toggleBtns.clear()
+        settingSwitches.clear()
+        keyFields.clear()
+
+        buildUi()
+        lastAppliedThemeSig = themeSignature()
+        renderConv(store.current())
+        showPage(savedPage)
+        if (wasChat) openChat()
+        if (draft.isNotEmpty() && ::composer.isInitialized) {
+            composer.setText(draft)
+            composer.setSelection(draft.length)
+        }
+        setOrb(orbState)
+        if (::testOut.isInitialized && savedTest.isNotBlank()) testOut.text = savedTest
+        if (::newsView.isInitialized && savedNews.isNotBlank()) newsView.text = savedNews
+        if (::stockView.isInitialized && savedStock.isNotBlank()) stockView.text = savedStock
+        refreshStatus()
+        refreshTasks()
+        refreshReminders()
+        refreshDevice()
+        loadInternalFileList()
+        refreshToggles()
+        if (wasSide) openSide()
+    }
+
+    private fun buildUi() {
+        val t = ThemeManager.current
+        val root = FrameLayout(this)
+        root.setBackgroundColor(t.bg)
+        backdropView = UltraBackdropView(this)
+        root.addView(backdropView, FrameLayout.LayoutParams(-1, -1))
+
+        mainContentView = Ui.column(this)
+        mainContentView.setPadding(dp(18), dp(16), dp(18), dp(10))
         val frame = FrameLayout(this)
         pages.add(buildHome())
         pages.add(buildVoice())
         pages.add(buildAssist())
         pages.add(buildFilesPage())
         pages.add(buildSettings())
+        pages.add(buildFavoritesPage())
         for (p in pages) frame.addView(p, FrameLayout.LayoutParams(-1, -1))
-        main.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        mainContentView.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        root.addView(main, FrameLayout.LayoutParams(-1, -1))
+        root.addView(mainContentView, FrameLayout.LayoutParams(-1, -1))
 
         scrim = View(this)
-        scrim.setBackgroundColor(Color.parseColor("#AA000000"))
+        scrim.setBackgroundColor(t.scrim)
         scrim.visibility = View.GONE
         scrim.setOnClickListener { closeSide() }
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
 
         sidePanel = buildSidebar()
         sidePanel.visibility = View.GONE
-        val w = resources.displayMetrics.widthPixels * 8 / 10
+        val w = minOf((resources.displayMetrics.widthPixels * 0.82f).toInt(), dp(340))
         root.addView(sidePanel, FrameLayout.LayoutParams(w, -1))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            mainContentView.setPadding(
+                dp(18) + bars.left,
+                maxOf(dp(12), bars.top + dp(8)),
+                dp(18) + bars.right,
+                maxOf(dp(10), maxOf(bars.bottom, ime.bottom) + dp(8))
+            )
+            sidePanel.setPadding(
+                dp(18) + bars.left,
+                maxOf(dp(16), bars.top + dp(12)),
+                dp(18),
+                maxOf(dp(18), bars.bottom + dp(12))
+            )
+            insets
+        }
         setContentView(root)
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun showPage(i: Int) {
+        currentPageIdx = i
         for (k in pages.indices) {
-            pages[k].visibility = if (k == i) View.VISIBLE else View.GONE
-            if (k < navBtns.size) navBtns[k].setTextColor(Color.parseColor(if (k == i) Pal.WHITE else Pal.MUTED))
+            val show = k == i
+            if (show && pages[k].visibility != View.VISIBLE && ThemeManager.shouldAnimate(this)) {
+                pages[k].alpha = 0f
+                pages[k].visibility = View.VISIBLE
+                pages[k].animate().alpha(1f).setDuration(180L).start()
+            } else {
+                pages[k].visibility = if (show) View.VISIBLE else View.GONE
+            }
         }
         if (i == 0) refreshStatus()
-        if (i == 2) {
+        if (i == PAGE_ASSIST) {
             refreshTasks()
             refreshReminders()
             refreshDevice()
+            refreshAssistStockSection()
         }
-        if (i == 3) loadInternalFileList()
-        if (i == 4) refreshToggles()
+        if (i == PAGE_FILES) loadInternalFileList()
+        if (i == PAGE_SETTINGS) refreshToggles()
+        if (i == PAGE_FAVORITES && ::factsBox.isInitialized) renderFacts(factsBox)
+    }
+
+    private fun openSettingsApiKeys() {
+        closeSide()
+        closeChat()
+        showPage(PAGE_SETTINGS)
+        scrollSettingsToApiKeys()
+    }
+
+    private fun scrollSettingsToApiKeys() {
+        val sv = settingsScrollView ?: return
+        val target = apiKeysSectionView ?: return
+        sv.post {
+            sv.smoothScrollTo(0, target.top.coerceAtLeast(0))
+        }
+    }
+
+    private fun subHeader(title: String): LinearLayout = Ui.row(this).apply {
+        setPadding(0, 0, 0, dp(8))
+        addView(Ui.iconBtn(this@MainActivity, "back", "Geri", 48, 22, Pal.TEXT, Pal.CARD2, Pal.LINE) {
+            showPage(0)
+        })
+        addView(Ui.text(this@MainActivity, title, 20f, Pal.TEXT, true).apply {
+            setPadding(dp(12), 0, 0, 0)
+            maxLines = 1
+        }, LinearLayout.LayoutParams(0, -2, 1f))
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -335,36 +499,29 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         col.isFocusableInTouchMode = true
         homeRoot = col
 
-        // Üst çubuk: menü, başlık + durum, bluetooth, ayarlar
+        // Üst çubuk: cam menü ikonu, Aries başlığı + durum, Bluetooth çıkışı, Ayarlar
         val top = Ui.row(this)
-        top.addView(Ui.iconBtn(this, "jmenu", "Menü", 44, 24, Pal.TEXT) { openSide() })
+        top.addView(Ui.iconBtn(this, "jmenu", "Menü", 48, 22, Pal.TEXT, Pal.CARD2, Pal.LINE) { openSide() })
         val titleCol = Ui.column(this)
-        val title = Ui.text(this, "A.R.I.E.S", 22f, Pal.WHITE, true)
-        title.setTypeface(title.typeface, android.graphics.Typeface.BOLD)
-        title.letterSpacing = 0.12f
+        val title = Ui.text(this, "Aries", 22f, Pal.WHITE, true)
+        title.letterSpacing = 0.04f
         title.gravity = Gravity.CENTER_HORIZONTAL
         titleCol.addView(title, LinearLayout.LayoutParams(-1, -2))
-        orbStatus = Ui.text(this, "Hazır", 12f, Pal.MUTED)
+        orbStatus = Ui.text(this, "Daima Yanında...", Tok.T_CAPTION, Pal.MUTED)
         orbStatus.gravity = Gravity.CENTER_HORIZONTAL
         titleCol.addView(orbStatus, LinearLayout.LayoutParams(-1, -2))
         top.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(Ui.iconBtn(this, "jbt", "Bluetooth", 44, 22, Pal.TEXT) {
+        top.addView(Ui.iconBtn(this, "jbt", "Bluetooth", 48, 20, Pal.TEXT) {
             showOutputPicker()
         })
-        val filmBtn = Ui.text(this, "▶", 20f, Pal.TEXT)
-        filmBtn.gravity = Gravity.CENTER
-        filmBtn.contentDescription = "Film ve Dizi"
-        filmBtn.setOnClickListener { startActivity(android.content.Intent(this, com.cem.jarvis.media.FilmDiziActivity::class.java)) }
-        top.addView(filmBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
-        top.addView(Ui.iconBtn(this, "jgear", "Ayarlar", 44, 22, Pal.TEXT) { showPage(4) })
+        top.addView(Ui.iconBtn(this, "jgear", "Ayarlar", 48, 20, Pal.TEXT) { showPage(4) })
         col.addView(top, LinearLayout.LayoutParams(-1, -2))
 
-        // Ekranda gösterilmeyen ama kodun başka yerlerinin kullandığı görünümler
         clockTv = Ui.text(this, "", 18f)
         dateTv = Ui.text(this, "", Tok.T_CAPTION, Pal.MUTED)
         wave = WaveView(this)
 
-        // Orta alan: sohbet (gizli) + küre
+        // Orta alan: sohbet (gizli) + Aries ♈ küresi + selam/hatırlatma kartı (kısayol kartı ve alt menü yok)
         homeMid = FrameLayout(this)
         chatBox = Ui.column(this)
         chatScroll = ScrollView(this)
@@ -384,17 +541,16 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         attachOrbGesture()
         val greetBox = Ui.column(this)
         greetBox.gravity = Gravity.CENTER_HORIZONTAL
-        val greetMain = Ui.text(this, greeting().removeSuffix("."), 20f, Pal.WHITE)
+        val greetMain = Ui.text(this, greeting().removeSuffix("."), 18f, Pal.WHITE, true)
         greetMain.gravity = Gravity.CENTER_HORIZONTAL
-        greetMain.setTypeface(greetMain.typeface, android.graphics.Typeface.BOLD)
-        val greetHint = Ui.text(this, "Sabah özetini iste", 12f, Pal.MUTED)
+        val greetHint = Ui.text(this, "Sohbet için küreyi aşağı çek veya yaz", 12f, Pal.MUTED)
         greetHint.gravity = Gravity.CENTER_HORIZONTAL
         greetBox.addView(greetMain)
         greetBox.addView(greetHint)
         homeMid.addView(greetBox, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         homeGreet = greetBox
         greetBox.post {
-            var ty = holo.top + holo.height + dp(12) - greetBox.top
+            var ty = holo.top + holo.height + dp(8) - greetBox.top
             val panelTop = homePanel?.top ?: homeMid.height
             val maxTy = panelTop - dp(8) - greetBox.height - greetBox.top
             if (ty > maxTy) ty = maxTy
@@ -407,71 +563,92 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         homeMid.addView(chatStat, csLp)
         chatStat.visibility = View.GONE
         chatOrbStatus = chatStat
-        val panel = android.widget.LinearLayout(this)
-        panel.orientation = android.widget.LinearLayout.VERTICAL
+
+        val panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
         panel.gravity = Gravity.CENTER_HORIZONTAL
-        val pc = android.graphics.Color.parseColor(Pal.CARD2); val pd = android.graphics.Color.rgb((android.graphics.Color.red(pc) * 0.6f).toInt(), (android.graphics.Color.green(pc) * 0.6f).toInt(), (android.graphics.Color.blue(pc) * 0.6f).toInt()); val pbg = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(pc, pd)); pbg.cornerRadius = dp(20).toFloat(); pbg.setStroke(dp(1), android.graphics.Color.parseColor(Pal.LINE))
-        panel.background = pbg
-        panel.setPadding(dp(24), dp(14), dp(24), dp(14)); panel.elevation = dp(10).toFloat()
-        val pt1 = android.widget.TextView(this); pt1.textSize = 20f; pt1.setTextColor(android.graphics.Color.parseColor(Pal.WHITE)); pt1.gravity = Gravity.CENTER_HORIZONTAL; pt1.maxLines = 2
-        val pt2 = android.widget.TextView(this); pt2.textSize = 12f; pt2.setTextColor(android.graphics.Color.parseColor(Pal.MUTED)); pt2.gravity = Gravity.CENTER_HORIZONTAL
+        panel.background = Ui.cardBg(this, Tok.R_CARD)
+        panel.setPadding(dp(20), dp(12), dp(20), dp(12))
+        panel.elevation = dp(8).toFloat()
+        val pt1 = Ui.text(this, "", 16f, Pal.WHITE, true).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            maxLines = 2
+        }
+        val pt2 = Ui.text(this, "", Tok.T_CAPTION, Pal.MUTED).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            maxLines = 1
+        }
         panel.addView(pt1); panel.addView(pt2)
-        val tr = java.util.Locale("tr", "TR")
         val upd = object : Runnable { override fun run() {
             try {
                 val up = Reminders.upcoming(this@MainActivity)
                 if (up.isNotEmpty()) {
                     val r0 = up[0]; val mins = (r0.time - System.currentTimeMillis()) / 60000L
-                    val rel = if (mins < 60) mins.toString() + " dk sonra" else if (mins < 1440) (mins / 60).toString() + " sa " + (mins % 60).toString() + " dk sonra" else java.text.SimpleDateFormat("d MMM HH:mm", tr).format(java.util.Date(r0.time))
+                    val rel = if (mins < 60) mins.toString() + " dk sonra" else if (mins < 1440) (mins / 60).toString() + " sa " + (mins % 60).toString() + " dk sonra" else SimpleDateFormat("d MMM HH:mm", tr).format(Date(r0.time))
                     pt1.text = r0.text
                     pt2.text = rel + (if (up.size > 1) " · +" + (up.size - 1).toString() + " hatırlatma daha" else "")
                 } else {
-                    pt1.text = java.text.SimpleDateFormat("HH:mm", tr).format(java.util.Date())
-                    pt2.text = java.text.SimpleDateFormat("d MMMM EEEE", tr).format(java.util.Date())
+                    pt1.text = SimpleDateFormat("HH:mm", tr).format(Date())
+                    pt2.text = SimpleDateFormat("d MMMM EEEE", tr).format(Date())
                 }
-            } catch (e: Exception) { }
+            } catch (_: Exception) { }
             if (panel.isAttachedToWindow) panel.postDelayed(this, 30000)
         } }
         panel.setOnLongClickListener { openChat(); AriesNotifService.oku(this) { t -> say(t) }; true }
         panel.setOnClickListener {
+            ThemeManager.performHaptic(panel)
             openChat()
             val up = Reminders.upcoming(this)
-            say(if (up.isEmpty()) "Yaklaşan hatırlatma yok." else "Yaklaşan hatırlatmalar:\n" + up.take(8).joinToString("\n") { x -> java.text.SimpleDateFormat("d MMM HH:mm", tr).format(java.util.Date(x.time)) + " - " + x.text })
+            say(if (up.isEmpty()) "Yaklaşan hatırlatma yok." else "Yaklaşan hatırlatmalar:\n" + up.take(8).joinToString("\n") { x -> SimpleDateFormat("d MMM HH:mm", tr).format(Date(x.time)) + " - " + x.text })
         }
-        val plp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL); plp.bottomMargin = dp(14)
+        val plp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL); plp.bottomMargin = dp(10)
         homeMid.addView(panel, plp)
         homePanel = panel
         panel.post(upd)
         col.addView(homeMid, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Alt sıra: artı, yazı kutusu, hoparlör, mikrofon / gönder
-        val bar = Ui.row(this)
-        bar.setPadding(0, dp(8), 0, 0)
-        bar.addView(Ui.iconBtn(this, "jplus", "Ekle", 44, 22, Pal.TEXT, Pal.CARD2, Pal.LINE) { plusMenu() })
-        composer = Ui.input(this, "Aries'e yaz...")
-        composer.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        composer.setHorizontallyScrolling(false)
-        composer.minLines = 1
-        composer.maxLines = 8
-        composer.imeOptions = EditorInfo.IME_ACTION_SEND
-        composer.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_SEND) { sendComposer(); true } else false
-        }
-        composer.setOnFocusChangeListener { _, has -> if (has) openChat() }
-        composer.setOnClickListener { openChat() }
-        composer.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { refreshHomeMic() }
-            override fun afterTextChanged(s: android.text.Editable?) {}
+        // Alt bölge: ses dalgası + tek hap (pill) cam girdi kutusu + parlak vurgu mikrofon/gönder
+        col.addView(wave, LinearLayout.LayoutParams(-1, dp(22)).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(6)
         })
-        val clp = LinearLayout.LayoutParams(0, -2, 1f)
-        clp.setMargins(dp(8), 0, dp(8), 0)
-        bar.addView(composer, clp)
-        speakBtn = Ui.iconBtn(this, "jspeaker", "Ses", 44, 22, Pal.TEXT, Pal.CARD2, Pal.LINE) { speakerTap() }
+
+        val bar = Ui.row(this).apply {
+            background = Ui.cardBg(this@MainActivity, Tok.R_SHEET)
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            elevation = dp(8).toFloat()
+        }
+        bar.addView(Ui.iconBtn(this, "jplus", "Ekle", 48, 20, Pal.TEXT) { plusMenu() })
+        composer = EditText(this).apply {
+            hint = "Aries'e yaz..."
+            textSize = ThemeManager.current.scaledSp(15f)
+            setTextColor(ThemeManager.current.text)
+            setHintTextColor(ThemeManager.current.muted)
+            background = null
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setHorizontallyScrolling(false)
+            minLines = 1
+            maxLines = 6
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_SEND) { sendComposer(); true } else false
+            }
+            setOnFocusChangeListener { _, has -> if (has) openChat() }
+            setOnClickListener { openChat() }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { refreshHomeMic() }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
+        }
+        bar.addView(composer, LinearLayout.LayoutParams(0, -2, 1f))
+        speakBtn = Ui.iconBtn(this, "jspeaker", "Ses", 48, 20, Pal.TEXT) { speakerTap() }
         bar.addView(speakBtn)
-        homeMic = Ui.iconBtn(this, "jmic", "Mikrofon", 44, 22, "#000000", Pal.WHITE, null) { micOrSend() }
-        val mlp = LinearLayout.LayoutParams(dp(44), dp(44))
-        mlp.leftMargin = dp(8)
+        homeMic = Ui.iconBtn(this, "jmic", "Mikrofon", 48, 22, Pal.ON_ACCENT, Pal.ACCENT, null) { micOrSend() }
+        homeMic.elevation = if (ThemeManager.current.isLight) dp(3).toFloat() else dp(10).toFloat()
+        val mlp = LinearLayout.LayoutParams(dp(48), dp(48))
+        mlp.leftMargin = dp(4)
         homeMic.layoutParams = mlp
         bar.addView(homeMic)
         col.addView(bar, LinearLayout.LayoutParams(-1, -2))
@@ -557,7 +734,24 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         return full > 0 && full - r.bottom > full * 0.15
     }
 
-    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); setIntent(intent); val rtx = intent?.getStringExtra("remind_text"); if (!rtx.isNullOrEmpty()) { intent?.removeExtra("remind_text"); say("Hatırlatma: " + rtx) } }
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val rtx = intent?.getStringExtra("remind_text")
+        if (!rtx.isNullOrEmpty()) {
+            intent.removeExtra("remind_text")
+            say("Hatırlatma: $rtx")
+        }
+        val requestedPage = intent?.getIntExtra(EXTRA_OPEN_PAGE, -1) ?: -1
+        if (requestedPage in 0 until pages.size) {
+            closeSide()
+            closeChat()
+            showPage(requestedPage)
+            if (requestedPage == PAGE_SETTINGS && intent?.getStringExtra(EXTRA_SETTINGS_SECTION) == SECTION_API_KEYS) {
+                scrollSettingsToApiKeys()
+            }
+        }
+    }
 
     private fun placeOrb(animate: Boolean = false) {
         if (!chatOpen || !::homeMid.isInitialized) return
@@ -583,31 +777,23 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun showOutputPicker() {
         val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-        val sdk = android.os.Build.VERSION.SDK_INT
-        if (sdk >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 7)
-            say("Bluetooth izni ver, sonra düğmeye tekrar bas.")
-            return
-        }
         val names = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
         names.add("Telefon hoparlörü")
-        if (sdk >= 31) {
-            val devs = am.availableCommunicationDevices
-            val spk = devs.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            acts.add { if (spk != null && am.setCommunicationDevice(spk)) say("Ses telefon hoparlörüne geçti.") else say("Hoparlöre geçilemedi.") }
-            val bts = devs.filter { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER }
-            if (bts.isEmpty()) { names.add("Bluetooth bağlı değil"); acts.add { say("Bağlı Bluetooth cihazı yok.") } }
-            for (d in bts) {
-                names.add("Bluetooth: " + d.productName)
-                acts.add { if (am.setCommunicationDevice(d)) say("Ses Bluetooth'a geçti: " + d.productName + ".") else say("Bluetooth'a geçilemedi.") }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 7)
+                say("Bluetooth izni ver, sonra düğmeye tekrar bas.")
+                return
             }
+            populateApi31AudioOutputs(am, names, acts)
         } else {
+            @Suppress("DEPRECATION")
             acts.add { am.isSpeakerphoneOn = true; say("Ses telefon hoparlörüne geçti.") }
             names.add("Bluetooth")
+            @Suppress("DEPRECATION")
             acts.add { am.isSpeakerphoneOn = false; say("Ses Bluetooth'a döndü.") }
         }
-        if (sdk >= 31) { names.add("Varsayılana dön (Bluetooth)"); acts.add { am.clearCommunicationDevice(); say("Ses varsayılan çıkışa döndü.") } }
         names.add("Bluetooth ayarlarını aç")
         acts.add { safeStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth ayarları açılamadı.") }
         val box = android.widget.LinearLayout(this); box.orientation = android.widget.LinearLayout.VERTICAL; box.background = Ui.rounded(Pal.CARD, Pal.LINE, dp(Tok.R_CARD + 6).toFloat()); box.setPadding(dp(22), dp(18), dp(22), dp(10))
@@ -615,6 +801,32 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val ttl = android.widget.TextView(this); ttl.text = "Ses çıkışı"; ttl.setTextColor(android.graphics.Color.parseColor(Pal.WHITE)); ttl.textSize = Tok.T_TITLE; ttl.setPadding(0, 0, 0, dp(6)); box.addView(ttl)
         for (i in names.indices) { val tv = android.widget.TextView(this); tv.text = names[i]; tv.setTextColor(android.graphics.Color.parseColor(Pal.TEXT)); tv.textSize = 16f; tv.minHeight = dp(Tok.MIN_TOUCH_DP); tv.gravity = Gravity.CENTER_VERTICAL; tv.setPadding(0, dp(10), 0, dp(10)); tv.setOnClickListener { dlg.dismiss(); acts[i]() }; box.addView(tv) }
         dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)); dlg.show()
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun populateApi31AudioOutputs(
+        am: android.media.AudioManager,
+        names: MutableList<String>,
+        acts: MutableList<() -> Unit>
+    ) {
+        val devs = am.availableCommunicationDevices
+        val spk = devs.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        acts.add { if (spk != null && am.setCommunicationDevice(spk)) say("Ses telefon hoparlörüne geçti.") else say("Hoparlöre geçilemedi.") }
+        val bts = devs.filter {
+            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                it.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER
+        }
+        if (bts.isEmpty()) {
+            names.add("Bluetooth bağlı değil")
+            acts.add { say("Bağlı Bluetooth cihazı yok.") }
+        }
+        for (d in bts) {
+            names.add("Bluetooth: " + d.productName)
+            acts.add { if (am.setCommunicationDevice(d)) say("Ses Bluetooth'a geçti: " + d.productName + ".") else say("Bluetooth'a geçilemedi.") }
+        }
+        names.add("Varsayılana dön (Bluetooth)")
+        acts.add { am.clearCommunicationDevice(); say("Ses varsayılan çıkışa döndü.") }
     }
 
     private fun hideKeyboard() {
@@ -684,7 +896,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     private fun refreshHomeMic() {
         if (!::homeMic.isInitialized) return
         val hasText = ::composer.isInitialized && composer.text.toString().isNotBlank()
-        Ui.swapIcon(homeMic, if (hasText) "jsend" else if (continuous) "jstop" else "jmic", "#000000")
+        Ui.swapIcon(homeMic, if (hasText) "jsend" else if (continuous) "jstop" else "jmic", Pal.ON_ACCENT)
     }
 
     private fun pulseOrb(x: Float) {
@@ -708,26 +920,27 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun buildVoice(): View {
         val col = Ui.column(this)
+        col.addView(subHeader("Sesli Asistan"))
         holoV = HoloView(this)
-        col.addView(holoV, LinearLayout.LayoutParams(-1, dp(230)))
+        col.addView(holoV, LinearLayout.LayoutParams(-1, dp(220)))
         waveV = WaveView(this)
-        col.addView(waveV, LinearLayout.LayoutParams(-1, dp(50)))
+        col.addView(waveV, LinearLayout.LayoutParams(-1, dp(48)))
         voiceStatus = Ui.text(this, "Hazır", 15f, Pal.MUTED)
         voiceStatus.gravity = Gravity.CENTER_HORIZONTAL
         add(col, voiceStatus)
         voiceText = Ui.card(this, "Son söylenen: -")
         add(col, voiceText)
 
-        val mic = Ui.button(this, "🎤  Konuş") { micTap() }
-        mic.tag = "🎤  Konuş"
-        mic.textSize = 18f
+        val mic = Ui.primary(this, "Konuş") { micTap() }
+        mic.tag = "Konuş"
+        mic.textSize = ThemeManager.current.scaledSp(17f)
         micBtns.add(mic)
         add(col, mic)
 
         val r = Ui.row(this)
         contBtn = Ui.button(this, contLabel()) { toggleContinuous() }
         wakeBtn = Ui.button(this, flagLabel("heyJarvis")) { setWake(!store.flag("heyJarvis", false)) }
-        r.addView(contBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(contBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
         r.addView(wakeBtn, LinearLayout.LayoutParams(0, -2, 1f))
         add(col, r)
 
@@ -741,25 +954,9 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun buildAssist(): View {
         val col = Ui.column(this)
-        add(col, Ui.text(this, "Asistan", 20f, Pal.WHITE))
+        col.addView(subHeader("Hatırlatmalar ve Görevler"))
 
-        add(col, Ui.text(this, "Cihaz", 14f, Pal.MUTED))
-        deviceView = Ui.card(this, "")
-        add(col, deviceView)
-
-        add(col, Ui.text(this, "Görevler", 14f, Pal.MUTED))
-        taskBox = Ui.column(this)
-        add(col, taskBox)
-        val row = Ui.row(this)
-        assistInput = Ui.input(this, "Yeni görev yaz...")
-        row.addView(assistInput, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(Ui.button(this, "Ekle") { addTaskFromUi() })
-        add(col, row)
-        add(col, Ui.button(this, "Tamamlananları temizle") {
-            confirm("Tamamlanan görevler silinsin mi?", { removeDoneTasks() }, { })
-        })
-
-        add(col, Ui.text(this, "Hatırlatmalar", 14f, Pal.MUTED))
+        add(col, Ui.section(this, "Hatırlatmalar"))
         reminderBox = Ui.card(this, "")
         add(col, reminderBox)
         add(col, Ui.button(this, "Bütün hatırlatmaları iptal et") {
@@ -770,31 +967,71 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             }, { })
         })
 
-        add(col, Ui.text(this, "Haberler", 14f, Pal.MUTED))
-        newsView = Ui.card(this, "Henüz haber çekilmedi.")
-        add(col, newsView)
-        add(col, Ui.button(this, "Haberleri yenile") {
-            if (isOnline()) fetchNews(newsTopic(), false) else setNewsText(NO_NET)
+        add(col, Ui.section(this, "Görevler"))
+        taskBox = Ui.column(this)
+        add(col, taskBox)
+        val row = Ui.row(this)
+        assistInput = Ui.input(this, "Yeni görev yaz...")
+        row.addView(assistInput, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        row.addView(Ui.primary(this, "Ekle") { addTaskFromUi() })
+        add(col, row)
+        add(col, Ui.button(this, "Tamamlananları temizle") {
+            confirm("Tamamlanan görevler silinsin mi?", { removeDoneTasks() }, { })
         })
 
-        add(col, Ui.text(this, "Borsa", 14f, Pal.MUTED))
+        add(col, Ui.section(this, "Cihaz"))
+        deviceView = Ui.card(this, "")
+        add(col, deviceView)
+
+        add(col, Ui.section(this, "Haberler"))
+        newsView = Ui.card(this, "Son başlıkları görüntüle veya Haberler sayfasını aç.")
+        add(col, newsView)
+        val newsBtnRow = Ui.row(this)
+        newsBtnRow.addView(Ui.primary(this, "Haberleri aç") {
+            startActivity(Intent(this, NewsActivity::class.java))
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        newsBtnRow.addView(Ui.button(this, "Başlıkları yenile") {
+            if (isOnline()) fetchNews(false) else setNewsText(NO_NET)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        add(col, newsBtnRow)
+
+        add(col, Ui.section(this, "Borsa"))
+        val missingBox = Ui.column(this)
+        missingBox.addView(Ui.card(this, "Finnhub için anahtar eklenmemiş."))
+        val goBtn = Ui.primary(this, "Ayarlar'a git") { openSettingsApiKeys() }
+        missingBox.addView(goBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        stockMissingContainer = missingBox
+        add(col, missingBox)
+
+        val readyBox = Ui.column(this)
         stockView = Ui.card(this, "İzlenen hisse yok.")
-        add(col, stockView)
-        add(col, Ui.button(this, "Fiyatları yenile") {
-            if (isOnline()) fetchWatchlist(false) else setStockText(NO_NET)
-        })
+        readyBox.addView(stockView)
+        val refreshStocksBtn = Ui.button(this, "Fiyatları yenile") {
+            if (isOnline()) fetchWatchlist() else setStockText(NO_NET)
+        }
+        readyBox.addView(refreshStocksBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        stockReadyContainer = readyBox
+        add(col, readyBox)
+        refreshAssistStockSection()
+
         return scrollOf(col)
+    }
+
+    private fun refreshAssistStockSection() {
+        val hasFinnhub = FinanceKeyStore.hasKey(this)
+        stockMissingContainer?.visibility = if (hasFinnhub) View.GONE else View.VISIBLE
+        stockReadyContainer?.visibility = if (hasFinnhub) View.VISIBLE else View.GONE
     }
 
     private fun buildFilesPage(): View {
         val col = Ui.column(this)
-        add(col, Ui.text(this, "Dosyalar ve Belgeler", 20f, Pal.WHITE))
-        
+        col.addView(subHeader("Dosyalar ve Belgeler"))
+
         val row = Ui.row(this)
-        row.addView(Ui.button(this, "+ Dosya Seç ve Kaydet") { openAndroidFilePicker() }, LinearLayout.LayoutParams(-1, -2))
+        row.addView(Ui.primary(this, "+ Dosya Seç ve Kaydet") { openAndroidFilePicker() }, LinearLayout.LayoutParams(-1, -2))
         add(col, row)
 
-        add(col, Ui.text(this, "Kayıtlı Dosyalarım", 14f, Pal.MUTED))
+        add(col, Ui.section(this, "Kayıtlı Dosyalarım"))
         fileListView = Ui.column(this)
         add(col, fileListView)
         return scrollOf(col)
@@ -834,7 +1071,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }
 
         try {
-            contentResolver.takePersistableUriPermission(uri, grantedFlags)
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val fileName = try {
                 contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -853,8 +1090,11 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }
     }
 
+    private fun safeFileArray(): JSONArray =
+        runCatching { JSONArray(store.str("app_files", "[]")) }.getOrElse { JSONArray() }
+
     private fun saveFileRecord(name: String, uriStr: String) {
-        val arr = JSONArray(store.str("app_files", "[]"))
+        val arr = safeFileArray()
         arr.put(JSONObject().put("name", name).put("uri", uriStr))
         store.put("app_files", arr.toString())
     }
@@ -862,18 +1102,25 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     private fun loadInternalFileList() {
         if (!::fileListView.isInitialized) return
         fileListView.removeAllViews()
-        val arr = JSONArray(store.str("app_files", "[]"))
+        val arr = safeFileArray()
         if (arr.length() == 0) {
             fileListView.addView(Ui.text(this, "Henüz kayıtlı dosya yok.", 13f, Pal.MUTED))
             return
         }
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            val name = o.getString("name")
-            val uriStr = o.getString("uri")
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name", "Dosya")
+            val uriStr = o.optString("uri")
+            if (uriStr.isBlank()) continue
 
-            val row = Ui.row(this)
-            val openBtn = Ui.button(this, "📄 $name") {
+            val delBtn = Ui.iconBtn(this, "trash", "Dosyayı kaldır", 48, 18, Pal.RED) {
+                confirm(
+                    "“$name” kayıt listesinden silinsin mi? Cihazdaki asıl dosya silinmez.",
+                    { deleteFileRecord(i) },
+                    { }
+                )
+            }
+            val row = Ui.listRow(this, "file", name, "Cihazda kayıtlı belge", delBtn) {
                 try {
                     val uri = Uri.parse(uriStr)
                     if (uri.scheme != "content") {
@@ -896,32 +1143,24 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                     say("Dosya açılamadı. Dosyanın taşınmadığını veya silinmediğini kontrol et.")
                 }
             }
-            val delBtn = Ui.button(this, "Sil") {
-                confirm(
-                    "“$name” kayıt listesinden silinsin mi? Cihazdaki asıl dosya silinmez.",
-                    { deleteFileRecord(i) },
-                    { }
-                )
-            }
-            row.addView(openBtn, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(delBtn, LinearLayout.LayoutParams(-2, -2))
             add(fileListView, row)
         }
     }
 
     private fun deleteFileRecord(index: Int) {
-        val arr = JSONArray(store.str("app_files", "[]"))
+        val arr = safeFileArray()
         if (index !in 0 until arr.length()) return
 
-        val removedUri = arr.getJSONObject(index).optString("uri")
+        val removedUri = arr.optJSONObject(index)?.optString("uri").orEmpty()
         val out = JSONArray()
         for (i in 0 until arr.length()) {
-            if (i != index) out.put(arr.getJSONObject(i))
+            val item = arr.optJSONObject(i) ?: continue
+            if (i != index) out.put(item)
         }
         store.put("app_files", out.toString())
 
         val uriStillReferenced = (0 until out.length()).any {
-            out.getJSONObject(it).optString("uri") == removedUri
+            out.optJSONObject(it)?.optString("uri") == removedUri
         }
         if (!uriStillReferenced && removedUri.isNotBlank()) {
             try {
@@ -936,13 +1175,84 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         loadInternalFileList()
     }
 
+    private fun buildFavoritesPage(): View {
+        val col = Ui.column(this)
+        col.addView(subHeader("Favoriler ve Notlar"))
+        add(col, Ui.button(this, "Hafızayı panoya kopyala") { exportMemory() })
+        factsBox = Ui.column(this)
+        add(col, factsBox)
+        renderFacts(factsBox)
+        return scrollOf(col)
+    }
+
     private fun buildSettings(): View {
         val col = Ui.column(this)
-        add(col, Ui.text(this, "Ayarlar", 20f, Pal.WHITE))
+        val t = ThemeManager.current
+        col.addView(subHeader("Ayarlar"))
 
-        add(col, Ui.text(this, "API Anahtarları", 14f, Pal.MUTED))
+        val apiHeader = Ui.section(this, "API Anahtarları")
+        apiKeysSectionView = apiHeader
+        add(col, apiHeader)
+        add(col, Ui.card(this, "Tüm servis anahtarları yalnızca bu cihazda şifreli olarak saklanır."))
         keyField(col, "Aries Bulut Anahtarı", "bulut")
-        add(col, Ui.button(this, "Kaydet") { saveSettings() })
+        keyField(col, "Finnhub API Anahtarı", "finnhub")
+        keyField(col, "TMDB API Anahtarı", "tmdb")
+        keyField(col, "Groq API Anahtarı", "groq")
+        keyField(col, "Mistral API Anahtarı", "mistral")
+        keyField(col, "Gemini API Anahtarı", "key")
+        val cloudRow = Ui.row(this)
+        cloudRow.addView(Ui.primary(this, "Kaydet") { saveSettings() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        cloudRow.addView(Ui.button(this, "Bağlantıyı test et") { testProvider("bulut") }, LinearLayout.LayoutParams(0, -2, 1f))
+        add(col, cloudRow)
+        testOut = Ui.text(this, "", 12f, Pal.MUTED)
+        add(col, testOut)
+
+        add(col, Ui.section(this, "Sohbet"))
+        add(col, Ui.listRow(this, "history", "Sohbet Geçmişi", "${store.convs().size} kayıtlı sohbet", null) {
+            MainUiSheets.showChatHistorySheet(
+                this,
+                store,
+                tr,
+                onNewChat = { newChat() },
+                onOpenConv = { c -> openConv(c) },
+                onDeleteConv = { c, after ->
+                    val currentId = store.current().id
+                    confirm("\"${c.title}\" silinsin mi?", {
+                        store.deleteConv(c.id)
+                        if (c.id == currentId) {
+                            val next = store.newConv()
+                            store.setCurrent(next)
+                            renderConv(next)
+                        }
+                        after()
+                    }, {})
+                },
+                onExportConv = { exportConv() }
+            )
+        })
+        val histRow = Ui.switchRow(this, flagTitles["histOn"] ?: "Sohbet kaydı", "Sohbetler cihazda saklanır", store.flag("histOn", true)) {
+            store.setFlag("histOn", it)
+            refreshToggles()
+        }
+        settingSwitches["histOn"] = histRow.second
+        add(col, histRow.first)
+        val memRow = Ui.switchRow(this, flagTitles["memOn"] ?: "Hafıza", "Hatırlama komutları etkin", store.flag("memOn", true)) {
+            store.setFlag("memOn", it)
+            refreshToggles()
+        }
+        settingSwitches["memOn"] = memRow.second
+        add(col, memRow.first)
+        val yeniRow = Ui.switchRow(this, flagTitles["yeniAcilis"] ?: "Açılışta yeni sohbet", "Uygulama açılışında temiz sohbet aç", store.flag("yeniAcilis", false)) {
+            store.setFlag("yeniAcilis", it)
+            refreshToggles()
+        }
+        settingSwitches["yeniAcilis"] = yeniRow.second
+        add(col, yeniRow.first)
+        orderBtn = Ui.button(this, "Yapay zekâ sırası: " + orderLabel()) { pickOrder() }
+        add(col, orderBtn)
+        add(col, Ui.listRow(this, "jmic", "Sesli Asistan ve Hey Jarvis", "Sürekli dinleme ve uyandırma komutu", null) {
+            showPage(PAGE_VOICE)
+        })
         add(col, Ui.button(this, "Bulut hafıza iznini kaldır") {
             if (store.flag("bulutHafizaIzin", false)) {
                 confirm("Aries Bulut'un hafıza komutlarını almasına verdiğin izin kaldırılsın mı?", {
@@ -953,54 +1263,160 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                 say("Bulut hafıza izni zaten kapalı.")
             }
         })
-
-        add(col, Ui.text(this, "Sohbet", 14f, Pal.MUTED))
-        add(col, flagButton("histOn"))
-        add(col, flagButton("memOn"))
-        add(col, flagButton("yeniAcilis"))
         add(col, Ui.button(this, "Tüm sohbetleri sil") {
             confirm("Tüm sohbetler silinsin mi?", {
                 store.clearConvs()
                 newChat()
             }, { })
+        }.apply { setTextColor(ThemeManager.current.red) })
+
+        add(col, Ui.section(this, "Görünüm"))
+        val themeSummary = if (t.followSystem) {
+            "Sistem (${t.resolvedMode.label}) · ${t.accentChoice.label}"
+        } else {
+            "${t.resolvedMode.label} · ${t.accentChoice.label}"
+        }
+        add(col, Ui.listRow(this, "palette", "Tema ve Vurgu Rengi", themeSummary, null) {
+            MainUiSheets.showAppearanceSheet(this)
+        })
+        add(col, Ui.listRow(this, "font", "Yazı Boyutu", t.fontScale.label, null) {
+            MainUiSheets.showAppearanceSheet(this)
         })
 
-        add(col, Ui.text(this, "Bildirim erişimi", 14f, Pal.MUTED))
-        add(col, Ui.button(this, "Bildirim erişimi ver") { safeStart(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"), "Bildirim erişimi ekranı açılamadı.") })
+        add(col, Ui.section(this, "Bildirim"))
+        add(col, Ui.listRow(this, "reminder", "Bildirim erişimi ver", "Gelen bildirimleri okumak için sistem izni", null) {
+            safeStart(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"), "Bildirim erişimi ekranı açılamadı.")
+        })
+        add(col, Ui.listRow(this, "bell", "Aries bildirim ayarları", "Sistem bildirim izinlerini yönet", null) {
+            val notifIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            }
+            safeStart(notifIntent, "Bildirim ayarları açılamadı.")
+        })
+        add(col, Ui.listRow(this, "check", "Hatırlatmalar ve Görevler", "Aktif hatırlatmaları ve görevleri yönet", null) {
+            showPage(PAGE_ASSIST)
+        })
 
-        add(col, Ui.text(this, "Hakkında", 14f, Pal.MUTED))
-        add(col, Ui.card(this, ABOUT))
-        return scrollOf(col)
+        add(col, Ui.section(this, "Tanılama"))
+        add(col, Ui.listRow(this, "globe", "Kaynak ve Hata Tanılaması", "Piyasa, Film, Kariyer ve Haberler son durumları", null) {
+            showDiagnosticsSheet()
+        })
+        add(col, Ui.button(this, "Tüm uygulama verilerini temizle") {
+            confirm("Sohbetler, dosyalar, hatırlatıcılar ve modül verileri silinsin mi?", {
+                store.clearAllData(keepKeys = false)
+                AppDiagnostics.clear(this)
+                loadInternalFileList()
+                refreshTasks()
+                refreshReminders()
+                refreshAssistStockSection()
+                newChat()
+                say("Tüm yerel veriler temizlendi.")
+            }, { })
+        }.apply { setTextColor(ThemeManager.current.red) })
+
+        add(col, Ui.section(this, "Hakkında"))
+        add(col, Ui.listRow(this, "info", "Uygulama Hakkında", "Hafıza komutları, çevrimdışı ve çevrimiçi yetenekler", null) {
+            MainUiSheets.showAboutSheet(this, ABOUT)
+        })
+        return scrollOf(col).also { settingsScrollView = it }
+    }
+
+    private fun showDiagnosticsSheet() {
+        lateinit var populate: (LinearLayout) -> Unit
+        populate = { body ->
+            body.removeAllViews()
+            val sources = AppDiagnostics.sources(this)
+            val errors = AppDiagnostics.errors(this)
+
+            val actionRow = Ui.row(this)
+            actionRow.addView(Ui.primary(this, "Panoya kopyala") {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("aries_diagnostics", AppDiagnostics.buildReport(this)))
+                Toast.makeText(this, "Tanılama raporu panoya kopyalandı.", Toast.LENGTH_SHORT).show()
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+            actionRow.addView(Ui.button(this, "Temizle") {
+                AppDiagnostics.clear(this)
+                populate(body)
+            }, LinearLayout.LayoutParams(-2, -2))
+            body.addView(actionRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+            body.addView(Ui.section(this, "Kaynak durumları (${sources.size})"))
+            if (sources.isEmpty()) {
+                body.addView(Ui.card(this, "Henüz kayıtlı kaynak durumu yok. Piyasa, Film, Kariyer veya Haberler açıldığında güncellenir."),
+                    LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            } else {
+                for (s in sources) {
+                    val codeLabel = s.httpCode?.toString() ?: "--"
+                    val sub = "HTTP $codeLabel · ${s.itemCount} öğe · Son başarı: ${AppDiagnostics.formatTime(s.lastSuccessAtMs)}\n${s.message}"
+                    val row = Ui.listRow(
+                        this,
+                        if (s.ok) "check" else "info",
+                        "${s.group} · ${s.sourceName}",
+                        sub,
+                        null,
+                        null
+                    )
+                    body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                }
+            }
+
+            body.addView(Ui.section(this, "Son hatalar (${errors.size}/50)").apply {
+                setPadding(0, dp(8), 0, dp(4))
+            })
+            if (errors.isEmpty()) {
+                body.addView(Ui.card(this, "Kayıtlı hata yok."))
+            } else {
+                for (e in errors) {
+                    val row = Ui.listRow(
+                        this,
+                        "info",
+                        "${e.group} · ${e.sourceName}",
+                        "${AppDiagnostics.formatTime(e.timestampMs)} · ${e.reason}",
+                        null,
+                        null
+                    )
+                    body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                }
+            }
+        }
+        UiEffects.showBottomSheet(this, "Tanılama") { body, _ ->
+            populate(body)
+        }
     }
 
     private fun renderFacts(box: LinearLayout) {
         box.removeAllViews()
         val list = store.facts().split("; ").map { it.trim() }.filter { it.isNotEmpty() }
         if (list.isEmpty()) {
-            add(box, Ui.card(this, "Kayıtlı not yok."))
+            add(box, Ui.card(this, "Kayıtlı not yok. Sohbette 'hatırla: ...' diyerek ekleyebilirsin."))
             return
         }
         for ((i, f) in list.withIndex()) {
-            add(box, Ui.button(this, f + "  ✕") {
-                confirm("Silinsin mi: '" + f + "'?", {
+            val delBtn = Ui.iconBtn(this, "trash", "Notu sil", 48, 18, Pal.RED) {
+                confirm("Silinsin mi: '$f'?", {
                     store.put("facts", list.filterIndexed { j, _ -> j != i }.joinToString("; "))
                     renderFacts(box)
                 }, {})
-            })
+            }
+            add(box, Ui.listRow(this, "star", f, "Kayıtlı not", delBtn, null))
         }
     }
 
     private fun keyField(col: LinearLayout, hintText: String, prefKey: String) {
-        val e = Ui.input(this, hintText)
+        val hasStoredKey = if (prefKey == "finnhub") FinanceKeyStore.hasKey(this) else store.str(prefKey).isNotBlank()
+        val e = Ui.input(this, if (hasStoredKey) "$hintText (kayıtlı — değiştirmek için yaz)" else hintText)
+        e.tag = hintText
         e.setSingleLine()
-        e.setText(store.str(prefKey))
         e.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
         keyFields[prefKey] = e
         val row = Ui.row(this)
-        row.addView(e, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(e, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
         var shown = false
         val eye = Ui.button(this, "Göster") { }
         eye.setOnClickListener {
+            ThemeManager.performHaptic(eye)
             shown = !shown
             e.transformationMethod = if (shown) null else android.text.method.PasswordTransformationMethod.getInstance()
             e.setSelection(e.text.length)
@@ -1012,103 +1428,204 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun saveSettings() {
         var secureSaveFailed = false
+        var invalidFormat = false
+        var updatedCount = 0
         for ((k, v) in keyFields) {
-            if (!store.put(k, v.text.toString().trim())) secureSaveFailed = true
+            val entered = v.text.toString().trim()
+            if (entered.isNotEmpty()) {
+                if (k == "finnhub" && (entered.length < 8 || entered.any { it.isWhitespace() })) {
+                    invalidFormat = true
+                    continue
+                }
+                val saved = if (k == "finnhub") FinanceKeyStore.save(this, entered) else store.put(k, entered)
+                if (!saved) {
+                    secureSaveFailed = true
+                } else {
+                    if (k == "tmdb") com.cem.jarvis.media.TmdbAuth.refresh(this)
+                    updatedCount++
+                    v.setText("")
+                    val label = (v.tag as? String).orEmpty().ifBlank { "Anahtar" }
+                    v.hint = "$label (kayıtlı — değiştirmek için yaz)"
+                }
+            }
         }
-        say(if (secureSaveFailed) "Anahtar güvenli saklanamadı, kaydedilmedi." else "Ayarlar kaydedildi.")
+        refreshAssistStockSection()
+        say(
+            when {
+                invalidFormat -> "Anahtar biçimi geçersiz (boşluk içeremez ve en az 8 karakter olmalı)."
+                secureSaveFailed -> "Anahtar güvenli saklanamadı, kaydedilmedi."
+                updatedCount > 0 -> "Yeni anahtar güvenli şekilde kaydedildi."
+                else -> "Ayarlar korundu."
+            }
+        )
     }
 
     private fun flagLabel(flag: String): String =
         (flagTitles[flag] ?: flag) + ": " + (if (store.flag(flag, flagDefs[flag] ?: true)) "AÇIK" else "KAPALI")
 
-    private fun flagButton(flag: String): Button {
-        val b = Ui.button(this, flagLabel(flag)) {}
-        b.setOnClickListener {
-            val now = !store.flag(flag, flagDefs[flag] ?: true)
-            if (flag == "heyJarvis") {
-                setWake(now)
-            } else {
-                store.setFlag(flag, now)
-                refreshToggles()
-            }
-        }
-        toggleBtns[flag] = b
-        return b
-    }
-
     private fun refreshToggles() {
         if (::contBtn.isInitialized) contBtn.text = contLabel()
         if (::wakeBtn.isInitialized) wakeBtn.text = flagLabel("heyJarvis")
         for ((flag, b) in toggleBtns) b.text = flagLabel(flag)
+        for ((flag, sw) in settingSwitches) {
+            val l = sw.tag as? CompoundButton.OnCheckedChangeListener
+            sw.setOnCheckedChangeListener(null)
+            sw.isChecked = store.flag(flag, flagDefs[flag] ?: true)
+            sw.setOnCheckedChangeListener(l)
+        }
         if (::orderBtn.isInitialized) orderBtn.text = "Yapay zekâ sırası: " + orderLabel()
     }
 
-    private fun newsTopic(): String = store.str("news", "Türkiye").ifBlank { "Türkiye" }
+    private fun drawerItem(ico: String, title: String, active: Boolean = false, onClick: () -> Unit): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(Tok.MIN_TOUCH_DP)
+            background = Ui.pressable(
+                this@MainActivity,
+                Ui.rounded(
+                    if (active) Pal.ACCENT_SOFT else "#00000000",
+                    if (active) Pal.ACCENT else null,
+                    dp(14).toFloat()
+                ),
+                14
+            )
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addView(Ui.icon(this@MainActivity, ico, 20, if (active) Pal.ACCENT_TEXT else Pal.TEXT), LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                rightMargin = dp(12)
+            })
+            addView(Ui.text(this@MainActivity, title, 15f, if (active) Pal.ACCENT_TEXT else Pal.TEXT, active).apply {
+                maxLines = 1
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            isClickable = true
+            setOnClickListener {
+                ThemeManager.performHaptic(this)
+                onClick()
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) }
+        }
+    }
 
     private fun buildSidebar(): LinearLayout {
+        val t = ThemeManager.current
         val p = Ui.column(this)
-        p.setBackgroundColor(Color.parseColor(Pal.CARD))
-        p.setPadding(dp(18), dp(44), dp(18), dp(18))
-        val navPairs = listOf(listOf("Ayarlar" to 4))
-        for (pair in navPairs) {
-            val r = Ui.row(this)
-            for ((name, idx) in pair) {
-                val nb = Ui.button(this, name) { closeSide(); showPage(idx) }
-                val nlp = LinearLayout.LayoutParams(0, -2, 1f)
-                nlp.setMargins(dp(2), dp(2), dp(2), dp(2))
-                r.addView(nb, nlp)
-            }
-            p.addView(r, LinearLayout.LayoutParams(-1, -2))
+        val r = dp(Tok.R_SHEET).toFloat()
+        p.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(t.card2, t.glassSurface)
+        ).apply {
+            cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+            setStroke(dp(1), t.line)
         }
-        add(p, Ui.button(this, "💼  İş ve Kariyer") {
-            closeSide()
-            startActivity(Intent(this, CareerActivity::class.java))
-        })
-        add(p, Ui.button(this, "📈  Piyasa Merkezi") {
-            closeSide()
-            startActivity(Intent(this, FinanceActivity::class.java))
-        })
-        val ttl = Ui.text(this, "Sohbetler", 20f, Pal.WHITE)
-        ttl.setPadding(0, dp(14), 0, 0)
-        p.addView(ttl)
-        add(p, Ui.button(this, "+ Yeni sohbet") { newChat() })
-        val sc = ScrollView(this)
+        p.elevation = dp(18).toFloat()
+        p.isClickable = true
+
+        val header = Ui.row(this).apply {
+            setPadding(dp(4), dp(4), dp(4), dp(14))
+        }
+        val crest = FrameLayout(this).apply {
+            background = Ui.rounded(Pal.ACCENT_SOFT, Pal.ACCENT, dp(14).toFloat())
+            addView(Ui.icon(this@MainActivity, "aries_crest", 22, Pal.ACCENT_TEXT), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        }
+        header.addView(crest, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) })
+        val headText = Ui.column(this).apply {
+            addView(Ui.text(this@MainActivity, "Aries", 18f, Pal.TEXT, true))
+            addView(Ui.text(this@MainActivity, "Daima Yanında...", 12f, Pal.MUTED))
+        }
+        header.addView(headText, LinearLayout.LayoutParams(0, -2, 1f))
+        p.addView(header)
+
+        val sc = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         sideList = Ui.column(this)
+        sideList.addView(drawerItem("home", "Ana Sayfa", currentPageIdx == 0) {
+            closeSide(); closeChat(); showPage(0)
+        })
+        sideList.addView(drawerItem("career", "İş ve Kariyer") {
+            closeSide(); startActivity(Intent(this, CareerActivity::class.java))
+        })
+        sideList.addView(drawerItem("market", "Piyasa Merkezi") {
+            closeSide(); startActivity(Intent(this, FinanceActivity::class.java))
+        })
+        sideList.addView(drawerItem("media", "Film ve Dizi") {
+            closeSide(); startActivity(Intent(this, com.cem.jarvis.media.FilmDiziActivity::class.java))
+        })
+        sideList.addView(drawerItem("career_news", "Haberler") {
+            closeSide(); startActivity(Intent(this, NewsActivity::class.java))
+        })
+
+        val divider = View(this).apply { setBackgroundColor(t.line) }
+        sideList.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(10)
+        })
+
+        sideList.addView(drawerItem("history", "Sohbet Geçmişi") {
+            closeSide()
+            MainUiSheets.showChatHistorySheet(
+                this,
+                store,
+                tr,
+                onNewChat = { newChat() },
+                onOpenConv = { c -> openConv(c) },
+                onDeleteConv = { c, after ->
+                    val currentId = store.current().id
+                    confirm("\"${c.title}\" silinsin mi?", {
+                        store.deleteConv(c.id)
+                        if (c.id == currentId) {
+                            val next = store.newConv()
+                            store.setCurrent(next)
+                            renderConv(next)
+                        }
+                        after()
+                    }, {})
+                },
+                onExportConv = { exportConv() }
+            )
+        })
+        sideList.addView(drawerItem("reminder", "Hatırlatmalar", currentPageIdx == 2) {
+            closeSide(); showPage(2)
+        })
+        sideList.addView(drawerItem("star", "Favoriler", currentPageIdx == 5) {
+            closeSide(); showPage(5)
+        })
+        sideList.addView(drawerItem("info", "Uygulama Hakkında") {
+            closeSide(); MainUiSheets.showAboutSheet(this, ABOUT)
+        })
+
         sc.addView(sideList)
         p.addView(sc, LinearLayout.LayoutParams(-1, 0, 1f))
-        add(p, Ui.button(this, "Panoya kopyala") { exportConv() })
+
+        val bottomDiv = View(this).apply { setBackgroundColor(t.line) }
+        p.addView(bottomDiv, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(8)
+        })
+        p.addView(drawerItem("jgear", "Ayarlar", currentPageIdx == 4) {
+            closeSide(); showPage(4)
+        })
         return p
     }
 
     private fun openSide() {
-        refreshSideList()
+        if (::mainContentView.isInitialized && !ThemeManager.current.isLight) {
+            UiEffects.applyGlassBlur(mainContentView, 14f)
+        }
         scrim.visibility = View.VISIBLE
         sidePanel.visibility = View.VISIBLE
+        if (ThemeManager.shouldAnimate(this)) {
+            sidePanel.alpha = 0f
+            sidePanel.translationX = -dp(260).toFloat()
+            sidePanel.animate().alpha(1f).translationX(0f).setDuration(200L).start()
+        } else {
+            sidePanel.alpha = 1f
+            sidePanel.translationX = 0f
+        }
     }
 
     private fun closeSide() {
+        if (::mainContentView.isInitialized) UiEffects.clearGlassBlur(mainContentView)
         scrim.visibility = View.GONE
         sidePanel.visibility = View.GONE
-    }
-
-    private fun refreshSideList() {
-        sideList.removeAllViews()
-        val current = store.current().id
-        for (c in store.convs()) {
-            val date = SimpleDateFormat("d MMM HH:mm", tr).format(Date(c.updated))
-            val marker = if (c.id == current) "● " else ""
-            val b = Ui.button(this, marker + c.title + "\n" + date) { openConv(c) }
-            b.setOnLongClickListener {
-                confirm("\"${c.title}\" silinsin mi?", {
-                    store.deleteConv(c.id)
-                    if (c.id == current) newChat() else refreshSideList()
-                }, {})
-                true
-            }
-            val lp = LinearLayout.LayoutParams(-1, -2)
-            lp.topMargin = dp(8)
-            sideList.addView(b, lp)
-        }
     }
 
     private fun newChat() {
@@ -1228,7 +1745,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             2 -> "Konuşuyor…"
             else -> "Hazır"
         }
-        orbStatus.text = txt
+        orbStatus.text = if (state == 0) "Daima Yanında..." else txt
         voiceStatus.text = txt
         chatOrbStatus?.text = when (state) {
             1 -> "Dinliyor…"
@@ -1247,9 +1764,14 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val engine = tts ?: return
         engine.setLanguage(tr)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            private fun handleFinished() {
+                runOnUiThread { setOrb(0); stopBarge(); voiceTurn = false; keepScreen(false); afterSpeech() }
+            }
             override fun onStart(id: String?) { runOnUiThread { setOrb(2); if (voiceTurn) startBarge() } }
-            override fun onDone(id: String?) { runOnUiThread { setOrb(0); stopBarge(); voiceTurn = false; keepScreen(false); afterSpeech() } }
-            override fun onError(id: String?) { runOnUiThread { setOrb(0); stopBarge(); voiceTurn = false; keepScreen(false); afterSpeech() } }
+            override fun onDone(id: String?) { handleFinished() }
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String?) { handleFinished() }
+            override fun onError(utteranceId: String?, errorCode: Int) { handleFinished() }
             @android.annotation.SuppressLint("NewApi")
             override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) { lastPos = start; runOnUiThread { pulseOrb(0.9f) } }
         })
@@ -1390,7 +1912,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun setMicUi(on: Boolean) {
         for (b in micBtns) {
-            b.text = if (on) "⏹ Gönder" else (b.tag as? String ?: "🎤")
+            b.text = if (on) "Durdur ve gönder" else (b.tag as? String ?: "Konuş")
         }
         refreshHomeMic()
         keepScreen(on)
@@ -1475,6 +1997,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     }
 
     private fun confirm(msg: String, onYes: () -> Unit, onNo: () -> Unit) {
+        if (isFinishing || isDestroyed) return
         AlertDialog.Builder(this)
             .setMessage(msg)
             .setPositiveButton("Evet") { _, _ -> onYes() }
@@ -1501,7 +2024,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                 return
             }
             if (isOnline() && hasAiKey()) {
-                askAi(raw)
+                askAi()
             } else {
                 val hits = searchFacts(raw)
                 say("Bunu internetsiz anlayamadım." + (if (hits.isNotEmpty()) " Notlarda: " + hits.joinToString(". ") else ""))
@@ -1578,7 +2101,21 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             return true
         }
 
-        val flm = Regex("^(film|dizi) (ara|bul)[:,]? +(.+)$").find(s); if (flm != null) { val tk = store.str("bulut"); if (tk.isBlank()) { say("Aries Bulut anahtarı yok."); return true }; showThinking(); thread { try { val r = Ai.film(tk, flm.groupValues[3]); runOnUiThread { hideThinking(); say(r) } } catch (e: Exception) { runOnUiThread { hideThinking(); say(Ai.friendly(e)) } } }; return true }
+        val flm = Regex("^(film|dizi) (ara|bul)[:,]? +(.+)$").find(s)
+        if (flm != null) {
+            val tk = store.str("bulut")
+            if (tk.isBlank()) { say("Aries Bulut anahtarı yok."); return true }
+            showThinking()
+            thread {
+                try {
+                    val r = Ai.film(tk, flm.groupValues[3])
+                    runUiAlive { hideThinking(); say(r) }
+                } catch (e: Exception) {
+                    runUiAlive { hideThinking(); say(Ai.friendly(e)) }
+                }
+            }
+            return true
+        }
         val res = Regex("^araştır[:,]?\\s+(.+)$").find(s)
         if (res != null) {
             doResearch(res.groupValues[1])
@@ -1598,8 +2135,23 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             return true
         }
 
-        if (Regex("^(haberler|haberleri (oku|getir|göster))$").containsMatchIn(s)) {
-            if (isOnline()) fetchNews(newsTopic(), true) else say(NO_NET)
+        if (Regex("^(haberler|genel haberler)$").containsMatchIn(s)) {
+            startActivity(Intent(this, NewsActivity::class.java).putExtra(NewsActivity.EXTRA_NEWS_TAB, NewsTab.GENERAL.index))
+            say("Haberler açılıyor.")
+            return true
+        }
+        if (Regex("^(iş haberleri|is haberleri|iş ve kariyer haberleri|kariyer haberleri)$").containsMatchIn(s)) {
+            startActivity(Intent(this, NewsActivity::class.java).putExtra(NewsActivity.EXTRA_NEWS_TAB, NewsTab.CAREER.index))
+            say("İş ve kariyer haberleri açılıyor.")
+            return true
+        }
+        if (Regex("^haberleri (oku|getir|göster)$").containsMatchIn(s)) {
+            if (isOnline()) fetchNews(true) else {
+                val cached = NewsEngine.readCached(this, NewsTab.GENERAL).items.take(5)
+                if (cached.isNotEmpty()) {
+                    say("Çevrimdışı önbellekten son başlıklar:\n" + cached.joinToString("\n") { "• ${it.title}" })
+                } else say(NO_NET)
+            }
             return true
         }
 
@@ -1619,7 +2171,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         "groq" to store.str("groqModel"),
         "mistral" to store.str("mistralModel")
     )
-    private fun providerOrder(): List<String> = Ai.ALL
+    private fun providerOrder(): List<String> {
+        val pref = store.str("order", "auto")
+        return if (pref in Ai.ALL) listOf(pref) + Ai.ALL.filter { it != pref } else Ai.ALL
+    }
 
     private fun needsLive(t: String): Boolean {
         val l = t.lowercase(java.util.Locale("tr", "TR"))
@@ -1627,22 +2182,22 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         return keys.any { l.contains(it) } || l.contains("?") || listOf("kim ", "kimdir", "nedir", "kaç ", "hangi", "nerede", "ne zaman", "neden", "kaçta", "var mı", "ne kadar", "kazandı", "yendi", "sezon", "gol").any { l.contains(it) }
     }
 
-    private fun askAi(text: String) {
+    private fun askAi() {
         val c = store.current()
         val hist = c.msgs.filter { it.first == "user" || it.first == "assistant" }.takeLast(20)
         showThinking()
         thread {
             try {
-                uiHandler.post { orbThink(4) }
+                uiHandler.post { if (!isFinishing && !isDestroyed) orbThink(4) }
                 val raw = Ai.chat(listOf("bulut") + providerOrder(), providerKeys() + ("bulut" to store.str("bulut")), providerModels(), SYS, hist)
                 val (cmd, reply) = Ai.parseReply(raw)
-                runOnUiThread {
+                runUiAlive {
                     hideThinking()
                     if (cmd.isNotBlank()) handle(cmd, true)
                     else say(reply.ifEmpty { "Anlaşılamadı." }, ai = true)
                 }
             } catch (e: Exception) {
-                runOnUiThread {
+                runUiAlive {
                     hideThinking()
                     say(Ai.friendly(e))
                 }
@@ -1656,14 +2211,16 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         showThinking()
         thread {
             try {
-                uiHandler.post { orbThink(5) }
-                var hz = "ok"; val tk = store.str("bulut"); val a = (if (tk.isNotBlank()) try { Ai.hizli(tk, q) } catch (e: Exception) { hz = e.message ?: "hata"; null } else { hz = "anahtar yok"; null }) ?: Ai.research(listOf("bulut") + providerOrder(), providerKeys() + ("bulut" to store.str("bulut")), providerModels(), q)
-                runOnUiThread {
+                uiHandler.post { if (!isFinishing && !isDestroyed) orbThink(5) }
+                val tk = store.str("bulut")
+                val a = (if (tk.isNotBlank()) try { Ai.hizli(tk, q) } catch (_: Exception) { null } else null)
+                    ?: Ai.research(listOf("bulut") + providerOrder(), providerKeys() + ("bulut" to tk), providerModels(), q)
+                runUiAlive {
                     hideThinking()
                     say(a.text.ifEmpty { "Sonuç bulamadım." }, a.text, a.sources.take(5).map { it.title to it.url }, ai = true)
                 }
             } catch (e: Exception) {
-                runOnUiThread { hideThinking(); say(Ai.friendly(e)) }
+                runUiAlive { hideThinking(); say(Ai.friendly(e)) }
             }
         }
     }
@@ -1674,11 +2231,12 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         showThinking()
         thread {
             try {
-                uiHandler.post { orbThink(6) }
-                val r = Ai.translate(providerOrder(), providerKeys(), providerModels(), lang, text)
-                runOnUiThread { hideThinking(); say(r, ai = true) }
+                uiHandler.post { if (!isFinishing && !isDestroyed) orbThink(6) }
+                val tk = store.str("bulut")
+                val r = Ai.translate(listOf("bulut") + providerOrder(), providerKeys() + ("bulut" to tk), providerModels(), lang, text)
+                runUiAlive { hideThinking(); say(r, ai = true) }
             } catch (e: Exception) {
-                runOnUiThread { hideThinking(); say(Ai.friendly(e)) }
+                runUiAlive { hideThinking(); say(Ai.friendly(e)) }
             }
         }
     }
@@ -1690,7 +2248,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         thread {
             val result = try { "Başarılı: " + Ai.ping(who, key, providerModels()[who].orEmpty()).take(50) }
             catch (e: Exception) { "Başarısız: " + Ai.friendly(e) }
-            runOnUiThread { showTest(result) }
+            runUiAlive { showTest(result) }
         }
     }
 
@@ -1699,31 +2257,45 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     private fun orderLabel(): String = store.str("order", "auto")
 
     private fun pickOrder() {
+        if (isFinishing || isDestroyed) return
         val values = arrayOf("auto", "gemini", "groq", "mistral")
-        store.put("order", values[0])
-        refreshToggles()
+        val labels = arrayOf("Otomatik (Bulut öncelikli)", "Gemini öncelikli", "Groq öncelikli", "Mistral öncelikli")
+        val current = values.indexOf(orderLabel()).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Yapay zekâ öncelik sırası")
+            .setSingleChoiceItems(labels, current) { dlg, which ->
+                store.put("order", values[which])
+                refreshToggles()
+                dlg.dismiss()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
     }
 
     private fun setNewsText(t: String) { if (::newsView.isInitialized) newsView.text = t }
     private fun setStockText(t: String) { if (::stockView.isInitialized) stockView.text = t }
 
-    private fun fetchNews(topic: String, speak: Boolean) {
+    private fun fetchNews(speak: Boolean) {
         setNewsText("Haberler alınıyor...")
-        thread {
-            try {
-                val titles = Net.newsTitles(topic)
-                val shown = titles.take(5).joinToString("\n\n") { "• $it" }
-                runOnUiThread {
-                    setNewsText(shown)
-                    if (speak) say(shown)
+        ioExecutor.execute {
+            val result = NewsEngine.fetchTab(applicationContext, NewsTab.GENERAL, force = false)
+            val top5 = result.items.take(5)
+            val shown = if (top5.isEmpty()) {
+                result.errorMessage ?: "Haberler alınamadı."
+            } else {
+                top5.joinToString("\n\n") { "• ${it.title}" }
+            }
+            runUiAlive {
+                setNewsText(shown)
+                if (speak) {
+                    if (top5.isEmpty()) say(shown)
+                    else say("Son 5 haber başlığı:\n" + top5.joinToString(". ") { it.title })
                 }
-            } catch (e: Exception) {
-                runOnUiThread { setNewsText("Haberler alınamadı.") }
             }
         }
     }
 
-    private fun fetchWatchlist(speak: Boolean) {
+    private fun fetchWatchlist() {
         val list = store.watch()
         val token = FinanceKeyStore.read(this)
         if (list.isEmpty()) {
@@ -1731,12 +2303,20 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             return
         }
         if (token.isBlank()) {
-            setStockText("Hisse listesi kayıtlı. Fiyatları görmek için Piyasa Merkezi'nden Finnhub anahtarını güvenli biçimde kaydet.")
+            refreshAssistStockSection()
+            setStockText("Finnhub için anahtar eklenmemiş.")
             return
         }
-        thread {
-            val lines = list.map { sym -> try { Net.quote(sym, token) } catch (e: Exception) { "$sym: hata" } }
-            runOnUiThread { setStockText(lines.joinToString("\n")) }
+        ioExecutor.execute {
+            val futures = list.map { sym ->
+                stockExecutor.submit<String> {
+                    try { Net.quote(sym, token) } catch (_: Exception) { "$sym: hata" }
+                }
+            }
+            val lines = futures.map { f ->
+                runCatching { f.get(15, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault("--")
+            }
+            runUiAlive { setStockText(lines.joinToString("\n")) }
         }
     }
 
@@ -1745,8 +2325,16 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         taskBox.removeAllViews()
         val arr = store.tasks()
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            taskBox.addView(Ui.button(this, (if (o.getBoolean("d")) "✓ " else "○ ") + o.getString("t")) { toggleTask(i) })
+            val o = arr.optJSONObject(i) ?: continue
+            val done = o.optBoolean("d", false)
+            val row = Ui.listRow(
+                this,
+                if (done) "check" else "circle_outline",
+                o.optString("t"),
+                if (done) "Tamamlandı" else "Yapılacak",
+                null
+            ) { toggleTask(i) }
+            taskBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }
     }
 
@@ -1764,8 +2352,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun toggleTask(i: Int) {
         val arr = store.tasks()
-        val o = arr.getJSONObject(i)
-        o.put("d", !o.getBoolean("d"))
+        val o = arr.optJSONObject(i) ?: return
+        o.put("d", !o.optBoolean("d", false))
         store.saveTasks(arr)
         refreshTasks()
     }
@@ -1774,8 +2362,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val arr = store.tasks()
         val out = JSONArray()
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            if (!o.getBoolean("d")) out.put(o)
+            val o = arr.optJSONObject(i) ?: continue
+            if (!o.optBoolean("d", false)) out.put(o)
         }
         store.saveTasks(out)
         refreshTasks()
@@ -1826,6 +2414,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     }
 
     private fun requestCloudMemoryConsent(raw: String) {
+        if (isFinishing || isDestroyed) return
         pendingFact = raw
         AlertDialog.Builder(this)
             .setTitle("Aries Bulut hafıza izni")
@@ -1877,14 +2466,14 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         thread {
             try {
                 val ans = Ai.chat(listOf("bulut"), mapOf("bulut" to tk), emptyMap(), "", listOf(Pair("user", t)))
-                runOnUiThread {
+                runUiAlive {
                     hideThinking()
                     if (fact != null && ans.startsWith("Not ettim")) store.addFact(fact)
                     if (ans.startsWith("Bütün notları sildim")) store.clearFacts()
                     say(ans)
                 }
             } catch (e: Exception) {
-                runOnUiThread { hideThinking(); say(Ai.friendly(e)) }
+                runUiAlive { hideThinking(); say(Ai.friendly(e)) }
             }
         }
         return true
@@ -1927,7 +2516,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         if (level < 0 || scale <= 0) return null
-        return Pair(level * 100 / scale, status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL || status == BatteryManager.BATTERY_STATUS_FULL)
+        return Pair(level * 100 / scale, status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
     }
 
     private fun batteryText(): String {

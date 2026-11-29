@@ -1,8 +1,9 @@
 package com.cem.jarvis
 
-import java.net.HttpURLConnection
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.net.URI
-import java.net.URL
 import java.util.Locale
 
 data class CareerResearchLink(
@@ -29,7 +30,7 @@ data class CareerEmployerResearch(
     val limitations: String,
     val visibleText: String? = null
 ) {
-    fun toPromptText(): String = buildString {
+    fun toPromptText(): String = Privacy.sanitizeCloudText(buildString {
         appendLine("KAYNAK SAYFASI KONTROLÜ")
         appendLine("İlan bağlantısı: " + sourceUrl)
         appendLine("Son yönlendirilen adres: " + (finalUrl ?: "alınamadı"))
@@ -75,7 +76,7 @@ data class CareerEmployerResearch(
         appendLine()
         appendLine("SINIRLAR: Arama sonuçları tek başına şirketin hukuken kayıtlı olduğunu, ilanı yayımlayan tarafın işveren olduğunu veya başvurunun açık olduğunu kanıtlamaz. Resmî sicil/kurum kaydı doğrudan açılıp doğrulanmadıysa bunu doğrulanmış gibi sunma.")
         appendLine(limitations)
-    }
+    })
 }
 
 object CareerEmployerResearcher {
@@ -120,20 +121,69 @@ object CareerEmployerResearcher {
         return (1..3).firstNotNullOfOrNull { match.groups[it]?.value }
     }
 
+    private fun extractEmployerFromJsonLd(value: Any?): String? {
+        when (value) {
+            is JSONArray -> {
+                for (i in 0 until value.length()) {
+                    extractEmployerFromJsonLd(value.opt(i))?.let { return it }
+                }
+            }
+            is JSONObject -> {
+                val rawHiring = value.opt("hiringOrganization")
+                when (rawHiring) {
+                    is String -> plainText(rawHiring).takeIf { it.isNotBlank() }?.let { return it.take(200) }
+                    is JSONObject -> plainText(rawHiring.optString("name")).takeIf { it.isNotBlank() }?.let { return it.take(200) }
+                    is JSONArray -> extractEmployerFromJsonLd(rawHiring)?.let { return it }
+                }
+                val types = value.opt("@type")
+                val isOrg = when (types) {
+                    is String -> types.equals("Organization", ignoreCase = true) ||
+                        types.equals("Corporation", ignoreCase = true) ||
+                        types.equals("GovernmentOrganization", ignoreCase = true)
+                    is JSONArray -> (0 until types.length()).any { idx ->
+                        val t = types.optString(idx)
+                        t.equals("Organization", true) || t.equals("Corporation", true) || t.equals("GovernmentOrganization", true)
+                    }
+                    else -> false
+                }
+                if (isOrg) {
+                    plainText(value.optString("name")).takeIf { it.isNotBlank() }?.let { return it.take(200) }
+                }
+                value.opt("@graph")?.let { graph ->
+                    extractEmployerFromJsonLd(graph)?.let { return it }
+                }
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key == "@graph" || key == "hiringOrganization") continue
+                    val nested = value.opt(key)
+                    if (nested is JSONObject || nested is JSONArray) {
+                        extractEmployerFromJsonLd(nested)?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     internal fun extractStructuredEmployer(html: String): String? {
         val scripts = Regex(
             """(?is)<script\b[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script\s*>"""
         ).findAll(html)
         for (script in scripts) {
-            val block = script.groupValues[1]
+            val block = script.groupValues[1].trim()
+            if (block.isNotBlank()) {
+                val parsed = runCatching { JSONTokener(block).nextValue() }.getOrNull()
+                extractEmployerFromJsonLd(parsed)?.let { return it }
+            }
             val name = Regex(
                 """(?is)"hiringOrganization"\s*:\s*\{.{0,500}?"name"\s*:\s*"((?:\\.|[^"])*)""""
             ).find(block)?.groupValues?.getOrNull(1)
-            if (!name.isNullOrBlank()) return name.replace("\\/", "/").take(200)
+            if (!name.isNullOrBlank()) return plainText(name.replace("\\/", "/")).take(200)
             val jobTitleEmployer = Regex(
                 """(?is)"@type"\s*:\s*"Organization".{0,300}?"name"\s*:\s*"((?:\\.|[^"])*)""""
             ).find(block)?.groupValues?.getOrNull(1)
-            if (!jobTitleEmployer.isNullOrBlank()) return jobTitleEmployer.take(200)
+            if (!jobTitleEmployer.isNullOrBlank()) return plainText(jobTitleEmployer.replace("\\/", "/")).take(200)
         }
         return null
     }
@@ -164,51 +214,42 @@ object CareerEmployerResearcher {
         if (!uri.scheme.equals("https", true) || uri.host.isNullOrBlank()) {
             return PageInspection(null, null, null, null, null)
         }
-        val connection = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull()
-            ?: return PageInspection(null, null, null, null, null)
+        var connection: java.net.HttpURLConnection? = null
         return try {
-            connection.instanceFollowRedirects = true
-            connection.connectTimeout = 6500
-            connection.readTimeout = 8000
-            connection.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
+            connection = Net.openSafeHttpsConnection(
+                initialUrl = url,
+                connectTimeoutMs = 6500,
+                readTimeoutMs = 8000,
+                extraHeaders = mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36",
+                    "Accept" to "text/html,application/xhtml+xml"
+                )
             )
-            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml")
             val status = connection.responseCode
             val finalUrl = connection.url.toString()
             val contentType = connection.contentType.orEmpty()
             if (status !in 200..299 || (!contentType.contains("html", true) && contentType.isNotBlank())) {
+                runCatching { connection.errorStream?.close() }
                 PageInspection(status, finalUrl, null, null, null)
             } else {
-                val bytes = connection.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var total = 0
-                    while (total < 220_000) {
-                        val count = input.read(buffer, 0, minOf(buffer.size, 220_000 - total))
-                        if (count <= 0) break
-                        out.write(buffer, 0, count)
-                        total += count
-                    }
-                    out.toByteArray()
-                }
+                val bytes = connection.inputStream.use { Net.readLimitedBytes(it, 220_000) }
                 inspectHtml(String(bytes, Charsets.UTF_8), status, finalUrl)
             }
         } catch (_: Exception) {
             PageInspection(null, null, null, null, null)
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 
     private fun runSearch(query: String): List<CareerResearchLink> {
-        if (query.isBlank()) return emptyList()
-        val hits = runCatching { Net.webSearch(query, 4) }.getOrElse {
-            runCatching { Net.webSearchBing(query, 4) }.getOrDefault(emptyList())
+        val safeQuery = Privacy.sanitizeCloudText(query).trim()
+        if (safeQuery.isBlank()) return emptyList()
+        val hits = runCatching { Net.webSearch(safeQuery, 4) }.getOrElse {
+            runCatching { Net.webSearchBing(safeQuery, 4) }.getOrDefault(emptyList())
         }
         return hits.asSequence()
-            .filter { it.url.startsWith("https://") }
+            .filter { UrlSafety.isValidHttpsUrl(it.url) }
             .distinctBy { it.url.substringBefore("#").lowercase(Locale.ROOT) }
             .take(4)
             .map { CareerResearchLink(it.title.take(220), it.url, it.snippet.take(700)) }
@@ -268,13 +309,15 @@ object CareerEmployerResearcher {
                 "İşveren adı kaynak sayfasından güvenilir biçimde çıkarılamadı. Platform adı işveren adı gibi kullanılmadı."
         }
 
-        val companyQuery = if (employer != null) {
-            "\"" + employer + "\" resmi web sitesi faaliyet alanı Türkiye şirket"
+        val safeEmployer = employer?.let { Privacy.sanitizeCloudText(it).trim() }?.takeIf { it.isNotBlank() }
+        val safeTitle = Privacy.sanitizeCloudText(hit.title.take(140)).trim()
+        val companyQuery = if (safeEmployer != null) {
+            "\"" + safeEmployer + "\" resmi web sitesi faaliyet alanı Türkiye şirket"
         } else {
-            "\"" + hit.title.take(140) + "\" \"" + host + "\" ilan işveren şirket resmi kaynak"
+            "\"" + safeTitle + "\" \"" + host + "\" ilan işveren şirket resmi kaynak"
         }
         val companyResults = runSearch(companyQuery)
-        val registryQuery = employer?.let {
+        val registryQuery = safeEmployer?.let {
             "\"" + it + "\" site:ticaretsicil.gov.tr OR site:ticaretsicilgazetesi.gov.tr MERSİS şirket kaydı"
         }
         val registryResults = registryQuery?.let(::runSearch).orEmpty()

@@ -130,4 +130,155 @@ class FinanceDataTest {
         assertFalse(FinanceData.isValidSymbol("THYAO IS"))
         assertFalse(FinanceData.isValidSymbol(""))
     }
+
+    @Test
+    fun timestampWithoutMillisecondsOrMalformedTimestampIsHandledSafely() {
+        val noMillis = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        assertFalse(FinanceData.timestampIsStale(noMillis))
+        assertTrue(FinanceData.timestampIsStale("not-a-timestamp"))
+    }
+
+    @Test
+    fun parsesTcmbXmlWithUnitDivisionCommaDecimalsAndInvalidRowFiltering() {
+        // SENTETİK ÖRNEK: Gerçek TCMB today.xml şemasına göre sentetik test örneği.
+        val calendar = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Istanbul"))
+        val yyyy = calendar.get(java.util.Calendar.YEAR)
+        val mm = calendar.get(java.util.Calendar.MONTH) + 1
+        val dd = calendar.get(java.util.Calendar.DAY_OF_MONTH)
+        val tarihAttr = "%02d.%02d.%04d".format(java.util.Locale.US, dd, mm, yyyy)
+        val syntheticTcmbXml = """
+            <?xml version="1.0" encoding="ISO-8859-9"?>
+            <Tarih_Date Tarih="$tarihAttr" Date="${"%02d/%02d/%04d".format(java.util.Locale.US, mm, dd, yyyy)}">
+              <Currency CurrencyCode="USD">
+                <Unit>1</Unit>
+                <Isim>ABD DOLARI</Isim>
+                <ForexBuying>35,1234</ForexBuying>
+                <ForexSelling>35.2500</ForexSelling>
+              </Currency>
+              <Currency CurrencyCode="EUR">
+                <Unit>10</Unit>
+                <Isim>EURO</Isim>
+                <ForexBuying>370,0000</ForexBuying>
+                <ForexSelling>372,5000</ForexSelling>
+              </Currency>
+              <Currency CurrencyCode="GBP">
+                <Unit>1</Unit>
+                <ForexBuying>-1</ForexBuying>
+                <ForexSelling></ForexSelling>
+              </Currency>
+            </Tarih_Date>
+        """.trimIndent()
+
+        val bytes = syntheticTcmbXml.toByteArray(java.nio.charset.Charset.forName("ISO-8859-9"))
+        val decoded = FinanceData.decodeXmlBytes(bytes, "application/xml")
+        assertTrue(decoded.contains("ABD DOLARI"))
+
+        val snapshot = FinanceData.parseTcmbXml(decoded)
+        assertEquals(listOf("tcmb"), snapshot.sources)
+        assertEquals(2, snapshot.prices.size)
+
+        val usd = snapshot.prices.first { it.id == "usd" }
+        assertEquals(35.1234, usd.bid, 0.0001)
+        assertEquals(35.25, usd.ask, 0.0001)
+        assertEquals("tcmb", usd.source)
+
+        val eur = snapshot.prices.first { it.id == "eur" }
+        assertEquals(37.0, eur.bid, 0.0001)
+        assertEquals(37.25, eur.ask, 0.0001)
+    }
+
+    @Test
+    fun tcmbStalenessRespectsWeekendsAndTurkishPublicHolidaysInIstanbulTime() {
+        val tz = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+        fun istanbulMillis(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long =
+            java.util.Calendar.getInstance(tz, java.util.Locale.US).apply {
+                set(year, month - 1, day, hour, minute, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+        // Cumartesi: Cuma kuru (2026-11-27) güncel kabul edilir.
+        val saturdayNoon = istanbulMillis(2026, 11, 28, 12, 0)
+        assertFalse(FinanceData.isTcmbFxStale("2026-11-27", saturdayNoon))
+        assertTrue(FinanceData.isTcmbFxStale("2026-11-26", saturdayNoon))
+
+        // Pazartesi 10:00 (15:35 öncesi): Cuma kuru hâlâ günceldir.
+        val mondayMorning = istanbulMillis(2026, 11, 30, 10, 0)
+        assertFalse(FinanceData.isTcmbFxStale("2026-11-27", mondayMorning))
+
+        // Resmî tatil (29 Ekim Perşembe 2026): 28 Ekim Çarşamba kuru günceldir.
+        val republicDayAfternoon = istanbulMillis(2026, 10, 29, 16, 0)
+        assertFalse(FinanceData.isTcmbFxStale("2026-10-28", republicDayAfternoon))
+        assertTrue(FinanceData.isTcmbFxStale("2026-10-27", republicDayAfternoon))
+    }
+
+    @Test
+    fun mergePrefersTcmbForFxAndSerializesCacheRoundTrip() {
+        // SENTETİK ÖRNEK: TCMB + try-full birleşim ve önbellek gidiş-dönüş testi.
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        val fallbackJson = """
+            {
+              "date":"2026-11-28",
+              "updated_at":"__NOW__",
+              "is_stale":false,
+              "sources":["tcmb","truncgil"],
+              "try":{
+                "xau_gram":{"bid":5700.0,"ask":5720.0,"source":"truncgil","updated_at":"__NOW__","stale":false},
+                "usd":{"bid":34.0,"ask":34.5,"source":"fallback_fx","updated_at":"__NOW__","stale":false},
+                "gbp":{"bid":43.0,"ask":43.5,"source":"fallback_fx","updated_at":"__NOW__","stale":false}
+              }
+            }
+        """.trimIndent().replace("__NOW__", now)
+        val fallbackSnapshot = FinanceData.parseTurkishMarket(fallbackJson)
+
+        val tcmbSnapshot = TurkishMarketSnapshot(
+            date = "2026-11-28",
+            updatedAt = now,
+            stale = false,
+            sources = listOf("tcmb"),
+            prices = listOf(
+                FinancePricePoint("usd", "ABD doları", 35.10, 35.20, "tcmb", now, false)
+            )
+        )
+
+        val merged = FinanceData.mergeMarketSnapshots(tcmbSnapshot, fallbackSnapshot)
+        assertEquals("tcmb", merged.prices.first { it.id == "usd" }.source)
+        assertEquals(35.10, merged.prices.first { it.id == "usd" }.bid, 0.001)
+        assertEquals("fallback_fx", merged.prices.first { it.id == "gbp" }.source)
+        assertEquals("truncgil", merged.prices.first { it.id == "xau_gram" }.source)
+
+        val roundTrip = FinanceData.parseTurkishMarket(FinanceData.serializeSnapshotToCacheJson(merged))
+        assertEquals(merged.prices.size, roundTrip.prices.size)
+    }
+
+    @Test
+    fun retryPolicyRetriesMaxTwoTimesOn429And5xxOnly() {
+        val recordedDelays = mutableListOf<Long>()
+        var attempts = 0
+        val value = FinanceData.executeWithRetry(
+            maxRetries = 2,
+            baseDelayMs = 500L,
+            sleeper = { recordedDelays.add(it) }
+        ) {
+            attempts++
+            if (attempts < 3) throw FinanceData.RetryableHttpException(429, "limit")
+            "ok"
+        }
+        assertEquals("ok", value)
+        assertEquals(3, attempts)
+        assertEquals(listOf(500L, 1000L), recordedDelays)
+
+        var fatalAttempts = 0
+        try {
+            FinanceData.executeWithRetry(maxRetries = 2, sleeper = {}) {
+                fatalAttempts++
+                throw java.io.IOException("HTTP 401")
+            }
+        } catch (_: java.io.IOException) {
+        }
+        assertEquals(1, fatalAttempts)
+    }
 }

@@ -10,12 +10,21 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 // ============================================================
 // Zamanlı hatırlatmalar. Tamamen telefonda çalışır, internet gerektirmez.
@@ -54,7 +63,7 @@ object Reminders {
         for (item in list) {
             arr.put(JSONObject().put("id", item.id).put("time", item.time).put("text", item.text))
         }
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).commit()
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
     }
 
     fun upcoming(ctx: Context): List<Item> {
@@ -81,20 +90,45 @@ object Reminders {
         )
     }
 
-    private fun canScheduleExactAlarms(ctx: Context): Boolean {
+    fun canScheduleExactAlarms(ctx: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         return am.canScheduleExactAlarms()
     }
 
-    private fun schedule(ctx: Context, item: Item): Boolean {
+    fun exactAlarmPermissionIntent(ctx: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || canScheduleExactAlarms(ctx)) return null
+        return Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:" + ctx.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    private fun schedule(ctx: Context, item: Item) {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+            throw SecurityException("Android kesin alarm izni kapalı.")
+        }
         am.setAlarmClock(
             AlarmManager.AlarmClockInfo(item.time, openAppPending(ctx)),
             firePending(ctx, item.id, item.text)
         )
-        return true
+    }
+
+    fun addFallbackWithWorkManager(ctx: Context, time: Long, text: String): Item {
+        val list = load(ctx)
+        var id = (System.currentTimeMillis() % 1000000000L).toInt()
+        while (list.any { it.id == id }) id++
+        val item = Item(id, time, text)
+        list.add(item)
+        save(ctx, list)
+        val delayMs = (time - System.currentTimeMillis()).coerceAtLeast(0L)
+        val req = OneTimeWorkRequestBuilder<ReminderFallbackWorker>()
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .setInputData(Data.Builder().putInt("id", id).putString("text", text).build())
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("reminder_$id", ExistingWorkPolicy.REPLACE, req)
+        return item
     }
 
     fun add(ctx: Context, time: Long, text: String): Item {
@@ -107,17 +141,12 @@ object Reminders {
         }
         list.add(item)
         save(ctx, list)
-        val scheduled = try {
+        try {
             schedule(ctx, item)
         } catch (e: SecurityException) {
             list.removeAll { it.id == item.id }
             save(ctx, list)
             throw e
-        }
-        if (!scheduled) {
-            list.removeAll { it.id == item.id }
-            save(ctx, list)
-            throw SecurityException("Android kesin alarm izni kapalı.")
         }
         return item
     }
@@ -131,7 +160,10 @@ object Reminders {
 
     fun cancelAll(ctx: Context) {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        for (item in load(ctx)) am.cancel(firePending(ctx, item.id, item.text))
+        for (item in load(ctx)) {
+            am.cancel(firePending(ctx, item.id, item.text))
+            runCatching { WorkManager.getInstance(ctx).cancelUniqueWork("reminder_${item.id}") }
+        }
         save(ctx, ArrayList())
     }
 
@@ -172,7 +204,12 @@ object Reminders {
             ch.enableVibration(true)
             nm.createNotificationChannel(ch)
         }
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, CHANNEL) else Notification.Builder(ctx)
+        val b = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(ctx, CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(ctx)
+        }
         b.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
         b.setContentTitle("Jarvis")
         b.setContentText(text)
@@ -181,7 +218,9 @@ object Reminders {
         b.setCategory(Notification.CATEGORY_ALARM)
         b.setContentIntent(openAppPending(ctx, id, text))
         if (Build.VERSION.SDK_INT < 26) {
+            @Suppress("DEPRECATION")
             b.setDefaults(Notification.DEFAULT_ALL)
+            @Suppress("DEPRECATION")
             b.setPriority(Notification.PRIORITY_HIGH)
         }
         nm.notify(id, b.build())
@@ -213,22 +252,31 @@ object Reminders {
             say("Saati anlayamadım. Mesela yarın saat 15.30'da doktor, diye söyle.")
             return true
         }
+        var usedFallback = false
         val item = try {
             add(ctx, p.time, p.text)
         } catch (e: Exception) {
             if (e is SecurityException) {
-                say("Android kesin alarm izni kapalı. Aries'in hatırlatma kurabilmesi için uygulama ayarlarından Alarmlar ve hatırlatmalar iznini aç.")
+                usedFallback = true
+                exactAlarmPermissionIntent(ctx)?.let { intent ->
+                    runCatching { ctx.startActivity(intent) }
+                }
+                addFallbackWithWorkManager(ctx, p.time, p.text)
             } else {
                 say("Hatırlatmayı kuramadım: " + (e.message ?: "bilinmeyen hata"))
+                return true
             }
-            return true
         }
         if (upcoming(ctx).none { it.id == item.id }) {
             say("Hatırlatma kaydedilemedi, tekrar dener misin?")
             return true
         }
         val what = if (item.text == "hatırlatma") "" else ": " + item.text
-        say("Tamam, " + describe(item.time) + " hatırlatacağım" + what + "." + warnIfDisabled(ctx))
+        if (usedFallback) {
+            say("Tamam, " + describe(item.time) + " için yaklaşık hatırlatma kuruldu" + what + ". Tam zamanlı alarm için SCHEDULE_EXACT_ALARM iznini aç." + warnIfDisabled(ctx))
+        } else {
+            say("Tamam, " + describe(item.time) + " hatırlatacağım" + what + "." + warnIfDisabled(ctx))
+        }
         return true
     }
 
@@ -242,16 +290,21 @@ object Reminders {
         val c = Calendar.getInstance()
         c.timeInMillis = time
         val hm = SimpleDateFormat("HH:mm", tr).format(c.time)
-        val today = Calendar.getInstance()
-        today.set(Calendar.HOUR_OF_DAY, 0)
-        today.set(Calendar.MINUTE, 0)
-        today.set(Calendar.SECOND, 0)
-        today.set(Calendar.MILLISECOND, 0)
-        val diffDays = ((time - today.timeInMillis) / 86400000L).toInt()
-        val mins = (time - now.timeInMillis) / 60000L
-        if (mins >= 0 && mins < 60) return mins.toString() + " dakika sonra"
-        if (diffDays == 0) return "Bugün saat " + hm
-        if (diffDays == 1) return "Yarın saat " + hm
+        val diffMs = time - now.timeInMillis
+        val mins = diffMs / 60000L
+        if (diffMs in 0..59_999L) return "Birazdan"
+        if (mins in 1..59) return "$mins dakika sonra"
+        val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+        if (c.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+            c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+        ) {
+            return "Bugün saat $hm"
+        }
+        if (c.get(Calendar.YEAR) == tomorrow.get(Calendar.YEAR) &&
+            c.get(Calendar.DAY_OF_YEAR) == tomorrow.get(Calendar.DAY_OF_YEAR)
+        ) {
+            return "Yarın saat $hm"
+        }
         return SimpleDateFormat("d MMMM EEEE", tr).format(c.time) + " saat " + hm
     }
 
@@ -273,7 +326,8 @@ object Reminders {
     private val D_BUGUN = Regex(LB + "bugün(?!" + W + ")")
     private val D_OBUR = Regex(LB + "(?:öbür|ertesi)\\s+gün(?!" + W + ")")
     private val D_WEEK = Regex(LB + "(pazartesi|salı|çarşamba|perşembe|cumartesi|cuma|pazar)" + W + "*(?:\\s+günü)?")
-    private val P_PM = Regex(LB + "(akşam|öğleden sonra|gece)" + W + "*")
+    private val P_PM = Regex(LB + "(akşam|öğleden sonra)" + W + "*")
+    private val P_NIGHT = Regex(LB + "gece" + W + "*")
     private val P_AM = Regex(LB + "sabah" + W + "*")
 
     private val JUNK = listOf(
@@ -398,8 +452,9 @@ object Reminders {
             }
         }
 
-        // 4) Öğle / akşam / sabah
+        // 4) Öğle / akşam / gece / sabah
         var pm = false
+        var night = false
         var explicitPart = false
         val pmMatch = P_PM.find(text)
         if (pmMatch != null) {
@@ -407,10 +462,17 @@ object Reminders {
             explicitPart = true
             text = cut(text, pmMatch)
         } else {
-            val amMatch = P_AM.find(text)
-            if (amMatch != null) {
+            val nightMatch = P_NIGHT.find(text)
+            if (nightMatch != null) {
+                night = true
                 explicitPart = true
-                text = cut(text, amMatch)
+                text = cut(text, nightMatch)
+            } else {
+                val amMatch = P_AM.find(text)
+                if (amMatch != null) {
+                    explicitPart = true
+                    text = cut(text, amMatch)
+                }
             }
         }
 
@@ -420,6 +482,12 @@ object Reminders {
         } else {
             if (pm && h in 1..11) h += 12
             if (pm && h == 12 && pmMatch?.groupValues?.get(1) != "öğleden sonra") h = 0
+            if (night) {
+                when (h) {
+                    12 -> h = 0
+                    in 7..11 -> h += 12
+                }
+            }
             whenCal.set(Calendar.SECOND, 0)
             whenCal.set(Calendar.MILLISECOND, 0)
             whenCal.set(Calendar.HOUR_OF_DAY, h)
@@ -467,6 +535,25 @@ class ReminderReceiver : BroadcastReceiver() {
 // ============================================================
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        Reminders.restoreAll(ctx)
+        val action = intent.action ?: return
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == "android.intent.action.QUICKBOOT_POWERON"
+        ) {
+            Reminders.restoreAll(ctx)
+        }
+    }
+}
+
+class ReminderFallbackWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : Worker(appContext, params) {
+    override fun doWork(): Result {
+        val id = inputData.getInt("id", 0)
+        val text = inputData.getString("text") ?: "Hatırlatma"
+        Reminders.notifyNow(applicationContext, id, "Hatırlatma: " + text)
+        Reminders.remove(applicationContext, id)
+        return Result.success()
     }
 }

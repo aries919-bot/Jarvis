@@ -1,0 +1,406 @@
+package com.cem.jarvis
+
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+
+object CareerCategoryMapper {
+    val UI_CATEGORIES = listOf(
+        "KPSS'li Kamu",
+        "KPSS'siz Kamu",
+        "Özel Sektör",
+        "Belediye",
+        "Kurum",
+        "Büyük Şirket",
+        "Staj",
+        "Kura"
+    )
+    const val FALLBACK_CATEGORY = "Sınıflandırılamadı"
+
+    fun isPublicCategory(category: String): Boolean = category in setOf(
+        "KPSS'li Kamu", "KPSS'siz Kamu", "Belediye", "Kurum", "Kura"
+    )
+
+    fun mapToUiCategory(title: String, snippet: String, url: String): String {
+        val group = CareerSourceCatalog.recruitmentGroup(title, snippet, url)
+        val cat = CareerSourceCatalog.categoryFor(url).lowercase(Locale("tr", "TR"))
+        val normText = normalizeTurkish("$title $snippet $url")
+
+        if (group == "Öğrenci / staj / gençlik programı" || CareerSourceCatalog.isStudentProgram(title, snippet, url)) {
+            return "Staj"
+        }
+        if (group == "Kura ile kamu alımı" ||
+            group == "Kura duyurusu · statü doğrulanmalı" ||
+            group == "Kura duyurusu · şirket süreci doğrulanmalı"
+        ) {
+            return "Kura"
+        }
+        if (cat.contains("belediye") || normText.contains("belediyesi") || normText.contains(".bel.tr")) {
+            return "Belediye"
+        }
+        val isNoKpss = group == "KPSS'siz kamu alımı" ||
+            normText.contains("kpss siz") ||
+            normText.contains("kpss sarti aranmaz") ||
+            normText.contains("kpss sarti olmadan")
+        if (isNoKpss && (group.contains("kamu", true) || CareerCategoryMapper.normalizeTurkish(cat).contains("iskur") || CareerCategoryMapper.normalizeTurkish(cat).contains("kamu"))) {
+            return "KPSS'siz Kamu"
+        }
+        if (group == "KPSS ile kamu alımı" ||
+            (group == "KPSS / şartı doğrulanmalı" && normText.contains("kpss"))
+        ) {
+            return "KPSS'li Kamu"
+        }
+        if (group == "Savunma sanayii / şirket alımı" ||
+            group == "KİT / kamu şirketi alımı · usul doğrulanmalı" ||
+            cat.contains("savunma sanayii") ||
+            cat.contains("işveren kariyer portalı") ||
+            (CareerSourceCatalog.isTrustedUrl(url) && cat.contains("büyük şirket"))
+        ) {
+            return "Büyük Şirket"
+        }
+        if (group == "Kamu / kamu bağlantılı" ||
+            cat.contains("kamu") ||
+            cat.contains("resmî") ||
+            (CareerSourceCatalog.isTrustedUrl(url) && cat.contains("üniversite"))
+        ) {
+            return "Kurum"
+        }
+        if (CareerSourceCatalog.isSecondary(url) ||
+            (CareerSourceCatalog.isTrustedUrl(url) && (group == "Özel sektör" || cat.contains("özel sektör"))) ||
+            (group == "Özel sektör" && (
+                normText.contains("sirket") || normText.contains("fabrika") ||
+                    normText.contains("sanayi") || normText.contains("ozel sektor")
+                ))
+        ) {
+            return "Özel Sektör"
+        }
+        return FALLBACK_CATEGORY
+    }
+
+    internal fun normalizeTurkish(value: String): String =
+        value.lowercase(Locale("tr", "TR"))
+            .replace('ı', 'i')
+            .replace('ş', 's')
+            .replace('ğ', 'g')
+            .replace('ü', 'u')
+            .replace('ö', 'o')
+            .replace('ç', 'c')
+            .replace('â', 'a')
+            .replace('î', 'i')
+            .replace('û', 'u')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+}
+
+object CareerDateRules {
+    private val trLocale = Locale("tr", "TR")
+    private val istanbulTz: TimeZone = TimeZone.getTimeZone("Europe/Istanbul")
+
+    data class DeadlineSummary(
+        val formattedDate: String,
+        val remainingDays: Long?,
+        val label: String,
+        val isExpired: Boolean
+    )
+
+    private fun startOfDayMillis(millis: Long): Long {
+        val cal = Calendar.getInstance(istanbulTz, trLocale).apply {
+            timeInMillis = millis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis
+    }
+
+    fun analyzeDeadline(
+        title: String,
+        snippet: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): DeadlineSummary {
+        val notice = CareerListingParser.noticeText(title, snippet)
+        val rawStatus = CareerListingParser.deadlineStatus(notice, nowMillis)
+        val dateText = CareerListingParser.deadlineDate(notice)
+        if (dateText == null) {
+            val closed = CareerListingParser.isInactiveStatus(rawStatus)
+            return DeadlineSummary(
+                formattedDate = "--",
+                remainingDays = null,
+                label = if (closed) "Süresi doldu" else "--",
+                isExpired = closed
+            )
+        }
+
+        val parser = SimpleDateFormat("dd.MM.yyyy", trLocale).apply {
+            isLenient = false
+            timeZone = istanbulTz
+        }
+        val parsedDate = runCatching { parser.parse(dateText) }.getOrNull()
+            ?: return DeadlineSummary("--", null, "--", CareerListingParser.isInactiveStatus(rawStatus))
+
+        val formatted = SimpleDateFormat("d MMMM yyyy", trLocale).apply {
+            timeZone = istanbulTz
+        }.format(parsedDate)
+
+        val todayStart = startOfDayMillis(nowMillis)
+        val deadlineStart = startOfDayMillis(parsedDate.time)
+        val days = TimeUnit.MILLISECONDS.toDays(deadlineStart - todayStart)
+        val expiredByTime = CareerListingParser.isInactiveStatus(rawStatus) || days < 0L
+        val label = when {
+            expiredByTime -> "$formatted · Süresi doldu"
+            days == 0L -> "$formatted · Bugün son gün"
+            else -> "$formatted · $days gün kaldı"
+        }
+        return DeadlineSummary(
+            formattedDate = formatted,
+            remainingDays = days,
+            label = label,
+            isExpired = expiredByTime
+        )
+    }
+
+    fun isExpired(
+        title: String,
+        snippet: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean = analyzeDeadline(title, snippet, nowMillis).isExpired
+}
+
+object CareerCityFilter {
+    private val trLocale = Locale("tr", "TR")
+
+    fun normalizeCityToken(raw: String): String =
+        raw.trim()
+            .lowercase(trLocale)
+            .replace('ı', 'i')
+            .replace('ş', 's')
+            .replace('ğ', 'g')
+            .replace('ü', 'u')
+            .replace('ö', 'o')
+            .replace('ç', 'c')
+            .replace('â', 'a')
+            .replace('î', 'i')
+            .replace('û', 'u')
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    fun isAllTurkey(selectedLocation: String): Boolean {
+        val norm = normalizeCityToken(selectedLocation)
+        return norm.isBlank() || norm == "turkiye" || norm == "turkiye geneli" || norm == "tumu"
+    }
+
+    fun matchesLocation(title: String, snippet: String, url: String, selectedLocation: String): Boolean {
+        if (isAllTurkey(selectedLocation)) return true
+        val cityTokens = selectedLocation.split(',', ';', '/')
+            .map(::normalizeCityToken)
+            .filter {
+                it.length >= 3 &&
+                    it != "turkiye" &&
+                    it != "turkiye geneli" &&
+                    !it.contains("servis") &&
+                    !it.contains("konaklama")
+            }
+        if (cityTokens.isEmpty()) return true
+        val haystack = normalizeCityToken("$title $snippet $url")
+        return cityTokens.any { token ->
+            Regex("""(?<![a-z0-9])${Regex.escape(token)}(?![a-z0-9])""").containsMatchIn(haystack) ||
+                haystack.contains(token)
+        }
+    }
+
+    private val knownProvinces = listOf(
+        "Adana", "Adıyaman", "Afyonkarahisar", "Ağrı", "Amasya", "Ankara", "Antalya", "Artvin",
+        "Aydın", "Balıkesir", "Bilecik", "Bingöl", "Bitlis", "Bolu", "Burdur", "Bursa", "Çanakkale",
+        "Çankırı", "Çorum", "Denizli", "Diyarbakır", "Edirne", "Elazığ", "Erzincan", "Erzurum", "Eskişehir",
+        "Gaziantep", "Giresun", "Gümüşhane", "Hakkâri", "Hatay", "Isparta", "Mersin", "İstanbul", "İzmir",
+        "Kars", "Kastamonu", "Kayseri", "Kırklareli", "Kırşehir", "Kocaeli", "Konya", "Kütahya", "Malatya",
+        "Manisa", "Kahramanmaraş", "Mardin", "Muğla", "Muş", "Nevşehir", "Niğde", "Ordu", "Rize", "Sakarya",
+        "Samsun", "Siirt", "Sinop", "Sivas", "Tekirdağ", "Tokat", "Trabzon", "Tunceli", "Şanlıurfa",
+        "Uşak", "Van", "Yozgat", "Zonguldak", "Aksaray", "Bayburt", "Karaman", "Kırıkkale", "Batman",
+        "Şırnak", "Bartın", "Ardahan", "Iğdır", "Yalova", "Karabük", "Kilis", "Osmaniye", "Düzce"
+    )
+
+    fun extractCityOrNull(title: String, snippet: String, url: String): String? {
+        val haystack = normalizeCityToken("$title $snippet $url")
+        return knownProvinces.firstOrNull { city ->
+            val norm = normalizeCityToken(city)
+            Regex("""(?<![a-z0-9])${Regex.escape(norm)}(?![a-z0-9])""").containsMatchIn(haystack)
+        }
+    }
+}
+
+sealed class CareerCardStructuredFields {
+    data class PublicFields(
+        val category: String,
+        val institution: String,
+        val cadreTitle: String,
+        val kpssRequirement: String,
+        val applicationChannel: String,
+        val deadlineText: String
+    ) : CareerCardStructuredFields()
+
+    data class PrivateFields(
+        val category: String,
+        val company: String,
+        val position: String,
+        val location: String,
+        val workType: String,
+        val deadlineText: String
+    ) : CareerCardStructuredFields()
+}
+
+object CareerCardFieldExtractor {
+    private val genericAggregatorNames = setOf(
+        "kariyer.net", "eleman.net", "secretcv", "yenibiriş", "işbul.net",
+        "manpower türkiye", "jooble türkiye", "bilinmeyen kaynak",
+        "memur 365", "memurlar.net"
+    )
+
+    fun extract(
+        title: String,
+        snippet: String,
+        url: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): CareerCardStructuredFields {
+        val uiCategory = CareerCategoryMapper.mapToUiCategory(title, snippet, url)
+        val facts = CareerListingIntelligence.analyze(title, snippet, url, nowMillis)
+        val deadline = CareerDateRules.analyzeDeadline(title, snippet, nowMillis)
+        val sourceName = CareerSourceCatalog.sourceName(url)
+            .substringBefore(" – ")
+            .trim()
+            .takeIf { raw ->
+                raw.isNotBlank() && genericAggregatorNames.none { raw.lowercase(Locale("tr", "TR")).contains(it) }
+            }
+
+        val cleanTitle = title.trim().ifBlank { "--" }
+        val norm = CareerCategoryMapper.normalizeTurkish("$title $snippet")
+
+        if (CareerCategoryMapper.isPublicCategory(uiCategory)) {
+            val institution = sourceName ?: "--"
+            val cadreTitle = cleanTitle
+            val kpss = when {
+                facts.requirementSignals.any { it.startsWith("KPSS") } ->
+                    facts.requirementSignals.filter { it.startsWith("KPSS") }.joinToString(" · ")
+                norm.contains("kpss siz") || norm.contains("kpss sarti aranmaz") -> "KPSS'siz"
+                norm.contains("kpss") -> "KPSS (detay ilanda)"
+                else -> "--"
+            }
+            val channel = facts.applicationChannel.ifBlank { "--" }
+            return CareerCardStructuredFields.PublicFields(
+                category = uiCategory,
+                institution = institution,
+                cadreTitle = cadreTitle,
+                kpssRequirement = kpss,
+                applicationChannel = channel,
+                deadlineText = deadline.label
+            )
+        } else {
+            val company = sourceName ?: "--"
+            val location = CareerCityFilter.extractCityOrNull(title, snippet, url) ?: "--"
+            val workType = when {
+                norm.contains("staj") -> "Staj"
+                norm.contains("vardiyali") -> "Vardiyalı"
+                norm.contains("uzaktan") || norm.contains("hibrit") -> "Uzaktan / Hibrit"
+                norm.contains("tam zamanli") -> "Tam zamanlı"
+                norm.contains("sozlesmeli") -> "Sözleşmeli"
+                norm.contains("gecici") -> "Geçici"
+                else -> "--"
+            }
+            return CareerCardStructuredFields.PrivateFields(
+                category = uiCategory,
+                company = company,
+                position = cleanTitle,
+                location = location,
+                workType = workType,
+                deadlineText = deadline.label
+            )
+        }
+    }
+}
+
+data class SavedCareerSearch(
+    val id: String,
+    val what: String,
+    val where: String,
+    val ariesFocus: Boolean,
+    val notificationsEnabled: Boolean,
+    val lastResultCount: Int?,
+    val newResultCount: Int?,
+    val createdAtMs: Long,
+    val lastRunAtMs: Long
+)
+
+object CareerSavedSearchStore {
+    const val KEY_SAVED_SEARCHES = "career_saved_searches_v1"
+
+    fun read(prefs: SharedPreferences): List<SavedCareerSearch> {
+        val arr = runCatching { JSONArray(prefs.getString(KEY_SAVED_SEARCHES, "[]")) }.getOrDefault(JSONArray())
+        val out = ArrayList<SavedCareerSearch>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            val what = o.optString("what").trim()
+            if (id.isBlank() || what.isBlank()) continue
+            out += SavedCareerSearch(
+                id = id,
+                what = what,
+                where = o.optString("where", "Türkiye").trim().ifBlank { "Türkiye" },
+                ariesFocus = o.optBoolean("ariesFocus", true),
+                notificationsEnabled = o.optBoolean("notificationsEnabled", false),
+                lastResultCount = if (o.has("lastResultCount") && !o.isNull("lastResultCount")) o.optInt("lastResultCount") else null,
+                newResultCount = if (o.has("newResultCount") && !o.isNull("newResultCount")) o.optInt("newResultCount") else null,
+                createdAtMs = o.optLong("createdAtMs", 0L),
+                lastRunAtMs = o.optLong("lastRunAtMs", 0L)
+            )
+        }
+        return out
+    }
+
+    fun write(prefs: SharedPreferences, items: List<SavedCareerSearch>) {
+        val arr = JSONArray()
+        items.forEach { item ->
+            val obj = JSONObject()
+                .put("id", item.id)
+                .put("what", item.what)
+                .put("where", item.where)
+                .put("ariesFocus", item.ariesFocus)
+                .put("notificationsEnabled", item.notificationsEnabled)
+                .put("createdAtMs", item.createdAtMs)
+                .put("lastRunAtMs", item.lastRunAtMs)
+            if (item.lastResultCount != null) obj.put("lastResultCount", item.lastResultCount)
+            if (item.newResultCount != null) obj.put("newResultCount", item.newResultCount)
+            arr.put(obj)
+        }
+        prefs.edit().putString(KEY_SAVED_SEARCHES, arr.toString()).apply()
+    }
+
+    fun upsert(prefs: SharedPreferences, entry: SavedCareerSearch): List<SavedCareerSearch> {
+        val current = read(prefs).toMutableList()
+        val existingIdx = current.indexOfFirst {
+            it.id == entry.id ||
+                (it.what.equals(entry.what, ignoreCase = true) && it.where.equals(entry.where, ignoreCase = true))
+        }
+        if (existingIdx >= 0) {
+            current[existingIdx] = entry
+        } else {
+            current.add(0, entry)
+        }
+        val bounded = current.take(20)
+        write(prefs, bounded)
+        return bounded
+    }
+
+    fun delete(prefs: SharedPreferences, id: String): List<SavedCareerSearch> {
+        val next = read(prefs).filterNot { it.id == id }
+        write(prefs, next)
+        return next
+    }
+}

@@ -710,7 +710,8 @@ data class CareerScanBatch(
     val successfulQueries: Int,
     val failedQueries: Int,
     val totalQueries: Int,
-    val errorMessages: List<String> = emptyList()
+    val errorMessages: List<String> = emptyList(),
+    val sourceHealth: List<CareerSourceHealth> = emptyList()
 ) {
     val hasAnySuccessfulQuery: Boolean get() = successfulQueries > 0
 }
@@ -982,6 +983,51 @@ object CareerSearchEngine {
     internal fun containsUsableJobResult(hits: Collection<Net.Hit>): Boolean =
         hits.any(::isEligibleSearchResult)
 
+    private val circuitBreaker = ProviderCircuitBreaker()
+    private val queryCache = CareerSearchCache<CareerScanBatch>(ttlMs = 30L * 60_000L, maxEntries = 48)
+    private val adapterCache = CareerSearchCache<CareerSourceAdapters.AdapterOutcome>(ttlMs = 30L * 60_000L, maxEntries = 4)
+
+    internal fun providerFallbackChainOrder(): List<String> =
+        listOf("official_adapters", "bulut", "google_news", "duckduckgo", "bing", "brave")
+
+    internal fun clearCachesForTests() {
+        queryCache.clear()
+        adapterCache.clear()
+        circuitBreaker.reset()
+        CareerHitProvenance.clear()
+    }
+
+    private fun isChallengeOrRateLimitError(error: Exception): Boolean {
+        val msg = error.message.orEmpty().lowercase(Locale.ROOT)
+        return msg.contains("güvenlik kontrol") ||
+            msg.contains("captcha") ||
+            msg.contains("429") ||
+            msg.contains("403") ||
+            msg.contains("security challenge") ||
+            msg.contains("unusual traffic")
+    }
+
+    private fun tagProvenance(hits: Collection<Net.Hit>, fromSearchFallback: Boolean) {
+        hits.forEach { hit ->
+            val trustedOfficial = CareerSourceCatalog.isTrustedUrl(hit.url) &&
+                !CareerSourceCatalog.isSecondary(hit.url) &&
+                !CareerSourceCatalog.isNewsDiscoverySource(hit.url)
+            val level = when {
+                trustedOfficial && !fromSearchFallback -> CareerVerificationLevel.OFFICIAL_DIRECT
+                trustedOfficial -> CareerVerificationLevel.TRUSTED_INDEXED
+                else -> CareerVerificationLevel.SEARCH_UNVERIFIED
+            }
+            CareerHitProvenance.record(hit.title, hit.url, level)
+        }
+    }
+
+    private fun fetchAdaptersCached(): CareerSourceAdapters.AdapterOutcome {
+        adapterCache.get("official")?.let { return it }
+        val outcome = CareerSourceAdapters.collectPublicSources(circuitBreaker)
+        adapterCache.put("official", outcome)
+        return outcome
+    }
+
     private fun collect(
         queries: List<String>,
         timeoutSeconds: Long,
@@ -990,7 +1036,8 @@ object CareerSearchEngine {
         initialErrors: List<String> = emptyList(),
         initialSuccessfulQueries: Int = 0,
         initialFailedQueries: Int = 0,
-        initialTotalQueries: Int = 0
+        initialTotalQueries: Int = 0,
+        sourceHealth: List<CareerSourceHealth> = emptyList()
     ): CareerScanBatch {
         if (queries.isEmpty()) {
             val filtered = deduplicateHits(initialHits.filter(::isEligibleSearchResult))
@@ -1000,10 +1047,12 @@ object CareerSearchEngine {
                 successfulQueries = initialSuccessfulQueries,
                 failedQueries = initialFailedQueries,
                 totalQueries = initialTotalQueries,
-                errorMessages = initialErrors
+                errorMessages = initialErrors,
+                sourceHealth = sourceHealth
             )
         }
-        val executor = Executors.newFixedThreadPool(minOf(4, queries.size))
+        // Bounded concurrency (max 2 workers) to avoid flooding search endpoints.
+        val executor = Executors.newFixedThreadPool(minOf(2, queries.size))
         return try {
             val futures = executor.invokeAll(
                 queries.mapIndexed { queryIndex, query ->
@@ -1012,13 +1061,21 @@ object CareerSearchEngine {
                         val errors = ArrayList<String>()
                         var providerResponses = 0
 
-                        fun attempt(provider: String, search: () -> List<Net.Hit>) {
+                        fun attempt(providerId: String, providerLabel: String, host: String, search: () -> List<Net.Hit>) {
+                            if (!circuitBreaker.canAttempt(providerId)) {
+                                val reason = circuitBreaker.reasonOf(providerId).ifBlank { "devre kesici beklemede" }
+                                errors += "$providerLabel: $reason"
+                                return
+                            }
                             try {
+                                HostRateLimiter.acquire(host, 900L)
                                 val results = search()
                                 if (results.isEmpty()) {
-                                    errors += "$provider: sonuçlar okunamadı veya boş yanıt döndü"
+                                    errors += "$providerLabel: sonuçlar okunamadı veya boş yanıt döndü"
                                 } else {
+                                    circuitBreaker.recordSuccess(providerId)
                                     providerResponses++
+                                    tagProvenance(results, fromSearchFallback = true)
                                     results.forEach { hit ->
                                         val key = fingerprint(hit.title, hit.url)
                                         if (key !in found) found[key] = hit
@@ -1026,22 +1083,36 @@ object CareerSearchEngine {
                                 }
                             } catch (error: Exception) {
                                 val detail = error.message?.take(180).orEmpty().ifBlank { error.javaClass.simpleName }
-                                errors += provider + ": " + detail
+                                circuitBreaker.recordFailure(
+                                    providerId,
+                                    detail,
+                                    isSecurityChallengeOrRateLimit = isChallengeOrRateLimitError(error)
+                                )
+                                errors += "$providerLabel: $detail"
                             }
                         }
 
-                        attempt("DuckDuckGo", { Net.webSearch(query, 8) })
+                        // Provider chain: Google News RSS -> DuckDuckGo -> Bing -> Brave
+                        attempt("google_news", "Google Haberler RSS", "news.google.com") {
+                            Net.webSearchGoogleNews(query, 4)
+                        }
                         var hasUsableJobResult = containsUsableJobResult(found.values)
                         if (!hasUsableJobResult) {
-                            attempt("Bing", { Net.webSearchBing(query, 8) })
+                            attempt("duckduckgo", "DuckDuckGo", "html.duckduckgo.com") {
+                                Net.webSearch(query, 8)
+                            }
                             hasUsableJobResult = containsUsableJobResult(found.values)
                         }
                         if (!hasUsableJobResult) {
-                            attempt("Google Haberler RSS", { Net.webSearchGoogleNews(query, 4) })
+                            attempt("bing", "Bing", "www.bing.com") {
+                                Net.webSearchBing(query, 8)
+                            }
                             hasUsableJobResult = containsUsableJobResult(found.values)
                         }
                         if (!hasUsableJobResult) {
-                            attempt("Brave", { Net.webSearchBrave(query, 6) })
+                            attempt("brave", "Brave", "search.brave.com") {
+                                Net.webSearchBrave(query, 6)
+                            }
                         }
 
                         QueryOutcome(
@@ -1087,45 +1158,75 @@ object CareerSearchEngine {
                 successfulQueries = successful,
                 failedQueries = failed,
                 totalQueries = queries.size + initialTotalQueries,
-                errorMessages = errors.distinct().take(12)
+                errorMessages = errors.distinct().take(12),
+                sourceHealth = sourceHealth
             )
         } finally {
             executor.shutdownNow()
         }
     }
 
-    /** Manuel aramada önce yetkili Aries Bulut araması denenir; HTML araması yedek olarak kalır. */
+    /** Manuel aramada resmi kaynak adaptörleri + Aries Bulut (/kariyer-ara) + Google News RSS + HTML yedek zinciri uygulanır. */
     fun searchBatch(
         category: Int,
         role: String,
         city: String,
         cloudToken: String = ""
     ): CareerScanBatch {
+        val cacheKey = "search:$category|${role.lowercase(Locale.ROOT).trim()}|${city.lowercase(Locale.ROOT).trim()}"
+        queryCache.get(cacheKey)?.let { return it }
+
+        val adapterOutcome = fetchAdaptersCached()
+        val adapterSuccess = if (adapterOutcome.health.any { it.ok && it.itemCount > 0 }) 1 else 0
+        val adapterHits = adapterOutcome.hits.filter(::isEligibleSearchResult)
+
         var cloud: CareerScanBatch? = null
         var cloudErrors = emptyList<String>()
-        if (cloudToken.isNotBlank()) {
+        if (cloudToken.isNotBlank() && circuitBreaker.canAttempt("bulut")) {
             try {
                 cloud = Ai.kariyerAra(cloudToken, role, city, category, false)
+                circuitBreaker.recordSuccess("bulut")
+                tagProvenance(cloud.hits, fromSearchFallback = false)
             } catch (error: Exception) {
-                cloudErrors = listOf("Aries Bulut kariyer araması: " +
-                    (error.message?.take(160) ?: error.javaClass.simpleName))
+                val msg = error.message?.take(160) ?: error.javaClass.simpleName
+                circuitBreaker.recordFailure("bulut", msg, isSecurityChallengeOrRateLimit = isChallengeOrRateLimitError(error))
+                cloudErrors = listOf("Aries Bulut kariyer araması: $msg")
             }
         }
         val cloudHits = cloud?.hits.orEmpty().filter(::isEligibleSearchResult)
+        val combinedInitial = deduplicateHits(adapterHits + cloudHits)
+        val initialSuccess = adapterSuccess + (cloud?.successfulQueries ?: 0)
+        val initialTotal = (if (adapterOutcome.health.isNotEmpty()) 1 else 0) + (cloud?.totalQueries ?: 0)
+        val extraErrors = adapterOutcome.errors + cloudErrors + (cloud?.errorMessages.orEmpty())
+
         if (cloudHits.size >= 5) {
-            return cloud!!.copy(hits = deduplicateHits(cloudHits).take(60))
+            val batch = CareerScanBatch(
+                hits = combinedInitial.take(60),
+                successfulQueries = initialSuccess.coerceAtLeast(1),
+                failedQueries = cloud?.failedQueries ?: 0,
+                totalQueries = initialTotal.coerceAtLeast(1),
+                errorMessages = extraErrors.distinct().take(12),
+                sourceHealth = adapterOutcome.health
+            )
+            queryCache.put(cacheKey, batch)
+            return batch
         }
-        val extraErrors = cloudErrors + (cloud?.errorMessages.orEmpty())
-        return collect(
-            queryList(category, role, city).take(12),
+
+        val result = collect(
+            queryList(category, role, city).take(10),
             90,
             city,
-            cloudHits,
+            combinedInitial,
             extraErrors,
-            cloud?.successfulQueries ?: 0,
+            initialSuccess,
             cloud?.failedQueries ?: 0,
-            cloud?.totalQueries ?: 0
+            initialTotal,
+            adapterOutcome.health
         )
+        if (result.hasAnySuccessfulQuery) {
+            queryCache.put(cacheKey, result)
+        }
+        return result
     }
 
     fun search(category: Int, role: String, city: String): List<Net.Hit> {
@@ -1138,19 +1239,39 @@ object CareerSearchEngine {
     }
 
     fun dailySearchBatch(role: String, city: String, cloudToken: String = ""): CareerScanBatch {
+        val adapterOutcome = CareerSourceAdapters.collectPublicSources(circuitBreaker)
+        adapterCache.put("official", adapterOutcome)
+        val adapterSuccess = if (adapterOutcome.health.any { it.ok && it.itemCount > 0 }) 1 else 0
+        val adapterHits = adapterOutcome.hits.filter(::isEligibleSearchResult)
+
         var cloud: CareerScanBatch? = null
         var cloudErrors = emptyList<String>()
-        if (cloudToken.isNotBlank()) {
+        if (cloudToken.isNotBlank() && circuitBreaker.canAttempt("bulut")) {
             try {
                 cloud = Ai.kariyerAra(cloudToken, role, city, 0, true)
+                circuitBreaker.recordSuccess("bulut")
+                tagProvenance(cloud.hits, fromSearchFallback = false)
             } catch (error: Exception) {
-                cloudErrors = listOf("Aries Bulut kariyer taraması: " +
-                    (error.message?.take(160) ?: error.javaClass.simpleName))
+                val msg = error.message?.take(160) ?: error.javaClass.simpleName
+                circuitBreaker.recordFailure("bulut", msg, isSecurityChallengeOrRateLimit = isChallengeOrRateLimitError(error))
+                cloudErrors = listOf("Aries Bulut kariyer taraması: $msg")
             }
         }
         val cloudHits = cloud?.hits.orEmpty().filter(::isEligibleSearchResult)
+        val combinedInitial = deduplicateHits(adapterHits + cloudHits)
+        val initialSuccess = adapterSuccess + (cloud?.successfulQueries ?: 0)
+        val initialTotal = (if (adapterOutcome.health.isNotEmpty()) 1 else 0) + (cloud?.totalQueries ?: 0)
+        val extraErrors = adapterOutcome.errors + cloudErrors + (cloud?.errorMessages.orEmpty())
+
         if (cloudHits.size >= 5) {
-            return cloud!!.copy(hits = deduplicateHits(cloudHits))
+            return CareerScanBatch(
+                hits = combinedInitial,
+                successfulQueries = initialSuccess.coerceAtLeast(1),
+                failedQueries = cloud?.failedQueries ?: 0,
+                totalQueries = initialTotal.coerceAtLeast(1),
+                errorMessages = extraErrors.distinct().take(12),
+                sourceHealth = adapterOutcome.health
+            )
         }
 
         val year = Calendar.getInstance().get(Calendar.YEAR)
@@ -1239,11 +1360,12 @@ object CareerSearchEngine {
             (profileQueries + kpssQueries + iskUrAndLocal + kuraQueries + employerQueries + platformQueries).distinct(),
             240,
             city,
-            cloudHits,
-            cloudErrors + cloud?.errorMessages.orEmpty(),
-            cloud?.successfulQueries ?: 0,
+            combinedInitial,
+            extraErrors,
+            initialSuccess,
             cloud?.failedQueries ?: 0,
-            cloud?.totalQueries ?: 0
+            initialTotal,
+            adapterOutcome.health
         )
     }
 
@@ -1386,7 +1508,16 @@ object CareerRecruitmentTracker {
         prefs: android.content.SharedPreferences,
         hits: List<Net.Hit>
     ): List<CareerProcessEvent> {
-        val seen = prefs.getStringSet("career_process_seen", emptySet()).orEmpty().toMutableSet()
+        val orderedSeen = LinkedHashSet<String>()
+        val oldOrder = runCatching {
+            JSONArray(prefs.getString("career_process_seen_order", "[]"))
+        }.getOrDefault(JSONArray())
+        for (i in 0 until oldOrder.length()) {
+            val id = oldOrder.optString(i)
+            if (id.isNotBlank()) orderedSeen.add(id)
+        }
+        prefs.getStringSet("career_process_seen", emptySet()).orEmpty().forEach { orderedSeen.add(it) }
+
         val events = read(prefs).toMutableList()
         val added = ArrayList<CareerProcessEvent>()
         val now = System.currentTimeMillis()
@@ -1406,7 +1537,7 @@ object CareerRecruitmentTracker {
                 val id = java.security.MessageDigest.getInstance("SHA-256")
                     .digest(rawId.toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it) }
-                if (!seen.add(id)) return@stageLoop
+                if (!orderedSeen.add(id)) return@stageLoop
                 val event = CareerProcessEvent(
                     id = id,
                     title = hit.title,
@@ -1422,7 +1553,11 @@ object CareerRecruitmentTracker {
             }
         }
 
-        while (seen.size > 800) seen.remove(seen.firstOrNull() ?: break)
+        while (orderedSeen.size > 800) {
+            val oldest = orderedSeen.firstOrNull() ?: break
+            orderedSeen.remove(oldest)
+        }
+        val orderJson = JSONArray().apply { orderedSeen.forEach { put(it) } }
         val stored = JSONArray()
         events.distinctBy { it.id }.take(120).forEach { event ->
             stored.put(
@@ -1438,7 +1573,8 @@ object CareerRecruitmentTracker {
             )
         }
         prefs.edit()
-            .putStringSet("career_process_seen", seen)
+            .putStringSet("career_process_seen", orderedSeen.toSet())
+            .putString("career_process_seen_order", orderJson.toString())
             .putString("career_process_events", stored.toString())
             .apply()
         return added
@@ -1453,8 +1589,9 @@ object CareerMonitorScheduler {
     private const val KPSS_2026_2_START_REMINDER = "aries_kpss_2026_2_start"
     private const val KPSS_2026_2_END_REMINDER = "aries_kpss_2026_2_end"
 
-    private fun constraints() = androidx.work.Constraints.Builder()
+    private fun constraints(requireBatteryNotLow: Boolean = false) = androidx.work.Constraints.Builder()
         .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+        .setRequiresBatteryNotLow(requireBatteryNotLow)
         .build()
 
     private fun nextDelay(hour: Int, minute: Int): Long {
@@ -1472,7 +1609,7 @@ object CareerMonitorScheduler {
     private fun scheduleSlot(context: Context, uniqueName: String, label: String, hour: Int, minute: Int) {
         val request = androidx.work.PeriodicWorkRequestBuilder<CareerDailyWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(nextDelay(hour, minute), TimeUnit.MILLISECONDS)
-            .setConstraints(constraints())
+            .setConstraints(constraints(requireBatteryNotLow = true))
             .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .setInputData(androidx.work.workDataOf("manual_run" to false, "scan_slot" to label))
             .addTag(uniqueName)
@@ -1490,7 +1627,6 @@ object CareerMonitorScheduler {
         wm.cancelUniqueWork(UNIQUE_LEGACY)
         scheduleSlot(context, UNIQUE_MORNING, "Sabah", 8, 30)
         scheduleSlot(context, UNIQUE_EVENING, "Akşam", 20, 30)
-        schedulePreferenceReminders(context)
     }
 
     /**
@@ -1527,8 +1663,16 @@ object CareerMonitorScheduler {
                 eventAt = eventAt,
                 hasExplicitTime = false
             )
-            enqueueProcessReminder(context, event, prefix + "-day", eventAt - TimeUnit.DAYS.toMillis(1))
-            enqueueProcessReminder(context, event, prefix + "-dayof", eventAt)
+            enqueueProcessReminder(
+                context, event, prefix + "-day",
+                eventAt - TimeUnit.DAYS.toMillis(1),
+                androidx.work.ExistingWorkPolicy.KEEP
+            )
+            enqueueProcessReminder(
+                context, event, prefix + "-dayof",
+                eventAt,
+                androidx.work.ExistingWorkPolicy.KEEP
+            )
         }
 
         scheduleDay(
@@ -1573,13 +1717,15 @@ object CareerMonitorScheduler {
             context,
             event,
             "aries-ada-university-internship-2026-day",
-            eventAt - TimeUnit.DAYS.toMillis(1)
+            eventAt - TimeUnit.DAYS.toMillis(1),
+            androidx.work.ExistingWorkPolicy.KEEP
         )
         enqueueProcessReminder(
             context,
             event,
             "aries-ada-university-internship-2026-dayof",
-            eventAt
+            eventAt,
+            androidx.work.ExistingWorkPolicy.KEEP
         )
     }
 
@@ -1651,7 +1797,8 @@ object CareerMonitorScheduler {
         context: Context,
         event: CareerProcessEvent,
         uniqueName: String,
-        reminderAt: Long
+        reminderAt: Long,
+        policy: androidx.work.ExistingWorkPolicy = androidx.work.ExistingWorkPolicy.REPLACE
     ) {
         val delay = reminderAt - System.currentTimeMillis()
         if (delay <= 0L) return
@@ -1670,7 +1817,7 @@ object CareerMonitorScheduler {
             .build()
         androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
             uniqueName,
-            androidx.work.ExistingWorkPolicy.REPLACE,
+            policy,
             request
         )
     }
@@ -1723,7 +1870,8 @@ object CareerMonitorScheduler {
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) return
         val first = events.first()
-        val open = Intent(Intent.ACTION_VIEW, Uri.parse(first.url))
+        val open = ExternalLinks.createSafeViewIntent(first.url)
+            ?: Intent(context, CareerActivity::class.java)
         val requestCode = (first.id.hashCode() and 0x7fffffff).coerceAtLeast(1)
         val pending = PendingIntent.getActivity(
             context, requestCode, open,
@@ -1731,7 +1879,7 @@ object CareerMonitorScheduler {
         )
         val details = events.take(4).joinToString("\n") { "• " + it.stage + ": " + it.title }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID)
-            else Notification.Builder(context)
+            else @Suppress("DEPRECATION") Notification.Builder(context)
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries: kura / işe alım süreci güncellendi")
             .setContentText(events.size.toString() + " yeni aşama duyurusu bulundu.")
@@ -1762,7 +1910,7 @@ object CareerMonitorScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID)
-            else Notification.Builder(context)
+            else @Suppress("DEPRECATION") Notification.Builder(context)
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries: $slot taramasında yeni ilan bağlantıları")
             .setContentText("$count yeni iş ilanı adayı bulundu. Başvurunun açık olduğunu kaynakta doğrula.")
@@ -1807,14 +1955,15 @@ class CareerProcessReminderWorker(context: Context, params: androidx.work.Worker
             else -> "Yarın için takip hatırlatması: " + time +
                 if (hasExplicitTime) "" else " · Duyuruda saat belirtilmemiş."
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val intent = ExternalLinks.createSafeViewIntent(url)
+            ?: Intent(applicationContext, CareerActivity::class.java)
         val requestCode = (url.hashCode() and 0x7fffffff).coerceAtLeast(1)
         val pending = PendingIntent.getActivity(
             applicationContext, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(applicationContext, CareerMonitorScheduler.CHANNEL_ID)
-            else Notification.Builder(applicationContext)
+            else @Suppress("DEPRECATION") Notification.Builder(applicationContext)
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries · " + stage)
             .setContentText(message)
@@ -1845,7 +1994,8 @@ class CareerApplicationFollowUpWorker(context: Context, params: androidx.work.Wo
 
         val date = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR"))
             .format(java.util.Date(reminderAt))
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val intent = ExternalLinks.createSafeViewIntent(url)
+            ?: Intent(applicationContext, CareerActivity::class.java)
         val requestCode = (url.hashCode() and 0x7fffffff).coerceAtLeast(1)
         val pending = PendingIntent.getActivity(
             applicationContext, requestCode, intent,
@@ -1856,7 +2006,7 @@ class CareerApplicationFollowUpWorker(context: Context, params: androidx.work.Wo
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(applicationContext, CareerMonitorScheduler.CHANNEL_ID)
         } else {
-            Notification.Builder(applicationContext)
+            @Suppress("DEPRECATION") Notification.Builder(applicationContext)
         }
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries · Başvuru takip hatırlatması")
@@ -1872,6 +2022,14 @@ class CareerApplicationFollowUpWorker(context: Context, params: androidx.work.Wo
 
 class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters) :
     androidx.work.Worker(context, params) {
+
+    override fun onStopped() {
+        applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("career_monitor_is_running", false)
+            .apply()
+        super.onStopped()
+    }
 
     override fun doWork(): androidx.work.ListenableWorker.Result {
         val prefs = applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
@@ -1905,7 +2063,9 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                             batch.errorMessages.take(4).joinToString(" | ") +
                             " İnternet/arama servisi kontrol edilip yeniden denenecek.")
                     .apply()
-                return androidx.work.ListenableWorker.Result.retry()
+                val shouldFail = isStopped || (manualRun && runAttemptCount >= 1) || runAttemptCount >= 3
+                return if (shouldFail) androidx.work.ListenableWorker.Result.failure()
+                else androidx.work.ListenableWorker.Result.retry()
             }
 
             val hits = batch.hits
@@ -1958,6 +2118,7 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                 } else {
                     "Kariyer/duyuru kaynağı · açık ilan olduğu doğrulanmadı"
                 }
+                val verification = CareerHitProvenance.levelFor(hit.title, hit.url)
                 json.put(
                     JSONObject()
                         .put("title", hit.title)
@@ -1966,6 +2127,8 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                         .put("source", CareerSourceCatalog.sourceName(hit.url))
                         .put("category", category)
                         .put("isSecondary", CareerSourceCatalog.isSecondary(hit.url))
+                        .put("verificationLevel", verification.name)
+                        .put("verificationLabel", verification.badgeLabel)
                         .put("eligibility", eligibility)
                         .put("listingStatus", listingStatus)
                         .put("profileMatchScore", score)
@@ -1975,6 +2138,19 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                         .put("fingerprint", CareerSearchEngine.fingerprint(hit.title, hit.url))
                         .put("lastSeenAt", System.currentTimeMillis())
                 )
+            }
+
+            if (batch.sourceHealth.isNotEmpty()) {
+                CareerSourceHealthStore.save(prefs, batch.sourceHealth)
+                batch.sourceHealth.forEach { sh ->
+                    if (sh.ok) {
+                        AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", sh.name, 200, sh.itemCount, sh.statusText)
+                    } else {
+                        AppDiagnostics.recordError(applicationContext, "İş ve Kariyer", sh.name, null, sh.statusText)
+                    }
+                }
+            } else {
+                AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", "Günlük Tarama", 200, hits.size, "Tarama tamamlandı")
             }
 
             val partialWarning = if (batch.failedQueries > 0) {
@@ -2033,12 +2209,21 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
             }
             androidx.work.ListenableWorker.Result.success()
         } catch (e: Exception) {
+            AppDiagnostics.recordError(
+                applicationContext,
+                "İş ve Kariyer",
+                "Günlük Tarama",
+                null,
+                e.message ?: "Tarama tamamlanamadı"
+            )
             prefs.edit()
                 .putBoolean("career_monitor_is_running", false)
                 .putString("career_monitor_last_error",
                     "Tarama tamamlanamadı: ${e.message ?: "bağlantı veya kaynak hatası"}")
                 .apply()
-            androidx.work.ListenableWorker.Result.retry()
+            val shouldFail = isStopped || (manualRun && runAttemptCount >= 1) || runAttemptCount >= 3
+            if (shouldFail) androidx.work.ListenableWorker.Result.failure()
+            else androidx.work.ListenableWorker.Result.retry()
         }
     }
 }

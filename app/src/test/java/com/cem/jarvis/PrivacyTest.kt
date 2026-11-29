@@ -35,4 +35,21 @@ class PrivacyTest {
             Privacy.sanitizeCloudText("Yenişehir Mah. Atatürk Cad. No: 12 Daire: 3")
         )
     }
+
+    @Test
+    fun masksEmailIbanPhoneAndSecretsInCloudPayloads() {
+        val raw = "İletişim: test@example.com, Tel: 0532 111 22 33, IBAN: TR12 0001 0002 0003 0004 0005 06, " +
+            "TCKN: 12345678950, api_key=my_secret_value"
+        val sanitized = Privacy.sanitizeCloudText(raw)
+
+        assertFalse(sanitized.contains("test@example.com"))
+        assertFalse(sanitized.contains("0532 111 22 33"))
+        assertFalse(sanitized.contains("TR12 0001"))
+        assertFalse(sanitized.contains("12345678950"))
+        assertFalse(sanitized.contains("my_secret_value"))
+        assertTrue(sanitized.contains("[EPOSTA]"))
+        assertTrue(sanitized.contains("[TELEFON]"))
+        assertTrue(sanitized.contains("[IBAN]"))
+        assertTrue(sanitized.contains("[TC]"))
+    }
 }

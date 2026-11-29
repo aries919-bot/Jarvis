@@ -85,33 +85,130 @@ object Net {
     fun newsTitles(topic: String): List<String> {
         val url = "https://news.google.com/rss/search?q=" + URLEncoder.encode(topic, "UTF-8") + "&hl=tr&gl=TR&ceid=TR:tr"
         val c = URL(url).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", ARIES_SOURCE_USER_AGENT)
-        c.connectTimeout = 8000
-        c.readTimeout = 15000
-        if (c.responseCode !in 200..299) throw IOException("Haber hatası: " + c.responseCode)
-        val titles = ArrayList<String>()
-        c.inputStream.use { input ->
-            val parser = Xml.newPullParser()
-            parser.setInput(ByteArrayInputStream(readLimitedBytes(input)), null)
-            var inItem = false
-            var inTitle = false
-            var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT && titles.size < 8) {
-                if (event == XmlPullParser.START_TAG) {
-                    if (parser.name == "item") inItem = true
-                    if (inItem && parser.name == "title") inTitle = true
-                } else if (event == XmlPullParser.TEXT) {
-                    if (inTitle) titles.add((parser.text ?: "").trim())
-                } else if (event == XmlPullParser.END_TAG) {
-                    if (parser.name == "title") inTitle = false
-                    if (parser.name == "item") inItem = false
-                }
-                event = parser.next()
+        try {
+            c.setRequestProperty("User-Agent", ARIES_SOURCE_USER_AGENT)
+            c.connectTimeout = 8000
+            c.readTimeout = 15000
+            val code = c.responseCode
+            if (code !in 200..299) {
+                runCatching { c.errorStream?.close() }
+                throw IOException("Haber hatası: $code")
             }
+            val titles = ArrayList<String>()
+            c.inputStream.use { input ->
+                val parser = Xml.newPullParser()
+                parser.setInput(ByteArrayInputStream(readLimitedBytes(input)), null)
+                var inItem = false
+                var inTitle = false
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT && titles.size < 8) {
+                    if (event == XmlPullParser.START_TAG) {
+                        if (parser.name == "item") inItem = true
+                        if (inItem && parser.name == "title") inTitle = true
+                    } else if (event == XmlPullParser.TEXT) {
+                        if (inTitle) titles.add((parser.text ?: "").trim())
+                    } else if (event == XmlPullParser.END_TAG) {
+                        if (parser.name == "title") inTitle = false
+                        if (parser.name == "item") inItem = false
+                    }
+                    event = parser.next()
+                }
+            }
+            return titles.filter { it.isNotEmpty() }
+        } finally {
+            c.disconnect()
         }
-        return titles.filter { it.isNotEmpty() }
     }
 
+
+    data class NewsArticle(
+        val title: String,
+        val url: String,
+        val source: String = "",
+        val publishedAt: String = ""
+    )
+
+    fun newsArticles(topic: String, maxResults: Int = 10): List<NewsArticle> {
+        val url = "https://news.google.com/rss/search?q=" +
+            URLEncoder.encode(topic, "UTF-8") + "&hl=tr&gl=TR&ceid=TR:tr"
+        val connection = openSafeHttpsConnection(
+            initialUrl = url,
+            connectTimeoutMs = 8000,
+            readTimeoutMs = 15000
+        )
+        val raw = ArrayList<NewsArticle>()
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                runCatching { connection.errorStream?.close() }
+                throw IOException("Haber RSS hatası: HTTP $code")
+            }
+            connection.inputStream.use { input ->
+                val parser = Xml.newPullParser()
+                parser.setInput(ByteArrayInputStream(readLimitedBytes(input)), "UTF-8")
+                var inItem = false
+                var field = ""
+                var title = ""
+                var link = ""
+                var source = ""
+                var pubDate = ""
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT && raw.size < maxResults.coerceIn(1, 20) * 2) {
+                    if (event == XmlPullParser.START_TAG) {
+                        when (parser.name.lowercase(Locale.ROOT)) {
+                            "item" -> {
+                                inItem = true
+                                title = ""
+                                link = ""
+                                source = ""
+                                pubDate = ""
+                            }
+                            "title", "link", "source", "pubdate" -> if (inItem) field = parser.name.lowercase(Locale.ROOT)
+                        }
+                    } else if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT) {
+                        if (inItem) {
+                            when (field) {
+                                "title" -> title += parser.text.orEmpty()
+                                "link" -> link += parser.text.orEmpty()
+                                "source" -> source += parser.text.orEmpty()
+                                "pubdate" -> pubDate += parser.text.orEmpty()
+                            }
+                        }
+                    } else if (event == XmlPullParser.END_TAG) {
+                        if (parser.name.lowercase(Locale.ROOT) in setOf("title", "link", "source", "pubdate")) field = ""
+                        if (parser.name.equals("item", true)) {
+                            inItem = false
+                            val cleanTitle = stripTags(title)
+                            val cleanLink = link.trim()
+                            if (cleanTitle.isNotBlank() && cleanLink.startsWith("https://")) {
+                                raw += NewsArticle(
+                                    title = cleanTitle,
+                                    url = cleanLink,
+                                    source = stripTags(source),
+                                    publishedAt = stripTags(pubDate)
+                                )
+                            }
+                        }
+                    }
+                    event = parser.next()
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+        val output = ArrayList<NewsArticle>()
+        val seen = HashSet<String>()
+        for (article in raw) {
+            if (output.size >= maxResults.coerceIn(1, 20)) break
+            val resolved = if (article.url.contains("news.google.com", true)) {
+                resolveGoogleNewsArticle(article.url) ?: article.url
+            } else article.url
+            if (resolved.startsWith("https://") && seen.add(resolved.substringBefore("#"))) {
+                output += article.copy(url = resolved)
+            }
+        }
+        return output
+    }
 
     class Hit(val title: String, val url: String, val snippet: String)
 
@@ -143,21 +240,65 @@ object Net {
         return clean.replace(Regex("\\s+"), " ").trim()
     }
 
+    internal fun openSafeHttpsConnection(
+        initialUrl: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): HttpURLConnection {
+        var currentUrl = initialUrl
+        var activeHeaders = extraHeaders
+        for (hop in 0 until 5) {
+            val parsed = URL(currentUrl)
+            if (!parsed.protocol.equals("https", ignoreCase = true)) {
+                throw BadResponse("Şifrelenmemiş yönlendirme engellendi.")
+            }
+            val connection = parsed.openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = connectTimeoutMs
+            connection.readTimeout = readTimeoutMs
+            connection.setRequestProperty("User-Agent", ARIES_SOURCE_USER_AGENT)
+            for ((k, v) in activeHeaders) connection.setRequestProperty(k, v)
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location").orEmpty()
+                connection.disconnect()
+                if (location.isBlank()) throw IOException("Yönlendirme adresi boş.")
+                val next = URL(parsed, location)
+                if (!next.protocol.equals("https", ignoreCase = true)) {
+                    throw BadResponse("Güvensiz HTTP yönlendirmesi engellendi.")
+                }
+                if (!next.host.equals(parsed.host, ignoreCase = true)) {
+                    activeHeaders = activeHeaders.filterKeys { key ->
+                        val lower = key.lowercase(Locale.ROOT)
+                        lower != "authorization" && lower != "x-finnhub-token" && lower != "cookie"
+                    }
+                }
+                currentUrl = next.toString()
+                continue
+            }
+            return connection
+        }
+        throw IOException("Çok fazla yönlendirme.")
+    }
+
     private fun searchConnection(url: String, provider: String): String {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.requestMethod = "GET"
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = 7000
-        connection.readTimeout = 11000
-        connection.setRequestProperty(
-            "User-Agent",
-            ARIES_SOURCE_USER_AGENT
+        val connection = openSafeHttpsConnection(
+            initialUrl = url,
+            connectTimeoutMs = 7000,
+            readTimeoutMs = 11000,
+            extraHeaders = mapOf(
+                "Accept-Language" to "tr-TR,tr;q=0.9,en;q=0.7",
+                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            )
         )
-        connection.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.7")
-        connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         try {
             val code = connection.responseCode
-            if (code !in 200..299) throw IOException("$provider HTTP $code")
+            if (code !in 200..299) {
+                runCatching { connection.errorStream?.close() }
+                throw IOException("$provider HTTP $code")
+            }
             val body = connection.inputStream.use { readLimitedText(it) }
             if (body.isBlank()) throw BadResponse("$provider boş yanıt döndürdü.")
             val lower = body.lowercase(Locale.ROOT)
@@ -190,22 +331,41 @@ object Net {
         return href
     }
 
-    private fun resolveBingUrl(raw: String): String {
+    /** Pure-Kotlin Base64/Base64URL decoder safe for minSdk 24 and JVM unit tests. */
+    internal fun decodeBase64Url(token: String): ByteArray? {
+        val clean = token.trim().replace("\r", "").replace("\n", "")
+        if (clean.isEmpty()) return null
+        val out = ByteArrayOutputStream((clean.length * 3) / 4 + 3)
+        var buffer = 0
+        var bits = 0
+        for (ch in clean) {
+            if (ch == '=') break
+            val v = when (ch) {
+                in 'A'..'Z' -> ch - 'A'
+                in 'a'..'z' -> ch - 'a' + 26
+                in '0'..'9' -> ch - '0' + 52
+                '-', '+' -> 62
+                '_', '/' -> 63
+                else -> return null
+            }
+            buffer = (buffer shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buffer shr bits) and 0xFF)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    internal fun resolveBingUrl(raw: String): String {
         var href = raw.replace("&amp;", "&")
         if (href.contains("bing.com/ck/a", ignoreCase = true)) {
             val wrapped = Regex("[?&]u=([^&]+)").find(href)?.groupValues?.getOrNull(1)
             if (wrapped != null) {
                 val decoded = runCatching { java.net.URLDecoder.decode(wrapped, "UTF-8") }.getOrDefault(wrapped)
                 val token = decoded.removePrefix("a1")
-                val target = runCatching {
-                    String(
-                        android.util.Base64.decode(
-                            token,
-                            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                        ),
-                        Charsets.UTF_8
-                    )
-                }.getOrDefault(decoded)
+                val target = decodeBase64Url(token)?.toString(Charsets.UTF_8) ?: decoded
                 if (target.startsWith("http://") || target.startsWith("https://")) href = target
             }
         }
@@ -282,23 +442,28 @@ object Net {
     }
 
     internal fun parseBraveHtml(html: String, maxResults: Int = 8): List<Hit> {
-        val anchors = Regex("""(?is)<a\b([^>]*)>(.*?)</a\s*>""").findAll(html)
-        val output = ArrayList<Hit>()
-        val seen = HashSet<String>()
-        for (anchor in anchors) {
-            if (output.size >= maxResults.coerceIn(1, 15)) break
+        val matchedAnchors = Regex("""(?is)<a\b([^>]*)>(.*?)</a\s*>""").findAll(html).filter { anchor ->
             val attrs = anchor.groupValues[1]
             val classes = attribute(attrs, "class").orEmpty()
             val testId = attribute(attrs, "data-testid").orEmpty()
-            if (!classes.contains("snippet-title", true) &&
-                !classes.contains("result-title", true) &&
-                !testId.contains("result-title", true)
-            ) continue
+            classes.contains("snippet-title", true) ||
+                classes.contains("result-title", true) ||
+                testId.contains("result-title", true)
+        }.toList()
+        val output = ArrayList<Hit>()
+        val seen = HashSet<String>()
+        for ((index, anchor) in matchedAnchors.withIndex()) {
+            if (output.size >= maxResults.coerceIn(1, 15)) break
+            val attrs = anchor.groupValues[1]
             val href = attribute(attrs, "href").orEmpty().replace("&amp;", "&")
             val title = stripTags(anchor.groupValues[2])
             if (title.isBlank() || !href.startsWith("https://")) continue
             if (!seen.add(href.substringBefore("#"))) continue
-            output += Hit(title, href, extractSnippet(html, "snippet-description"))
+            val blockStart = anchor.range.last + 1
+            val blockEnd = matchedAnchors.getOrNull(index + 1)?.range?.first
+                ?: (blockStart + 2400).coerceAtMost(html.length)
+            val localBlock = html.substring(blockStart.coerceAtMost(html.length), blockEnd.coerceAtMost(html.length))
+            output += Hit(title, href, extractSnippet(localBlock, "snippet-description"))
         }
         return output
     }
@@ -327,20 +492,13 @@ object Net {
     }
 
     private fun resolveGoogleNewsArticle(rawUrl: String): String? {
-        val connection = runCatching { URL(rawUrl).openConnection() as HttpURLConnection }.getOrNull() ?: return null
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = 5000
-        connection.readTimeout = 7000
-        connection.requestMethod = "GET"
-        connection.setRequestProperty(
-            "User-Agent",
-            ARIES_SOURCE_USER_AGENT
-        )
+        val connection = runCatching { openSafeHttpsConnection(rawUrl, 5000, 7000) }.getOrNull() ?: return null
         return try {
             val code = connection.responseCode
             val finalUrl = connection.url.toString()
             if (code !in 200..399) return null
             val uri = runCatching { java.net.URI(finalUrl) }.getOrNull() ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true)) return null
             val host = uri.host.orEmpty().lowercase(Locale.ROOT)
             if (host == "news.google.com" || host.endsWith(".google.com")) null else finalUrl
         } catch (_: Exception) {
@@ -557,12 +715,6 @@ object Ai {
         throw ApiError(code, errText("Aries Bulut", code))
     }
 
-    private fun maskele(s: String): String = s
-        .replace(Regex("[\\w.+-]+@[\\w-]+\\.[\\w.]+"), "")
-        .replace(Regex("TR\\d{2}[\\d ]{20,30}", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\+?\\d[\\d ()-]{8,}\\d"), "")
-        .replace(Regex("\\s+"), " ").trim()
-
     fun film(token: String, q: String): String {
         val url = "https://jarvis-cloud.aydincem919.workers.dev/film?q=" +
             java.net.URLEncoder.encode(q, "UTF-8")
@@ -579,9 +731,10 @@ object Ai {
     private const val HIZLI_URL = "https://jarvis-cloud.aydincem919.workers.dev/hizli"
 
     fun hizli(token: String, q: String): Answer {
-        val body = JSONObject().put("q", q)
+        val safeQuery = Privacy.sanitizeCloudText(q)
+        val body = JSONObject().put("q", safeQuery)
         try {
-            val hits = Net.webSearch(maskele(q))
+            val hits = Net.webSearch(safeQuery)
             if (hits.size >= 3) body.put("links", JSONArray(hits.map { it.url }))
         } catch (e: Exception) { }
         val (code, txt) = Net.post(HIZLI_URL, mapOf("Authorization" to "Bearer $token"), body)
@@ -596,9 +749,10 @@ object Ai {
         val src = ArrayList<Source>()
         for (i in 0 until arr.length()) {
             val rawUrl = arr.opt(i) as? String ?: continue
-            val uri = runCatching { java.net.URI(rawUrl) }.getOrNull()
-            if (uri == null || uri.scheme !in listOf("https", "http") || uri.host.isNullOrBlank()) continue
-            src.add(Source(uri.host, rawUrl))
+            val safeUrl = UrlSafety.sanitizeHttpsUrl(rawUrl) ?: continue
+            val uri = runCatching { java.net.URI(safeUrl) }.getOrNull() ?: continue
+            val host = uri.host?.takeIf { it.isNotBlank() } ?: continue
+            src.add(Source(host, safeUrl))
         }
         return Answer(answer, src)
     }
@@ -651,7 +805,7 @@ object Ai {
     private fun callProvider(who: String, key: String, model: String, sys: String, hist: List<Pair<String, String>>, json: Boolean = true): String {
         if (who == "bulut") return bulut(key, sys, hist)
         return if (who == "gemini") {
-            geminiAnswer(key, sys, hist, json, false).text
+            geminiAnswer(key, sys, hist, json, false, model).text
         } else {
             val url = when (who) {
                 "groq" -> GROQ_URL
@@ -709,9 +863,17 @@ object Ai {
         return parseResponseObject(txt, "Gemini")
     }
 
-    private fun geminiAnswer(key: String, sys: String, hist: List<Pair<String, String>>, json: Boolean, search: Boolean): Answer {
+    private fun geminiAnswer(
+        key: String,
+        sys: String,
+        hist: List<Pair<String, String>>,
+        json: Boolean,
+        search: Boolean,
+        model: String = GEMINI_MODEL
+    ): Answer {
+        val primaryModel = model.ifBlank { GEMINI_MODEL }
         val o = try {
-            withRetry { gemini(key, GEMINI_MODEL, sys, hist, json, search) }
+            withRetry { gemini(key, primaryModel, sys, hist, json, search) }
         } catch (e: ApiError) {
             if (!e.temporary) throw e
             withRetry { gemini(key, GEMINI_FALLBACK, sys, hist, json, search) }
@@ -736,7 +898,7 @@ object Ai {
         val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
         if (chunks != null) {
             for (i in 0 until chunks.length()) {
-                val web = chunks.getJSONObject(i).optJSONObject("web") ?: continue
+                val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
                 sources.add(Source(web.optString("title", "Kaynak"), web.optString("uri")))
             }
         }

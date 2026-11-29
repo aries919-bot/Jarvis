@@ -9,7 +9,7 @@ class Conv(val id: String, var title: String, var updated: Long, val msgs: Mutab
 
 class Store(ctx: Context) {
     private val app: Context = ctx.applicationContext
-    private val SECRET = setOf("key", "bulut", "groq", "mistral", "finnhub")
+    private val SECRET = setOf("key", "bulut", "groq", "mistral", "finnhub", "tmdb")
     val prefs: SharedPreferences = app.getSharedPreferences("j", Context.MODE_PRIVATE)
     private val cache = ArrayList<Conv>()
 
@@ -181,13 +181,49 @@ class Store(ctx: Context) {
     }
 
     fun clearAllData(keepKeys: Boolean) {
+        releasePersistedFileGrants()
         val e = prefs.edit()
-        for (k in listOf("convs", "cur", "facts", "tasks", "watch", "hist", "app_files")) e.remove(k)
+        for (k in listOf(
+            "convs", "cur", "facts", "tasks", "watch", "hist", "app_files",
+            "finance_alerts", "finance_market_snapshot_v1", "order"
+        )) e.remove(k)
+        for (k in prefs.all.keys) {
+            if (k.startsWith("finance_quote_cache_v1_") || k.startsWith("career_")) {
+                e.remove(k)
+            }
+        }
         if (!keepKeys) {
             for (k in SECRET) SecureStore.remove(app, k)
-            for (k in listOf("key", "bulut", "groq", "groqModel", "mistral", "mistralModel", "finnhub", "news")) e.remove(k)
+            for (k in listOf("key", "bulut", "groq", "groqModel", "mistral", "mistralModel", "finnhub", "tmdb", "news")) e.remove(k)
         }
         e.apply()
         cache.clear()
+        runCatching { Reminders.cancelAll(app) }
+        app.getSharedPreferences("aries_music", Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences("aries_player", Context.MODE_PRIVATE).edit().clear().apply()
+        app.getSharedPreferences("aries_news_cache_v1", Context.MODE_PRIVATE).edit().clear().apply()
+        AppDiagnostics.clear(app)
+        runCatching { java.io.File(app.filesDir, "datastore/aries_library.preferences_pb").delete() }
+        runCatching {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            android.webkit.WebStorage.getInstance().deleteAllData()
+        }
+    }
+
+    private fun releasePersistedFileGrants() {
+        runCatching {
+            val arr = JSONArray(str("app_files", "[]"))
+            for (i in 0 until arr.length()) {
+                val uriStr = arr.optJSONObject(i)?.optString("uri").orEmpty()
+                if (uriStr.isNotBlank()) {
+                    runCatching {
+                        app.contentResolver.releasePersistableUriPermission(
+                            android.net.Uri.parse(uriStr),
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+            }
+        }
     }
 }

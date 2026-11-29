@@ -32,4 +32,22 @@ class CrashTraceSanitizerTest {
         keys.forEach { assertFalse("Expected key to be masked: $it", sanitized.contains(it)) }
         assertEquals(3, sanitized.split("[REDACTED_KEY]").size - 1)
     }
+
+    @Test
+    fun masksBearerTokensUrlSecretParamsAndValidTckn() {
+        val raw = "Authorization: Bearer super_secret_token_9911 " +
+            "GET https://example.com/api?apikey=abc12345&token=tok999&access_token=acc888&secret=sec777 " +
+            "TC=12345678950 Ref=12345678951"
+
+        val sanitized = CrashTraceSanitizer.sanitizeCrashStackTrace(raw)
+
+        assertFalse(sanitized.contains("super_secret_token_9911"))
+        assertFalse(sanitized.contains("abc12345"))
+        assertFalse(sanitized.contains("tok999"))
+        assertFalse(sanitized.contains("acc888"))
+        assertFalse(sanitized.contains("sec777"))
+        assertFalse(sanitized.contains("12345678950"))
+        assertTrue(sanitized.contains("12345678951"))
+        assertTrue(sanitized.contains("[REDACTED_ID]"))
+    }
 }

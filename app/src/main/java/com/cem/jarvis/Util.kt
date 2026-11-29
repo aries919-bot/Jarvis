@@ -22,13 +22,26 @@ class MathParser(private val s: String) {
     }
 
     private fun term(): Double {
-        var v = factor()
-        while (pos < s.length && (s[pos] == '*' || s[pos] == '/')) {
+        var v = power()
+        while (pos < s.length && (s[pos] == '*' || s[pos] == '/' || s[pos] == '%')) {
             val op = s[pos++]
-            val r = factor()
-            v = if (op == '*') v * r else v / r
+            val r = power()
+            v = when (op) {
+                '*' -> v * r
+                '/' -> v / r
+                else -> v % r
+            }
         }
         return v
+    }
+
+    private fun power(): Double {
+        val base = factor()
+        if (pos < s.length && s[pos] == '^') {
+            pos++
+            return Math.pow(base, power())
+        }
+        return base
     }
 
     private fun factor(): Double {
@@ -51,11 +64,14 @@ class MathParser(private val s: String) {
 }
 
 fun evalMath(input: String): Double? {
+    if (input.contains(':')) return null
     val cleaned = input.lowercase(Locale("tr", "TR"))
         .replace("çarpı", "*").replace("çarpi", "*").replace("kere", "*")
         .replace("bölü", "/").replace("artı", "+").replace("eksi", "-")
-        .replace(",", ".").replace(" ", "").replace(":", "")
-    if (cleaned.isEmpty() || !Regex("^[0-9.+\\-*/()]+$").matches(cleaned)) return null
+        .replace("üssü", "^").replace("mod", "%")
+        .replace(",", ".").replace(" ", "")
+    if (cleaned.isEmpty() || !Regex("^[0-9.+\\-*/^%()]+$").matches(cleaned)) return null
+    if (!Regex("[+\\-*/^%]").containsMatchIn(cleaned)) return null
     return try {
         val v = MathParser(cleaned).parse()
         if (v.isNaN() || v.isInfinite()) null else v

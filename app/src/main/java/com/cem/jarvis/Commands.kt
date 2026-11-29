@@ -67,9 +67,9 @@ object Commands {
         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI)
     }
 
-    private fun parseTime(s: String): Pair<Int, Int>? {
+    internal fun parseTime(s: String): Pair<Int, Int>? {
         val a = Regex("(?<!\\d)(\\d{1,2})\\s*[:.]\\s*(\\d{2})(?!\\d)").find(s)
-        val b = Regex("(?<!\\d)(\\d{3,4})(?!\\d)").find(s)
+        val b = Regex("(?:saat\\s*|(?<!\\d))(\\d{3,4})(?:\\s*['’]?(?:de|da|te|ta)|(?=\\s*(?:alarm|hatırlat|sabah|akşam|gece)))").find(s)
         val c = Regex("saat\\s*(\\d{1,2})(?!\\d)").find(s)
         val d = Regex("(?<!\\d)(\\d{1,2})\\s*['’]?\\s*(?:de|da|te|ta|ye|ya|e|a)\\b").find(s)
         var h: Int
@@ -80,7 +80,8 @@ object Commands {
         else if (d != null) { h = d.groupValues[1].toInt(); m = 0 }
         else return null
         if (s.contains("buçuk")) m = 30
-        if (h < 12 && Regex("akşam|öğleden sonra|ikindi").containsMatchIn(s)) h += 12
+        if (h < 12 && Regex("akşam|öğleden sonra").containsMatchIn(s)) h += 12
+        if (h in 7..11 && s.contains("gece")) h += 12
         if (h > 23 || m > 59) return null
         return Pair(h, m)
     }
@@ -89,9 +90,30 @@ object Commands {
         Intent(if (ctx.checkSelfPermission(android.Manifest.permission.CALL_PHONE) == android.content.pm.PackageManager.PERMISSION_GRANTED) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + num))
 
     private fun phoneOf(ctx: Context, name: String): String? {
-        if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
-                for (n in listOf(name.trim(), cleanSuffixes(name)).distinct()) {
-            ctx.contentResolver.query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER), android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?", arrayOf("%" + n + "%"), null)?.use { c -> if (c.moveToFirst()) return c.getString(0) }
+        if (ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        val queries = listOf(name.trim(), cleanSuffixes(name)).filter { it.isNotBlank() }.distinct()
+        for (n in queries) {
+            ctx.contentResolver.query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
+                arrayOf("%" + n + "%"),
+                null
+            )?.use { c ->
+                var firstMatch: String? = null
+                while (c.moveToNext()) {
+                    val disp = c.getString(0)?.lowercase(Locale("tr", "TR")).orEmpty()
+                    val num = c.getString(1) ?: continue
+                    if (disp == n.lowercase(Locale("tr", "TR"))) return num
+                    if (firstMatch == null) firstMatch = num
+                }
+                if (firstMatch != null) return firstMatch
+            }
         }
         return null
     }
@@ -102,7 +124,7 @@ object Commands {
     }
 
     fun tryHandle(ctx: Context, s: String, say: (String) -> Unit): Boolean {
-        val parts = s.split(Regex("\\s+(?:ardından|ayrıca|bir de)\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = s.split(Regex("\\s+(?:ardından|ayrıca|bir de|ve)\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.size < 2) return tryOne(ctx, s, say)
         if (!tryOne(ctx, parts[0], say)) return tryOne(ctx, s, say)
         for (p in parts.drop(1)) { if (!tryOne(ctx, p, say)) say("Şunu anlayamadım: " + p) }
@@ -143,21 +165,25 @@ object Commands {
             val cal = java.util.Calendar.getInstance()
             if (s.contains("yarın")) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
             if (Regex("öbür gün|ertesi gün").containsMatchIn(s)) cal.add(java.util.Calendar.DAY_OF_YEAR, 2)
-            var explicitDate = false
             val ayl = listOf("ocak","şubat","mart","nisan","mayıs","haziran","temmuz","ağustos","eylül","ekim","kasım","aralık")
             val dm = Regex("(\\d{1,2})\\s+(ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)").find(s)
             val gs = Regex("(\\d{1,3})\\s+gün\\s+sonra").find(s)
             if (dm != null) {
+                val monthIdx = ayl.indexOf(dm.groupValues[2])
+                val day = dm.groupValues[1].toInt()
                 cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
-                cal.set(java.util.Calendar.MONTH, ayl.indexOf(dm.groupValues[2]))
-                cal.set(java.util.Calendar.DAY_OF_MONTH, dm.groupValues[1].toInt().coerceIn(1, 31))
-                explicitDate = true
+                cal.set(java.util.Calendar.MONTH, monthIdx)
+                val maxDay = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+                if (day !in 1..maxDay) {
+                    say("${ayl[monthIdx].replaceFirstChar { it.uppercase() }} ayında en fazla $maxDay gün var.")
+                    return true
+                }
+                cal.set(java.util.Calendar.DAY_OF_MONTH, day)
             } else if (gs != null) {
                 cal.add(java.util.Calendar.DAY_OF_YEAR, gs.groupValues[1].toInt())
-                explicitDate = true
             }
             cal.set(java.util.Calendar.HOUR_OF_DAY, tt.first); cal.set(java.util.Calendar.MINUTE, tt.second); cal.set(java.util.Calendar.SECOND, 0); if (cal.timeInMillis < System.currentTimeMillis()) cal.add(if (dm != null) java.util.Calendar.YEAR else java.util.Calendar.DAY_OF_YEAR, 1)
-            var title = s.replace(Regex("(\\d{1,2}\\s+(?:ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık))|(\\d+\\s+gün\\s+sonra)|(\\d{1,2}\\s*[:.]\\s*\\d{2})|(saat\\s*\\d{1,2})|(\\d{1,2}\\s*['’]?\\s*(de|da|te|ta|ye|ya)\\b)|\\b(bugün|yarın|öbür gün|ertesi gün|akşam|sabah|öğleden sonra|buçuk|takvime|takvim|ekle|kaydet|oluştur|koy|ayarla|bir|etkinlik|olarak|lütfen)\\b"), " ").replace(Regex("\\s+"), " ").trim()
+            var title = s.replace(Regex("(\\d{1,2}\\s+(?:ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık))|(\\d+\\s+gün\\s+sonra)|(\\d{1,2}\\s*[:.]\\s*\\d{2})|(saat\\s*\\d{1,2})|(\\d{1,2}\\s*['’]?\\s*(de|da|te|ta|ye|ya)\\b)|\\b(bugün|yarın|öbür gün|ertesi gün|akşam|sabah|öğleden sonra|gece|buçuk|takvime|takvim|ekle|kaydet|oluştur|koy|ayarla|bir|etkinlik|olarak|lütfen)\\b"), " ").replace(Regex("\\s+"), " ").trim()
             if (title.isEmpty()) title = "Etkinlik"
             title = title.replaceFirstChar { it.uppercase() }
             val ci = Intent(Intent.ACTION_INSERT)
@@ -165,10 +191,42 @@ object Commands {
                 .putExtra(android.provider.CalendarContract.Events.TITLE, title)
                 .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, cal.timeInMillis)
                 .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, cal.timeInMillis + 3600000L)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val fmt = SimpleDateFormat("d MMMM EEEE HH:mm", Locale("tr", "TR")).format(cal.time)
-            var rem = ""
-            try { Reminders.add(ctx, cal.timeInMillis, "Zamanı geldi: " + title); val hm = SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(cal.time); val t0 = cal.timeInMillis; val m8 = cal.clone() as java.util.Calendar; m8.set(java.util.Calendar.HOUR_OF_DAY, 8); m8.set(java.util.Calendar.MINUTE, 0); val pre = listOf(Pair(t0 - 86400000L, "Yarın " + hm + ": " + title), Pair(m8.timeInMillis, "Bugün " + hm + ": " + title), Pair(t0 - 10800000L, "3 saat sonra " + hm + ": " + title), Pair(t0 - 1800000L, "30 dk sonra " + hm + ": " + title)); var kn = 0; for (p in pre) { if (p.first > System.currentTimeMillis() + 60000L && p.first < t0) { Reminders.add(ctx, p.first, p.second); kn++ } }; rem = " Aries hatırlatması kuruldu" + (if (kn > 0) " (+" + kn + " ön uyarı)" else ", ön uyarı yok (saat çok yakın)") + "." } catch (e: SecurityException) { rem = " Aries hatırlatması kurulamadı: Alarmlar ve hatırlatmalar izni kapalı."; } catch (e: Exception) { rem = " Aries hatırlatması kurulamadı: " + (e.message ?: "bilinmeyen hata") + "." }
-            return go(ctx, ci, say, "Takvim taslağı açıldı: " + title + ", " + fmt + "." + rem)
+            try {
+                ctx.startActivity(ci)
+            } catch (_: Exception) {
+                say("Takvim uygulaması açılamadı.")
+                return true
+            }
+            val rem = try {
+                Reminders.add(ctx, cal.timeInMillis, "Zamanı geldi: " + title)
+                val hm = SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(cal.time)
+                val t0 = cal.timeInMillis
+                val m8 = cal.clone() as java.util.Calendar
+                m8.set(java.util.Calendar.HOUR_OF_DAY, 8)
+                m8.set(java.util.Calendar.MINUTE, 0)
+                val pre = listOf(
+                    Pair(t0 - 86400000L, "Yarın " + hm + ": " + title),
+                    Pair(m8.timeInMillis, "Bugün " + hm + ": " + title),
+                    Pair(t0 - 10800000L, "3 saat sonra " + hm + ": " + title),
+                    Pair(t0 - 1800000L, "30 dk sonra " + hm + ": " + title)
+                )
+                var kn = 0
+                for (p in pre) {
+                    if (p.first > System.currentTimeMillis() + 60000L && p.first < t0) {
+                        Reminders.add(ctx, p.first, p.second)
+                        kn++
+                    }
+                }
+                " Aries hatırlatması kuruldu" + (if (kn > 0) " (+" + kn + " ön uyarı)" else ", ön uyarı yok (saat çok yakın)") + "."
+            } catch (_: SecurityException) {
+                " Aries hatırlatması kurulamadı: SCHEDULE_EXACT_ALARM izni kapalı."
+            } catch (e: Exception) {
+                " Aries hatırlatması kurulamadı: " + (e.message ?: "bilinmeyen hata") + "."
+            }
+            say("Takvim taslağı açıldı: " + title + ", " + fmt + "." + rem)
+            return true
         }
         val mv = Regex("(çal|çalar mısın|oynat|dinlet|koy|aç|dinleyelim|dinlemek istiyorum)$").find(s)
         if (mv != null && Regex("şarkı|müzik|parça|çal$|oynat$|dinlet$|dinleyelim|dinlemek|spotify|deezer|youtube müzik|youtube music").containsMatchIn(s) && !Regex("^youtube(?! müzik| music)|ayar|kamera|fener|wifi|bluetooth|uygulama").containsMatchIn(s)) {
@@ -201,7 +259,11 @@ object Commands {
                 .setPackage(pkg)
             pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try { ctx.startActivity(pi); musicVerify(ctx, pkg, aname, q, say) }
-            catch (e: Exception) { return go(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))), say, "Müzik uygulaması açılamadı, YouTube'da aranıyor: " + q + ".") }
+            catch (e: Exception) {
+                val safeIntent = ExternalLinks.createSafeViewIntent("https://www.youtube.com/results?search_query=" + Uri.encode(q))
+                    ?: return true
+                return go(ctx, safeIntent, say, "Müzik uygulaması açılamadı, YouTube'da aranıyor: " + q + ".")
+            }
             return true
         }
         val vp = Regex("^ses(?:i)?\\s*(?:kıs|aç|yükselt|azalt|düşür|ayarla)?\\s*(?:yüzde\\s*)?%?\\s*(\\d{1,3})\\s*(?:yap|yüzde|%)?$").find(s)
@@ -229,7 +291,11 @@ object Commands {
         }
         if (s.contains("kamera aç")) return go(ctx, Intent(MediaStore.ACTION_IMAGE_CAPTURE), say, "Kamera açılıyor.")
         val yt = Regex("^youtube(?:'da|da)?\\s+(.+)$").find(s)
-        if (yt != null) return go(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(yt.groupValues[1]))), say, "YouTube açılıyor.")
+        if (yt != null) {
+            val safeIntent = ExternalLinks.createSafeViewIntent("https://www.youtube.com/results?search_query=" + Uri.encode(yt.groupValues[1]))
+                ?: return true
+            return go(ctx, safeIntent, say, "YouTube açılıyor.")
+        }
         val yol = Regex("^(.+?)\\s+yol tarifi$").find(s)
         if (yol != null) return go(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(yol.groupValues[1]))), say, "Yol tarifi açılıyor.")
         val tel = Regex("^([0-9+][0-9 ]{6,})\\s*ara$").find(s)
@@ -249,7 +315,9 @@ object Commands {
         if (wa != null) {
             val p = phoneOf(ctx, wa.groupValues[1])
             if (p == null) { say("Rehberde bulamadım veya rehber izni yok."); return true }
-            return go(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + intl(p) + "?text=" + Uri.encode(wa.groupValues[2]))), say, "WhatsApp açılıyor, göndermek için okuna dokun.")
+            val safeIntent = ExternalLinks.createSafeViewIntent("https://wa.me/" + intl(p) + "?text=" + Uri.encode(wa.groupValues[2]))
+                ?: return true
+            return go(ctx, safeIntent, say, "WhatsApp açılıyor, göndermek için okuna dokun.")
         }
         val sm = Regex("^(.+?)\\s+(?:mesaj|sms)(?:\\s+(?:at|gönder))?\\s+(.+)$").find(s)
         if (sm != null) {
