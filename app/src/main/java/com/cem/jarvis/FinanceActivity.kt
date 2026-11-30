@@ -61,18 +61,26 @@ class FinanceActivity : Activity() {
     private lateinit var lookupRows: LinearLayout
     private lateinit var stockRows: LinearLayout
     private lateinit var alertRows: LinearLayout
+    private lateinit var bistInput: EditText
+    private lateinit var bistStatus: TextView
+    private lateinit var bistRows: LinearLayout
+    private lateinit var bistFilterHost: LinearLayout
     private var latestMarket: TurkishMarketSnapshot? = null
     private var latestMarketSuffix: String = ""
     private var marketFilter: Int = 0
+    private var bistFilter: Int = 0 // 0=Tümü, 1=Favoriler
     private val latestQuotes = mutableMapOf<String, FinanceQuote>()
+    private val latestBist = mutableMapOf<String, BistStockData>()
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
     private val stockExecutor: ExecutorService = Executors.newFixedThreadPool(4)
     private val autoRefreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val autoRefreshIntervalMs = 60_000L
     private var symbolDebounceRunnable: Runnable? = null
     private var marketInFlight = false
+    private var bistInFlight = false
     private var stocksInFlight = false
     private var marketRequestId = 0
+    private var bistRequestId = 0
     private var symbolSearchRequestId = 0
     private var stocksRequestId = 0
     private var lastAppliedThemeSig = ""
@@ -143,8 +151,10 @@ class FinanceActivity : Activity() {
         autoRefreshHandler.removeCallbacksAndMessages(null)
         ThemeManager.removeListener(themeListener)
         marketInFlight = false
+        bistInFlight = false
         stocksInFlight = false
         marketRequestId++
+        bistRequestId++
         symbolSearchRequestId++
         stocksRequestId++
         ioExecutor.shutdownNow()
@@ -155,13 +165,16 @@ class FinanceActivity : Activity() {
     private fun applyThemeLive() {
         lastAppliedThemeSig = themeSignature()
         val symbolDraft = if (::symbolInput.isInitialized) symbolInput.text.toString() else ""
+        val bistDraft = if (::bistInput.isInitialized) bistInput.text.toString() else ""
         ThemeManager.syncSystemBars(window)
         setContentView(buildScreen())
         if (symbolDraft.isNotEmpty() && ::symbolInput.isInitialized) symbolInput.setText(symbolDraft)
+        if (bistDraft.isNotEmpty() && ::bistInput.isInitialized) bistInput.setText(bistDraft)
         val snapshot = latestMarket
         if (snapshot != null) {
             renderMarket(snapshot, latestMarketSuffix)
         }
+        renderBistRows()
         updateStockVisibility()
         renderCachedOrLoadedQuotes()
         renderAlerts()
@@ -260,7 +273,40 @@ class FinanceActivity : Activity() {
         marketCard.addView(Ui.primary(this, "Altın ve dövizi yenile") { refreshMarket() }, margins(8))
         content.addView(marketCard, margins(bottom = 12))
 
-        val stockSection = Ui.section(this, "Hisse izleme listesi")
+        content.addView(Ui.section(this, "Borsa İstanbul (BIST)"))
+        val bistCard = panel()
+        bistFilterHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        renderBistFilter()
+        bistCard.addView(bistFilterHost, margins(bottom = 8))
+
+        bistStatus = Ui.text(this, "15 dk gecikmeli · Yahoo Finance · Anahtar gerektirmez", 12f, Pal.MUTED)
+        bistCard.addView(bistStatus)
+
+        val bistAddRow = Ui.row(this).apply { setPadding(0, dp(8), 0, dp(8)) }
+        bistInput = Ui.input(this, "BIST kodu ekle (örn. THYAO, SISE)").apply {
+            setSingleLine(true)
+        }
+        bistAddRow.addView(bistInput, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        bistAddRow.addView(Ui.primary(this, "Ekle") {
+            val raw = bistInput.text.toString().trim()
+            val added = Store(this).addBistWatch(raw)
+            if (added.isBlank()) {
+                bistInput.error = "Geçerli bir BIST kodu gir."
+            } else {
+                bistInput.text.clear()
+                bistFilter = 0
+                renderBistFilter()
+                refreshBist()
+            }
+        })
+        bistCard.addView(bistAddRow)
+
+        bistRows = Ui.column(this).apply { setPadding(0, dp(4), 0, 0) }
+        bistCard.addView(bistRows)
+        bistCard.addView(Ui.button(this, "BIST fiyatlarını yenile") { refreshBist() }, margins(8))
+        content.addView(bistCard, margins(bottom = 12))
+
+        val stockSection = Ui.section(this, "Küresel hisse izleme (Finnhub)")
         stockSectionHeader = stockSection
         content.addView(stockSection)
 
@@ -301,7 +347,7 @@ class FinanceActivity : Activity() {
         stockCard.addView(Ui.text(this, "Takip ettiklerin", 14f, Pal.TEXT, true))
         stockCard.addView(Ui.text(
             this,
-            "Arama sonucunda Finnhub'ın verdiği tam sembolü ekle. BIST kapsamı ve gecikme Finnhub hesap desteğine bağlıdır.",
+            "Arama sonucunda Finnhub'ın verdiği tam sembolü ekle.",
             12f, Pal.MUTED
         ), margins(4, 6))
         stockRows = Ui.column(this)
@@ -314,7 +360,7 @@ class FinanceActivity : Activity() {
         val alertCard = panel()
         alertCard.addView(Ui.text(
             this,
-            "Kaydettiğin eşikler ağ bağlantısı olduğunda yaklaşık saatte bir kontrol edilir. Kaynak verisi eskiyse alarm üretilmez.",
+            "Kaydettiğin eşikler ağ bağlantısı olduğunda 30 dakikada bir kontrol edilir. Kaynak verisi eskiyse alarm üretilmez.",
             12f, Pal.MUTED
         ))
         if (!notificationsEnabledForApp()) {
@@ -331,7 +377,7 @@ class FinanceActivity : Activity() {
 
         content.addView(Ui.text(
             this,
-            "Kaynaklar: Döviz — TCMB XML (yedek currency-api-tr); Altın — currency-api-tr (Truncgil); Hisse — Finnhub.",
+            "Kaynaklar: Döviz — TCMB XML / Truncgil / Frankfurter; Altın — Truncgil v4; BIST — Yahoo Finance (15 dk gecikmeli); Küresel Hisse — Finnhub.",
             11f, Pal.MUTED
         ).apply { setPadding(dp(4), dp(4), dp(4), dp(8)) })
 
@@ -344,6 +390,22 @@ class FinanceActivity : Activity() {
         return shell
     }
 
+    private fun renderBistFilter() {
+        if (!::bistFilterHost.isInitialized) return
+        bistFilterHost.removeAllViews()
+        bistFilterHost.addView(
+            CareerUiComponents.segmentedControl(
+                this,
+                listOf("Tümü", "Favoriler"),
+                bistFilter
+            ) { next ->
+                bistFilter = next
+                renderBistFilter()
+                renderBistRows()
+            }
+        )
+    }
+
     private fun updateStockVisibility() {
         val show = FinanceKeyStore.hasKey(this)
         stockSectionHeader?.visibility = if (show) View.VISIBLE else View.GONE
@@ -352,6 +414,7 @@ class FinanceActivity : Activity() {
 
     private fun refreshAll() {
         if (::marketRows.isInitialized) refreshMarket()
+        if (::bistRows.isInitialized) refreshBist()
         updateStockVisibility()
         if (FinanceKeyStore.hasKey(this) && ::stockRows.isInitialized) refreshStocks()
         if (::alertRows.isInitialized) renderAlerts()
@@ -463,13 +526,231 @@ class FinanceActivity : Activity() {
         }
     }
 
+    private fun refreshBist() {
+        if (!::bistRows.isInitialized || isFinishing || isDestroyed) return
+        if (bistInFlight) return
+        val symbols = Store(this).bistWatch().distinct().take(16)
+        if (symbols.isEmpty()) {
+            renderBistRows()
+            return
+        }
+        bistInFlight = true
+        val reqId = ++bistRequestId
+        if (latestBist.isEmpty()) {
+            bistRows.removeAllViews()
+            bistRows.addView(UiEffects.skeletonCard(this), margins(bottom = 8))
+            bistRows.addView(UiEffects.skeletonCard(this))
+        }
+        ioExecutor.execute {
+            val futures = symbols.map { sym ->
+                stockExecutor.submit<Pair<String, Result<BistStockData>>> {
+                    sym to runCatching { FinanceData.fetchYahooChart(sym, interval = "1d", range = "1mo") }
+                }
+            }
+            val results = futures.mapIndexed { idx, f ->
+                runCatching { f.get(18, TimeUnit.SECONDS) }
+                    .getOrElse { err -> symbols[idx] to Result.failure(err) }
+            }
+            val okCount = results.count { it.second.isSuccess }
+            val firstFail = results.firstOrNull { it.second.isFailure }?.second?.exceptionOrNull()
+            if (okCount > 0) {
+                AppDiagnostics.recordSuccess(applicationContext, "Piyasa", "Yahoo BIST", 200, okCount, "15 dk gecikmeli")
+            } else if (firstFail != null) {
+                AppDiagnostics.recordError(applicationContext, "Piyasa", "Yahoo BIST", null, firstFail.message ?: "BIST hatası")
+            }
+            runOnUiThread {
+                if (reqId == bistRequestId) bistInFlight = false
+                if (isFinishing || isDestroyed || reqId != bistRequestId) return@runOnUiThread
+                for ((sym, res) in results) {
+                    res.onSuccess { data -> latestBist[sym] = data }
+                }
+                if (::bistStatus.isInitialized) {
+                    bistStatus.text = if (okCount > 0) {
+                        "15 dk gecikmeli · Yahoo Finance · ${okCount}/${symbols.size} sembol güncel"
+                    } else {
+                        "BIST verisi alınamadı: ${safeError(firstFail ?: Exception("Bağlantı hatası"))}"
+                    }
+                    bistStatus.setTextColor(if (okCount > 0) tokens.muted else tokens.amber)
+                }
+                renderBistRows()
+            }
+        }
+    }
+
+    private fun renderBistRows() {
+        if (!::bistRows.isInitialized) return
+        bistRows.removeAllViews()
+        val store = Store(this)
+        val favs = store.bistFavorites()
+        val watch = store.bistWatch().distinct()
+        val visibleSymbols = if (bistFilter == 1) watch.filter { it in favs } else watch
+        if (visibleSymbols.isEmpty()) {
+            bistRows.addView(
+                Ui.text(
+                    this,
+                    if (bistFilter == 1) "Henüz favori BIST hissesi işaretlemedin." else "İzleme listen boş.",
+                    12f,
+                    Pal.MUTED
+                )
+            )
+            return
+        }
+        val sortedSymbols = visibleSymbols.sortedWith(
+            compareByDescending<String> { it == "XU100.IS" }
+                .thenByDescending { it in favs }
+        )
+        for (sym in sortedSymbols) {
+            val data = latestBist[sym]
+            val isFav = sym in favs
+            if (data == null) {
+                val (outer, body) = CareerUiComponents.accentStripCard(this, tokens.line, Tok.R_CARD)
+                val row = Ui.row(this)
+                row.addView(Ui.text(this, "${sym.removeSuffix(".IS")} · ${FinanceData.bistNameFor(sym)}\nVeri bekleniyor", 12f, Pal.MUTED), LinearLayout.LayoutParams(0, -2, 1f))
+                if (sym != "XU100.IS") {
+                    row.addView(Ui.iconBtn(this, "trash", "Listeden çıkar", 48, 18, Pal.MUTED) {
+                        store.removeBistWatch(sym)
+                        latestBist.remove(sym)
+                        renderBistRows()
+                    })
+                }
+                body.addView(row)
+                bistRows.addView(outer, margins(bottom = 7))
+                continue
+            }
+
+            val q = data.quote
+            val pct = q.changePercent
+            val up = (pct ?: 0.0) >= 0.0
+            val stripTone = when {
+                sym == "XU100.IS" -> tokens.accent
+                up -> tokens.green
+                else -> tokens.red
+            }
+            val (outer, body) = CareerUiComponents.accentStripCard(this, stripTone, Tok.R_CARD)
+            val top = Ui.row(this)
+
+            top.addView(
+                Ui.iconBtn(
+                    this,
+                    if (isFav) "star" else "star_outline",
+                    if (isFav) "Favorilerden çıkar" else "Favorilere ekle",
+                    48,
+                    20,
+                    if (isFav) Pal.AMBER else Pal.MUTED
+                ) {
+                    store.toggleBistFavorite(sym)
+                    renderBistRows()
+                },
+                LinearLayout.LayoutParams(dp(48), dp(48))
+            )
+
+            val labels = Ui.column(this)
+            val codeShort = sym.removeSuffix(".IS")
+            labels.addView(Ui.text(this, codeShort, 15f, Pal.TEXT, true))
+            labels.addView(Ui.text(this, data.name, 12f, Pal.MUTED).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            val unitSuffix = if (sym == "XU100.IS") " puan" else " ₺"
+            val pctLabel = pct?.let {
+                val arrow = if (it >= 0.0) "▲" else "▼"
+                "$arrow %+.2f%%".format(Locale.US, it)
+            } ?: "--"
+            val priceRow = Ui.row(this).apply { setPadding(0, dp(3), 0, 0) }
+            priceRow.addView(
+                Ui.text(this, formatPriceOrDash(q.current) + unitSuffix, 14f, Pal.TEXT, true),
+                LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+            )
+            priceRow.addView(
+                Ui.text(this, pctLabel, 13f, if (up) Pal.GREEN else Pal.RED, true)
+            )
+            labels.addView(priceRow)
+            top.addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+
+            top.addView(
+                Ui.iconBtn(this, "bell", "$codeShort için fiyat alarmı", 48, 20, Pal.ACCENT_TEXT) {
+                    chooseAlert("bist:$sym", "$codeShort (${data.name})")
+                },
+                LinearLayout.LayoutParams(dp(48), dp(48))
+            )
+            if (sym != "XU100.IS") {
+                top.addView(
+                    Ui.iconBtn(this, "trash", "$codeShort kaldır", 48, 18, Pal.MUTED) {
+                        store.removeBistWatch(sym)
+                        latestBist.remove(sym)
+                        renderBistRows()
+                    },
+                    LinearLayout.LayoutParams(dp(48), dp(48))
+                )
+            }
+            body.addView(top)
+            outer.isClickable = true
+            outer.setOnClickListener {
+                ThemeManager.performHaptic(outer)
+                showBistChartSheet(data)
+            }
+            bistRows.addView(outer, margins(bottom = 7))
+        }
+    }
+
+    private fun showBistChartSheet(data: BistStockData) {
+        val codeShort = data.quote.symbol.removeSuffix(".IS")
+        val unitSuffix = if (data.quote.symbol == "XU100.IS") " puan" else " ₺"
+        UiEffects.showBottomSheet(this, "$codeShort · 1 Aylık Grafik") { body, dlg ->
+            val headerCard = panel()
+            headerCard.addView(Ui.text(this, data.name, 14f, Pal.MUTED))
+            val readout = Ui.text(
+                this,
+                "Son: ${formatPriceOrDash(data.quote.current)}$unitSuffix · Dokunup sürükleyerek gün incele",
+                14f,
+                Pal.TEXT,
+                true
+            )
+            headerCard.addView(readout, margins(top = 4, bottom = 8))
+
+            val chartView = BistChartView(this).apply {
+                setSeries(data.series1M)
+                val pointDateFmt = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR"))
+                onPointSelected = { pt ->
+                    readout.text = if (pt == null) {
+                        "Son: ${formatPriceOrDash(data.quote.current)}$unitSuffix"
+                    } else {
+                        "${pointDateFmt.format(Date(pt.timestampSeconds * 1000L))} · ${formatPriceOrDash(pt.close)}$unitSuffix"
+                    }
+                }
+            }
+            headerCard.addView(chartView, LinearLayout.LayoutParams(-1, dp(190)))
+            body.addView(headerCard, margins(bottom = 10))
+
+            val stats = panel()
+            val minClose = data.series1M.minOfOrNull { it.close }
+            val maxClose = data.series1M.maxOfOrNull { it.close }
+            val pctText = data.quote.changePercent?.let { "%+.2f%%".format(Locale.US, it) } ?: "--"
+            stats.addView(Ui.text(this, "Günlük değişim: $pctText", 13f, Pal.TEXT, true))
+            stats.addView(Ui.text(this, "Önceki kapanış: ${data.quote.previousClose?.let { formatPriceOrDash(it) + unitSuffix } ?: "--"}", 12f, Pal.MUTED), margins(top = 4))
+            stats.addView(Ui.text(this, "1 ay en düşük / yüksek: ${minClose?.let { formatPriceOrDash(it) } ?: "--"} / ${maxClose?.let { formatPriceOrDash(it) } ?: "--"}$unitSuffix", 12f, Pal.MUTED), margins(top = 4))
+            stats.addView(Ui.text(this, "Kaynak: Yahoo Finance (15 dk gecikmeli) · ${quoteTimeLabel(data.quote.timestampSeconds, false)}", 11f, Pal.MUTED), margins(top = 6))
+            body.addView(stats, margins(bottom = 10))
+
+            body.addView(Ui.primary(this, "$codeShort için fiyat alarmı kur") {
+                dlg.dismiss()
+                chooseAlert("bist:${data.quote.symbol}", "$codeShort (${data.name})")
+            })
+        }
+    }
+
     private fun renderMarket(snapshot: TurkishMarketSnapshot, suffix: String = "") {
         marketRows.removeAllViews()
         val stale = snapshot.stale
         val time = formatIso(snapshot.updatedAt).ifBlank { snapshot.date.ifBlank { "--" } }
-        marketStatus.text = (if (stale) "BAZI FİYATLAR ESKİ / ÖNBELLEK · " else "Güncel · ") +
+        val statusPrefix = when {
+            suffix.isNotBlank() -> "Önbellek · "
+            stale -> "Son iş günü kuru · "
+            else -> "Güncel · "
+        }
+        marketStatus.text = statusPrefix +
             "Zaman: $time$suffix · Kaynak: " + snapshot.sources.joinToString(", ") { sourceLabel(it) }.ifBlank { "--" }
-        marketStatus.setTextColor(if (stale) tokens.amber else tokens.muted)
+        marketStatus.setTextColor(if (stale || suffix.isNotBlank()) tokens.amber else tokens.muted)
         val groups = buildList {
             if (marketFilter == 0 || marketFilter == 1) {
                 add("ALTIN" to snapshot.prices.filter { it.id.startsWith("xau_") })
@@ -502,7 +783,11 @@ class FinanceActivity : Activity() {
                     append(sourceLabel(price.source).ifBlank { "--" })
                     append(" · ")
                     append(rowTime)
-                    if (price.stale) append(" · eski")
+                    if (price.source.equals("tcmb", true) && !price.stale) {
+                        append(" · Resmî referans")
+                    } else if (price.stale) {
+                        append(" · son iş günü / önbellek")
+                    }
                 }
                 labels.addView(Ui.text(
                     this,
@@ -787,14 +1072,14 @@ class FinanceActivity : Activity() {
     }
 
     private fun enterAlertThreshold(key: String, title: String, direction: String) {
-        val isTlAsset = key.startsWith("gold:") || key.startsWith("market:")
+        val isTlAsset = key.startsWith("gold:") || key.startsWith("market:") || key.startsWith("bist:")
         val unitHint = if (isTlAsset) "Hedef fiyat (TL)" else "Hedef fiyat (sembolün para birimi)"
         val input = Ui.input(this, unitHint).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setSingleLine(true)
         }
         AlertDialog.Builder(this).setTitle(if (direction == "above") "Üst eşik" else "Alt eşik")
-            .setMessage("$title için fiyat sınırını gir. Hisse için para birimi Finnhub sembolüne bağlıdır.")
+            .setMessage("$title için fiyat sınırını gir.")
             .setView(input)
             .setPositiveButton("Alarmı kaydet") { _, _ ->
                 val target = input.text.toString().trim().replace(",", ".").toDoubleOrNull()
@@ -821,7 +1106,7 @@ class FinanceActivity : Activity() {
             val direction = if (item.optString("direction") == "above") "üzerine çıkınca" else "altına düşünce"
             val fired = item.optBoolean("fired", false)
             val keyStr = item.optString("key")
-            val unit = if (keyStr.startsWith("gold:") || keyStr.startsWith("market:")) " ₺" else ""
+            val unit = if (keyStr.startsWith("gold:") || keyStr.startsWith("market:") || keyStr.startsWith("bist:")) " ₺" else ""
             val title = item.optString("title")
             val targetStr = formatPriceOrDash(item.optDouble("target"))
             val row = Ui.row(this).apply {
@@ -860,6 +1145,8 @@ class FinanceActivity : Activity() {
     private fun sourceLabel(source: String): String = when (source.lowercase(Locale.ROOT)) {
         "tcmb" -> "TCMB"
         "truncgil" -> "Truncgil"
+        "frankfurter" -> "Frankfurter"
+        "yahoo" -> "Yahoo Finance"
         "belirtilmedi" -> "--"
         else -> source.uppercase(Locale("tr", "TR"))
     }
@@ -904,6 +1191,8 @@ class FinanceActivity : Activity() {
         val patterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ss.SSSX",
             "yyyy-MM-dd'T'HH:mm:ssX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             "yyyy-MM-dd"
@@ -974,14 +1263,22 @@ object FinanceAlerts {
         if (next.length() == 0) WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
 
+    fun ensureScheduledIfActive(context: Context) {
+        val alerts = read(context)
+        val hasActive = (0 until alerts.length())
+            .mapNotNull { alerts.optJSONObject(it) }
+            .any { !it.optBoolean("fired", false) }
+        if (hasActive) schedule(context)
+    }
+
     private fun schedule(context: Context) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
-        val request = PeriodicWorkRequestBuilder<FinanceAlertWorker>(1, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<FinanceAlertWorker>(30, TimeUnit.MINUTES)
             .setConstraints(constraints).build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
             WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request
         )
     }
@@ -1031,12 +1328,19 @@ class FinanceAlertWorker(context: Context, params: WorkerParameters) : Worker(co
             val key = item.optString("key")
             val price: Double?
             val fresh: Boolean
-            val isTlAsset = key.startsWith("gold:") || key.startsWith("market:")
-            if (isTlAsset) {
+            val isTlAsset = key.startsWith("gold:") || key.startsWith("market:") || key.startsWith("bist:")
+            if (key.startsWith("gold:") || key.startsWith("market:")) {
                 val assetId = key.removePrefix("gold:").removePrefix("market:")
                 val point = market?.prices?.firstOrNull { it.id == assetId }
                 price = point?.bid
                 fresh = point != null && !point.stale
+            } else if (key.startsWith("bist:")) {
+                val sym = key.removePrefix("bist:")
+                val bistResult = runCatching { FinanceData.fetchYahooChart(sym, interval = "1d", range = "5d") }
+                if (bistResult.isFailure) anyNetworkFailure = true
+                val quote = bistResult.getOrNull()?.quote
+                price = quote?.current
+                fresh = quote != null && quote.current > 0.0
             } else {
                 if (token.isBlank()) continue
                 val quoteResult = runCatching { FinanceData.fetchFinnhubQuote(key, token) }

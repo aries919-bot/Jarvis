@@ -133,7 +133,7 @@ object CareerDateRules {
             return DeadlineSummary(
                 formattedDate = "--",
                 remainingDays = null,
-                label = if (closed) "Süresi doldu" else "--",
+                label = if (closed) "Süresi doldu" else "Tarih ilanda",
                 isExpired = closed
             )
         }
@@ -143,7 +143,12 @@ object CareerDateRules {
             timeZone = istanbulTz
         }
         val parsedDate = runCatching { parser.parse(dateText) }.getOrNull()
-            ?: return DeadlineSummary("--", null, "--", CareerListingParser.isInactiveStatus(rawStatus))
+            ?: return DeadlineSummary(
+                "--",
+                null,
+                if (CareerListingParser.isInactiveStatus(rawStatus)) "Süresi doldu" else "Tarih ilanda",
+                CareerListingParser.isInactiveStatus(rawStatus)
+            )
 
         val formatted = SimpleDateFormat("d MMMM yyyy", trLocale).apply {
             timeZone = istanbulTz
@@ -402,5 +407,58 @@ object CareerSavedSearchStore {
         val next = read(prefs).filterNot { it.id == id }
         write(prefs, next)
         return next
+    }
+}
+
+object CareerListingSort {
+    private fun sourceRank(url: String): Int = when {
+        CareerSourceCatalog.isTrustedUrl(url) &&
+            !CareerSourceCatalog.isSecondary(url) &&
+            !CareerSourceCatalog.isNewsDiscoverySource(url) -> 0
+        CareerSourceCatalog.isTrustedUrl(url) -> 1
+        else -> 2
+    }
+
+    fun sortActiveHits(
+        hits: List<Net.Hit>,
+        role: String = "",
+        city: String = "",
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<Net.Hit> {
+        return hits.sortedWith(
+            compareBy<Net.Hit>(
+                { hit ->
+                    val d = CareerDateRules.analyzeDeadline(hit.title, hit.snippet, nowMillis)
+                    if (!d.isExpired && d.remainingDays != null && d.remainingDays >= 0L) 0 else 1
+                },
+                { hit ->
+                    val d = CareerDateRules.analyzeDeadline(hit.title, hit.snippet, nowMillis)
+                    d.remainingDays?.takeIf { !d.isExpired && it >= 0L } ?: Long.MAX_VALUE
+                },
+                { hit -> sourceRank(hit.url) }
+            ).thenByDescending { hit ->
+                CareerEligibility.relevance(hit.title, hit.snippet, city.ifBlank { role })
+            }
+        )
+    }
+
+    fun sortActiveJson(
+        items: List<JSONObject>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<JSONObject> {
+        return items.sortedWith(
+            compareBy<JSONObject>(
+                { item ->
+                    val d = CareerDateRules.analyzeDeadline(item.optString("title"), item.optString("snippet"), nowMillis)
+                    if (!d.isExpired && d.remainingDays != null && d.remainingDays >= 0L) 0 else 1
+                },
+                { item ->
+                    val d = CareerDateRules.analyzeDeadline(item.optString("title"), item.optString("snippet"), nowMillis)
+                    d.remainingDays?.takeIf { !d.isExpired && it >= 0L } ?: Long.MAX_VALUE
+                },
+                { item -> sourceRank(item.optString("url")) }
+            ).thenByDescending { it.optInt("profileMatchScore", 0) }
+                .thenByDescending { it.optLong("createdAt", 0L) }
+        )
     }
 }

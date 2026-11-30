@@ -7,10 +7,11 @@ import org.junit.Test
 
 class CareerCadreRadarTest {
     @Test
-    fun centralPreferenceWindowIsPublishedButCadreListIsNotAssumed() {
-        assertEquals("17–24 Aralık 2026", CareerCadreRadar.PREFERENCE_WINDOW)
-        assertTrue(CareerCadreRadar.kpss2026_2CadreStatus(false).contains("kadro ve kontenjan tablosu"))
+    fun centralPreferenceStatusIsGroundedAndCadreListIsNotAssumed() {
+        assertTrue(CareerCadreRadar.OFFICIAL_ANNOUNCEMENTS_URL.startsWith("https://www.osym.gov.tr/"))
+        assertTrue(CareerCadreRadar.kpss2026_2CadreStatus(false).contains("ÖSYM"))
         assertFalse(CareerCadreRadar.kpss2026_2CadreStatus(false).contains("alım kesinleşti"))
+        assertEquals("Tarih bulunamadı, ÖSYM'de kontrol et", CareerCadreRadar.FALLBACK_DATE_MESSAGE)
     }
 
     @Test
@@ -27,9 +28,9 @@ class CareerCadreRadarTest {
     }
 
     @Test
-    fun previousPlacementScoreIsExplicitlyHistorical() {
-        assertEquals(76.91127, CareerCadreRadar.P94_ELAZIG_TECHNICIAN_2026_1_LOWEST, 0.000001)
-        assertTrue(CareerCadreRadar.P94_ELAZIG_TECHNICIAN_NOTE.contains("geçmiş dönem"))
+    fun noInventedScoreOrCutoffIsProduced() {
+        assertTrue(CareerCadreRadar.NO_INVENTED_SCORE_NOTE.contains("üretmez"))
+        assertTrue(CareerCadreRadar.P94_ELAZIG_TECHNICIAN_NOTE.contains("Geçmiş dönem"))
         assertTrue(CareerCadreRadar.P94_ELAZIG_TECHNICIAN_NOTE.contains("tahmini değildir"))
     }
 
@@ -178,11 +179,9 @@ class CareerCadreRadarTest {
     }
 
     @Test
-    fun exposesTheOfficialAdaletUniversityInternshipDeadlineWithoutInventingAClosingHour() {
-        assertEquals("14.12.2026", CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_DEADLINE)
-        assertEquals(2026, CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_YEAR)
-        assertEquals(14, CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_DAY)
+    fun exposesOfficialAdaletInternshipNoticeUrlWithoutHardcodedDates() {
         assertTrue(CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_URL.startsWith("https://edb.adalet.gov.tr/"))
+        assertTrue(CareerCadreRadar.OFFICIAL_CALENDAR_URL.startsWith("https://www.osym.gov.tr/"))
     }
 
 }

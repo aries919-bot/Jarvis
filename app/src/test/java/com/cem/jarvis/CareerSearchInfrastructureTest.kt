@@ -94,7 +94,12 @@ class CareerSearchInfrastructureTest {
         // SENTETİK ÖRNEK kamu duyuru sayfası HTML'i
         val html = """
             <html><body>
-              <a href="/duyuru/elektrik-teknisyeni-personel-alimi-2026">Elektrik Teknisyeni Sürekli İşçi Alımı Başvuru İlanı</a>
+              <div class="row">
+                <span>18.12.2026</span>
+                <a href="/duyuru/elektrik-teknisyeni-personel-alimi-2026">&Uuml;niversite ve Elektrik Teknisyeni S&uuml;rekli İşçi Alımı Başvuru İlanı</a>
+              </div>
+              <a href="/duyuru/cop">######</a>
+              <a href="/duyuru/detay">DuyuruDetay</a>
               <a href="https://untrusted.example.com/is-ilani">Dış Bağlantı İş İlanı</a>
               <a href="/hakkimizda">Hakkımızda</a>
             </body></html>
@@ -106,13 +111,16 @@ class CareerSearchInfrastructureTest {
         )
         assertEquals(1, hits.size)
         assertEquals("https://www.dsi.gov.tr/duyuru/elektrik-teknisyeni-personel-alimi-2026", hits.first().url)
+        assertTrue(hits.first().title.contains("Üniversite"))
+        assertFalse(hits.first().title.contains("&Uuml;"))
+        assertTrue(hits.first().snippet.contains("18.12.2026"))
         assertTrue(CareerSourceAdapters.looksLikeAuthOrCaptchaWall("<div>e-Devlet ile giriş yapınız</div>"))
     }
 
     @Test
     fun fallbackChainOrderAndVerificationLabelsMatchPolicy() {
         assertEquals(
-            listOf("official_adapters", "bulut", "google_news", "duckduckgo", "bing", "brave"),
+            listOf("official_adapters", "bulut", "duckduckgo", "bing", "brave"),
             CareerSearchEngine.providerFallbackChainOrder()
         )
         CareerHitProvenance.record(

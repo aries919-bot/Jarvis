@@ -155,6 +155,7 @@ object CareerTabMapper {
     const val TAB_EXPIRED = 4
     const val TAB_NEWS = 5
     const val TAB_APPLICATIONS = 6
+    const val TAB_KPSS = 7
 
     const val SEGMENT_ACTIVE = 0
     const val SEGMENT_FINISHED = 1

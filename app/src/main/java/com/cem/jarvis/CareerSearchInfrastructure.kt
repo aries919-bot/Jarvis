@@ -430,35 +430,37 @@ object CareerSourceAdapters {
         sourceLabel: String,
         maxItems: Int = 10
     ): List<Net.Hit> {
-        val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return emptyList()
-        val anchors = Regex("""(?is)<a\b([^>]*)>(.*?)</a\s*>""").findAll(html)
+        if (html.isBlank()) return emptyList()
+        val doc = org.jsoup.Jsoup.parse(html, baseUrl)
         val out = ArrayList<Net.Hit>()
         val seen = HashSet<String>()
-        for (match in anchors) {
+        val dateFormat = java.text.SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+        }
+
+        for (anchor in doc.select("a[href]")) {
             if (out.size >= maxItems) break
-            val attrs = match.groupValues[1]
-            val hrefRaw = Regex("""(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
-                .find(attrs)?.let { m -> (1..3).firstNotNullOfOrNull { m.groups[it]?.value } }
-                ?.replace("&amp;", "&")
-                ?.trim()
-                .orEmpty()
+            val hrefRaw = anchor.absUrl("href").trim().ifBlank { anchor.attr("href").trim() }
             if (hrefRaw.isBlank() || hrefRaw.startsWith("#") || hrefRaw.startsWith("javascript:", true)) continue
-            val resolved = runCatching { URL(baseUri.toURL(), hrefRaw).toString() }.getOrNull() ?: continue
-            val safeUrl = UrlSafety.sanitizeHttpsUrl(resolved) ?: continue
+            val safeUrl = UrlSafety.sanitizeHttpsUrl(hrefRaw) ?: continue
             if (!CareerSourceCatalog.isTrustedUrl(safeUrl)) continue
 
-            val title = match.groupValues[2]
-                .replace(Regex("<[^>]*>"), " ")
-                .replace("&nbsp;", " ")
-                .replace("&amp;", "&")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (title.length < 10) continue
+            val title = NewsFeedParser.stripHtml(anchor.text())
+            if (title.length < 10 || NewsFeedParser.isGarbageHeadline(title)) continue
             if (!CareerSourceCatalog.isLikelyJobResult(title, sourceLabel)) continue
+
             val dedupKey = safeUrl.substringBefore("#")
             if (!seen.add(dedupKey)) continue
 
-            val snippet = "$sourceLabel resmî sayfasından doğrulandı · ayrıntı ve son başvuru tarihi ilanda kontrol edilmeli."
+            val containerText = NewsFeedParser.stripHtml(anchor.parent()?.text().orEmpty())
+                .ifBlank { NewsFeedParser.stripHtml(anchor.closest("tr, li, div")?.text().orEmpty()) }
+            val embeddedMs = NewsDateParser.extractEmbeddedDateMs("$title $containerText")
+            val dateNote = if (embeddedMs != null && embeddedMs > 0L) {
+                "Tarih: ${dateFormat.format(java.util.Date(embeddedMs))} · "
+            } else {
+                ""
+            }
+            val snippet = "${dateNote}$sourceLabel resmî sayfasından doğrulandı · ayrıntı ve son başvuru tarihi ilanda kontrol edilmeli."
             out += Net.Hit(title, safeUrl, snippet)
         }
         return out

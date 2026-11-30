@@ -74,12 +74,14 @@ data class TvInfo(
 data class Ep(val episode_number: Int, val name: String?, val runtime: Int?)
 data class Season(val episodes: List<Ep>?)
 
+const val WATCHED_MOVIE_TAG = "movie"
+
 data class Entry(
     val id: Int, val type: String, val title: String, val poster: String?,
     val favorite: Boolean = false,
     val season: Int = 1, val episode: Int = 1,
     val positionMs: Long = 0, val durationMs: Long = 0,
-    val watched: List<String>? = null,            // "s1e3"
+    val watched: List<String>? = null,            // "s1e3" veya film için "movie"
     val updatedAt: Long = 0,
     val upNext: Boolean = false,                  // bölüm bitti, sıradaki bekliyor
     val dismissed: Boolean = false,               // "Devam et"ten kaldırıldı
@@ -88,6 +90,8 @@ data class Entry(
 ) {
     val progress get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val hasProgress get() = updatedAt > 0
+    val isMovieWatched: Boolean get() = type == "movie" && WATCHED_MOVIE_TAG in watched.orEmpty()
+    val watchedEpisodeCount: Int get() = watched.orEmpty().count { it.startsWith("s") && 'e' in it }
     fun toItem() = Item(
         id,
         if (type == "movie") title else null,
@@ -153,6 +157,11 @@ class LibraryVM(app: Application) : AndroidViewModel(app) {
         it.copy(watched = if (tag in w) w - tag else w + tag, season = s, episode = e)
     }
 
+    fun toggleMovieWatched(item: Item) = update(item) {
+        val w = it.watched.orEmpty()
+        it.copy(watched = if (WATCHED_MOVIE_TAG in w) w - WATCHED_MOVIE_TAG else w + WATCHED_MOVIE_TAG)
+    }
+
     /** %90'ı geçince veya bitince "izlendi" sayılır; dizide sıradaki bölüme geçilir, konum sıfırlanır. */
     fun saveProgress(item: Item, s: Int, e: Int, pos: Long, dur: Long, ended: Boolean = false) = update(item) {
         val now = System.currentTimeMillis()
@@ -213,6 +222,31 @@ fun WatchlistButton(item: Item, lib: LibraryVM) {
     }
 }
 
+@Composable
+fun MovieWatchedButton(item: Item, lib: LibraryVM) {
+    val watched = lib.get(item.id)?.isMovieWatched == true
+    OutlinedButton(
+        onClick = { lib.toggleMovieWatched(item) },
+        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            contentColor = if (watched) Ap.Green else Ap.AccentText
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (watched) Ap.Green else Ap.Line)
+    ) {
+        Icon(
+            painterResource(if (watched) R.drawable.ic_check else R.drawable.ic_star_outline),
+            contentDescription = null,
+            tint = if (watched) Ap.Green else Ap.AccentText,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (watched) "İzlendi" else "İzledim olarak işaretle",
+            color = if (watched) Ap.Green else Ap.AccentText
+        )
+    }
+}
+
 // ---------- Kaldığın yerden devam ----------
 @Composable
 fun ContinueRow(lib: LibraryVM, onOpen: (Entry) -> Unit) {
@@ -258,15 +292,60 @@ fun ContinueRow(lib: LibraryVM, onOpen: (Entry) -> Unit) {
 // ---------- İzlemek İstediklerim ----------
 @Composable
 fun WatchlistRow(lib: LibraryVM, onOpen: (Entry) -> Unit) {
-    val list = lib.watchlistItems
-    if (list.isEmpty()) return
+    val all = lib.watchlistItems
+    if (all.isEmpty()) return
+    var filter by remember { mutableIntStateOf(0) }
+    val filtered = when (filter) {
+        1 -> all.filter { it.type == "movie" }
+        2 -> all.filter { it.type == "tv" }
+        else -> all
+    }
     Column(Modifier.padding(top = 16.dp)) {
         Text("İzlemek istediklerim", color = Ap.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(list) { e ->
-                Column(Modifier.width(100.dp).clickable { onOpen(e) }) {
-                    AsyncImage(webImg(e.poster), e.title, Modifier.size(100.dp, 145.dp).clip(RoundedCornerShape(12.dp)).background(Ap.Raised))
-                    Text(e.title, color = Ap.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+            items(listOf("Tümü (${all.size})", "Filmler", "Diziler").indices.toList()) { idx ->
+                val lbl = when (idx) {
+                    1 -> "Filmler"
+                    2 -> "Diziler"
+                    else -> "Tümü (${all.size})"
+                }
+                FilterChip(
+                    selected = filter == idx,
+                    onClick = { filter = idx },
+                    label = { Text(lbl, fontSize = 12.sp) }
+                )
+            }
+        }
+        if (filtered.isEmpty()) {
+            Text("Bu kategoride kayıtlı içerik yok.", color = Ap.Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(filtered) { e ->
+                    Column(Modifier.width(100.dp).clickable { onOpen(e) }) {
+                        Box {
+                            AsyncImage(webImg(e.poster), e.title, Modifier.size(100.dp, 145.dp).clip(RoundedCornerShape(12.dp)).background(Ap.Raised))
+                            val badge = when {
+                                e.isMovieWatched -> "İzlendi"
+                                e.type == "tv" && e.watchedEpisodeCount > 0 -> "${e.watchedEpisodeCount} blm"
+                                else -> null
+                            }
+                            if (badge != null) {
+                                Text(
+                                    badge,
+                                    color = Ap.OnAccent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Ap.GreenFill)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(e.title, color = Ap.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    }
                 }
             }
         }

@@ -988,7 +988,7 @@ object CareerSearchEngine {
     private val adapterCache = CareerSearchCache<CareerSourceAdapters.AdapterOutcome>(ttlMs = 30L * 60_000L, maxEntries = 4)
 
     internal fun providerFallbackChainOrder(): List<String> =
-        listOf("official_adapters", "bulut", "google_news", "duckduckgo", "bing", "brave")
+        listOf("official_adapters", "bulut", "duckduckgo", "bing", "brave")
 
     internal fun clearCachesForTests() {
         queryCache.clear()
@@ -1092,10 +1092,7 @@ object CareerSearchEngine {
                             }
                         }
 
-                        // Provider chain: Google News RSS -> DuckDuckGo -> Bing -> Brave
-                        attempt("google_news", "Google Haberler RSS", "news.google.com") {
-                            Net.webSearchGoogleNews(query, 4)
-                        }
+                        // Provider chain: DuckDuckGo -> Bing -> Brave (Google News RSS robots.txt kisiti nedeniyle kaldirildi)
                         var hasUsableJobResult = containsUsableJobResult(found.values)
                         if (!hasUsableJobResult) {
                             attempt("duckduckgo", "DuckDuckGo", "html.duckduckgo.com") {
@@ -1586,8 +1583,6 @@ object CareerMonitorScheduler {
     private const val UNIQUE_MORNING = "aries_career_morning_scan"
     private const val UNIQUE_EVENING = "aries_career_evening_scan"
     private const val UNIQUE_MANUAL = "aries_career_manual_scan"
-    private const val KPSS_2026_2_START_REMINDER = "aries_kpss_2026_2_start"
-    private const val KPSS_2026_2_END_REMINDER = "aries_kpss_2026_2_end"
 
     private fun constraints(requireBatteryNotLow: Boolean = false) = androidx.work.Constraints.Builder()
         .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
@@ -1630,103 +1625,40 @@ object CareerMonitorScheduler {
     }
 
     /**
-     * KPSS tercih dönemi hatırlatması günlük ilan taramasından bağımsızdır.
-     * Kullanıcı günlük taramayı kapatsa da tercih tarihini kaçırmamak için saklanır.
+     * Sabit/uydurma tarih kullanılmaz; yalnızca kullanıcının KPSS takip listesine eklediği
+     * ve geçerli gelecek tarihi (eventAtMs > now) bulunan kayıtlar için hatırlatıcı kurulur.
      */
     fun schedulePreferenceReminders(context: Context) {
-        scheduleKpss2026_2PreferenceReminders(context)
-        scheduleAdaletUniversityInternshipReminder(context)
-    }
-
-    /**
-     * ÖSYM 2026 takviminde yayımlanan 17–24 Aralık tercih aralığı için iki hatırlatma kurar.
-     * Takvimde saat verilmediği için bildirim saatini resmî saatmiş gibi sunmaz.
-     */
-    private fun scheduleKpss2026_2PreferenceReminders(context: Context) {
-        val startAt = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 17, 9, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val endAt = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 24, 9, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        fun scheduleDay(title: String, stage: String, eventAt: Long, prefix: String) {
-            val event = CareerProcessEvent(
-                id = prefix,
-                title = title,
-                url = CareerCadreRadar.OFFICIAL_CALENDAR_URL,
-                snippet = CareerCadreRadar.PREFERENCE_STATUS,
-                stage = stage,
-                detectedAt = System.currentTimeMillis(),
-                eventAt = eventAt,
-                hasExplicitTime = false
-            )
-            enqueueProcessReminder(
-                context, event, prefix + "-day",
-                eventAt - TimeUnit.DAYS.toMillis(1),
-                androidx.work.ExistingWorkPolicy.KEEP
-            )
-            enqueueProcessReminder(
-                context, event, prefix + "-dayof",
-                eventAt,
-                androidx.work.ExistingWorkPolicy.KEEP
-            )
-        }
-
-        scheduleDay(
-            "KPSS-2026/2 tercihleri başlıyor",
-            "KPSS-2026/2 TERCİH DÖNEMİ BAŞLANGICI",
-            startAt,
-            KPSS_2026_2_START_REMINDER
-        )
-        scheduleDay(
-            "KPSS-2026/2 son tercih günü",
-            "KPSS-2026/2 TERCİH DÖNEMİ SON GÜNÜ",
-            endAt,
-            KPSS_2026_2_END_REMINDER
-        )
-    }
-
-    /**
-     * Adalet Eğitim Dairesi duyurusundaki üniversite staj kayıt son günü (14.12.2026).
-     * Kurum bir kapanış saati belirtmedi; 09.00 yalnızca uygulamanın hatırlatma saatidir.
-     */
-    private fun scheduleAdaletUniversityInternshipReminder(context: Context) {
-        val eventAt = Calendar.getInstance().apply {
-            set(
-                CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_YEAR,
-                Calendar.DECEMBER,
-                CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_DAY,
-                9, 0, 0
-            )
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val event = CareerProcessEvent(
-            id = "aries-ada-university-internship-2026",
-            title = "Adalet Bakanlığı Ulusal Staj Programı · son kayıt günü",
-            url = CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_URL,
-            snippet = "Üniversite öğrencileri için kayıt son günü 14.12.2026 olarak duyuruldu. İlanda kapanış saati belirtilmiyor; başvuruyu resmî sayfada kontrol et.",
-            stage = "ULUSAL STAJ PROGRAMI · SON KAYIT GÜNÜ",
-            detectedAt = System.currentTimeMillis(),
-            eventAt = eventAt,
-            hasExplicitTime = false
-        )
-        enqueueProcessReminder(
-            context,
-            event,
+        val wm = androidx.work.WorkManager.getInstance(context)
+        listOf(
+            "aries_kpss_2026_2_start-day",
+            "aries_kpss_2026_2_start-dayof",
+            "aries_kpss_2026_2_end-day",
+            "aries_kpss_2026_2_end-dayof",
             "aries-ada-university-internship-2026-day",
-            eventAt - TimeUnit.DAYS.toMillis(1),
-            androidx.work.ExistingWorkPolicy.KEEP
-        )
-        enqueueProcessReminder(
-            context,
-            event,
-            "aries-ada-university-internship-2026-dayof",
-            eventAt,
-            androidx.work.ExistingWorkPolicy.KEEP
-        )
+            "aries-ada-university-internship-2026-dayof"
+        ).forEach { wm.cancelUniqueWork(it) }
+
+        val prefs = context.getSharedPreferences("j", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        KpssWatchlistStore.read(prefs).forEach { item ->
+            val eventMs = item.eventAtMs
+            if (item.hasReminder && eventMs != null && eventMs > now) {
+                scheduleProcessReminders(
+                    context,
+                    CareerProcessEvent(
+                        id = item.id,
+                        title = item.title,
+                        url = item.url,
+                        snippet = "KPSS takip listesi hatırlatıcısı",
+                        stage = "KPSS TAKİP",
+                        detectedAt = now,
+                        eventAt = eventMs,
+                        hasExplicitTime = false
+                    )
+                )
+            }
+        }
     }
 
     fun scheduleIfEnabled(context: Context) {

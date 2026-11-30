@@ -281,4 +281,85 @@ class FinanceDataTest {
         }
         assertEquals(1, fatalAttempts)
     }
+
+    @Test
+    fun parsesTruncgilV4JsonWithTurkishNumbersAndGoldAssets() {
+        // SENTETİK ÖRNEK: Truncgil v4 today.json biçimi
+        val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+        }.format(java.util.Date())
+        val json = """
+            {
+              "Update_Date": "$nowStr",
+              "USD": { "Buying": "35,40", "Selling": "35,55" },
+              "EUR": { "Buying": 37.25, "Selling": 37.40 },
+              "GRA": { "Buying": "5.730,97", "Selling": "5.760,50" },
+              "CEYREKALTIN": { "Buying": "9.400,00", "Selling": "9.550,00" }
+            }
+        """.trimIndent()
+
+        val snap = FinanceData.parseTruncgilV4(json)
+        assertFalse(snap.stale)
+        assertEquals(listOf("truncgil"), snap.sources)
+        assertEquals(5730.97, snap.prices.first { it.id == "xau_gram" }.bid, 0.01)
+        assertEquals(9550.0, snap.prices.first { it.id == "xau_ceyrek" }.ask, 0.01)
+        assertEquals(35.40, snap.prices.first { it.id == "usd" }.bid, 0.001)
+        assertEquals(37.25, snap.prices.first { it.id == "eur" }.bid, 0.001)
+    }
+
+    @Test
+    fun parsesFrankfurterCrossRatesCorrectly() {
+        val json = """
+            {
+              "amount": 1.0,
+              "base": "USD",
+              "date": "2026-11-27",
+              "rates": { "EUR": 0.90, "GBP": 0.80, "TRY": 36.0 }
+            }
+        """.trimIndent()
+
+        val snap = FinanceData.parseFrankfurterRates(json)
+        assertFalse(snap.stale)
+        assertEquals(36.0, snap.prices.first { it.id == "usd" }.bid, 0.001)
+        assertEquals(40.0, snap.prices.first { it.id == "eur" }.bid, 0.001)
+        assertEquals(45.0, snap.prices.first { it.id == "gbp" }.bid, 0.001)
+    }
+
+    @Test
+    fun parsesYahooChartBistQuoteAndOneMonthSeries() {
+        val json = """
+            {
+              "chart": {
+                "result": [
+                  {
+                    "meta": {
+                      "currency": "TRY",
+                      "symbol": "THYAO.IS",
+                      "shortName": "THY",
+                      "regularMarketPrice": 310.50,
+                      "chartPreviousClose": 300.00,
+                      "regularMarketTime": 1795900000
+                    },
+                    "timestamp": [1793400000, 1794200000, 1795900000],
+                    "indicators": {
+                      "quote": [
+                        { "close": [298.5, null, 310.5] }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val bist = FinanceData.parseYahooChart("THYAO.IS", json)
+        assertEquals("THYAO.IS", bist.quote.symbol)
+        assertEquals("Türk Hava Yolları", bist.name)
+        assertEquals(310.5, bist.quote.current, 0.01)
+        assertEquals(10.5, bist.quote.change!!, 0.01)
+        assertEquals(3.5, bist.quote.changePercent!!, 0.01)
+        assertEquals(2, bist.series1M.size)
+        assertEquals("XU100.IS", FinanceData.normalizeBistSymbol("xu100"))
+        assertEquals("THYAO.IS", FinanceData.normalizeBistSymbol("BIST:thyao"))
+    }
 }

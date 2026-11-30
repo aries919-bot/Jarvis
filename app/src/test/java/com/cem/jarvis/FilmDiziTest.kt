@@ -6,6 +6,7 @@ import com.cem.jarvis.media.Page
 import com.cem.jarvis.media.Providers
 import com.cem.jarvis.media.TmdbCatalogCache
 import com.cem.jarvis.media.TvInfo
+import com.cem.jarvis.media.WATCHED_MOVIE_TAG
 import com.cem.jarvis.media.buildEpisodeReminderLabel
 import com.cem.jarvis.media.computeEpisodeReminderTimeMs
 import com.cem.jarvis.media.extractTrWatchProviders
@@ -174,5 +175,52 @@ class FilmDiziTest {
         assertFalse(parsed[0].watchlist)
         val label = buildEpisodeReminderLabel("Test", NextEpisodeInfo(episode_number = 2, season_number = 1))
         assertEquals("Yeni bölüm: Test S1E2", label)
+    }
+
+    @Test
+    fun entryWatchedStateTracksMoviesAndSeriesEpisodesIndependently() {
+        val movieNotWatched = Entry(id = 1, type = "movie", title = "Örnek Film", poster = null, watched = null)
+        assertFalse(movieNotWatched.isMovieWatched)
+        assertEquals(0, movieNotWatched.watchedEpisodeCount)
+
+        val movieWatched = movieNotWatched.copy(watched = listOf(WATCHED_MOVIE_TAG))
+        assertTrue(movieWatched.isMovieWatched)
+        assertEquals(0, movieWatched.watchedEpisodeCount)
+
+        val tvEntry = Entry(
+            id = 2,
+            type = "tv",
+            title = "Örnek Dizi",
+            poster = null,
+            watched = listOf("s1e1", "s1e2", "s2e1")
+        )
+        assertFalse(tvEntry.isMovieWatched)
+        assertEquals(3, tvEntry.watchedEpisodeCount)
+    }
+
+    @Test
+    fun parseRecommendationsResponse_parsesSimilarMediaList() {
+        // SENTETİK ÖRNEK: TMDB /{type}/{id}/recommendations şemasına uygun test yükü
+        val json = """
+            {
+              "page": 1,
+              "total_pages": 2,
+              "results": [
+                {
+                  "id": 9001,
+                  "title": "Öneri Film",
+                  "overview": "Kısa açıklama",
+                  "poster_path": "/rec.jpg",
+                  "vote_average": 7.9,
+                  "media_type": "movie",
+                  "release_date": "2024-09-10"
+                }
+              ]
+            }
+        """.trimIndent()
+        val page = gson.fromJson(json, Page::class.java)
+        assertEquals(1, page.results.size)
+        assertEquals(9001, page.results[0].id)
+        assertEquals("Öneri Film", page.results[0].label)
     }
 }

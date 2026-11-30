@@ -31,35 +31,44 @@ class NewsEngineTest {
         assertNull(NewsDateParser.parseToEpochMs(null))
         assertNull(NewsDateParser.parseToEpochMs(""))
         assertNull(NewsDateParser.parseToEpochMs("tarih-yok"))
+        assertNotNull(NewsDateParser.parseToEpochMs("28 Kasım 2026"))
         assertEquals("--", NewsDateParser.formatTr(null))
         assertEquals("--", NewsDateParser.formatTr(0L))
     }
 
     @Test
-    fun parseFeedXml_handlesMissingFieldsBadDatesHtmlAndNonHttps_syntheticFixture() {
-        // SENTETİK ÖRNEK: RSS 2.0 XML yapısı ve ayrıştırıcı sınır durumları için test yükü
+    fun parseFeedXml_handlesCdataHttpUpgradeHtmlEntitiesAndRejectsUnsafeSchemes() {
+        // SENTETİK ÖRNEK: BBC Türkçe / TRT Haber tarzı CDATA, HTML entity ve http:// -> https:// testi
         val xml = """
             <?xml version="1.0" encoding="UTF-8"?>
             <rss version="2.0">
               <channel>
                 <title>Test Akışı</title>
                 <item>
-                  <title>Ekonomi toplantısı tamamlandı - Örnek Ajans</title>
+                  <title><![CDATA[Ekonomi toplantısı &Uuml;niversite kararları - Örnek Ajans]]></title>
                   <link>https://example.org/haber-1</link>
                   <source>Örnek Ajans</source>
                   <pubDate>Sat, 28 Nov 2026 12:00:00 GMT</pubDate>
-                  <description>&lt;p&gt;Toplantı kararları yayımlandı.&lt;/p&gt;</description>
+                  <description>&lt;p&gt;Büt&ccedil;e ve toplantı kararları yayımlandı.&lt;/p&gt;</description>
                 </item>
                 <item>
-                  <title>Tarihi eksik duyuru</title>
+                  <title>Tarihi eksik duyuru kaydı</title>
                   <link>https://example.org/haber-2</link>
                   <pubDate>gecersiz-tarih</pubDate>
-                  <description>Tarihi eksik duyuru</description>
+                  <description>Tarihi eksik duyuru kaydı</description>
                 </item>
                 <item>
-                  <title>Güvensiz HTTP bağlantısı</title>
-                  <link>http://example.org/insecure</link>
+                  <title><![CDATA[BBC Türkçe HTTP bağlantılı haber başlığı]]></title>
+                  <link>http://www.bbc.co.uk/turkce/articles/test123</link>
                   <pubDate>Sat, 28 Nov 2026 13:00:00 GMT</pubDate>
+                </item>
+                <item>
+                  <title>######</title>
+                  <link>https://example.org/junk-hash</link>
+                </item>
+                <item>
+                  <title>Güvensiz Javascript Bağlantısı</title>
+                  <link>javascript:alert(1)</link>
                 </item>
                 <item>
                   <title></title>
@@ -70,18 +79,20 @@ class NewsEngineTest {
         """.trimIndent()
 
         val items = NewsFeedParser.parseFeedXml(xml, "Varsayılan Kaynak")
-        assertEquals(2, items.size)
+        assertEquals(3, items.size)
 
-        assertEquals("Ekonomi toplantısı tamamlandı", items[0].title)
+        assertEquals("Ekonomi toplantısı Üniversite kararları", items[0].title)
         assertEquals("Örnek Ajans", items[0].source)
-        assertEquals("Toplantı kararları yayımlandı.", items[0].summary)
+        assertEquals("Bütçe ve toplantı kararları yayımlandı.", items[0].summary)
         assertNotNull(items[0].publishedAtMs)
 
-        assertEquals("Tarihi eksik duyuru", items[1].title)
+        assertEquals("Tarihi eksik duyuru kaydı", items[1].title)
         assertEquals("Varsayılan Kaynak", items[1].source)
         assertNull(items[1].publishedAtMs)
         assertEquals("--", items[1].publishedLabel)
         assertEquals("", items[1].summary)
+
+        assertEquals("https://www.bbc.co.uk/turkce/articles/test123", items[2].url)
     }
 
     @Test
@@ -96,33 +107,33 @@ class NewsEngineTest {
         // SENTETİK ÖRNEK: Sıralama ve tekilleştirme davranışı için test öğeleri
         val items = listOf(
             NewsItem(
-                title = "Eski haber",
+                title = "Eski ekonomi haberi",
                 url = "https://example.org/old",
                 source = "A",
                 publishedAtMs = 1_700_000_000_000L
             ),
             NewsItem(
-                title = "Tarihsiz kayıt",
+                title = "Tarihsiz kayıt başlığı",
                 url = "https://example.org/nodate",
                 source = "A",
                 publishedAtMs = null
             ),
             NewsItem(
-                title = "Yeni gelişme",
+                title = "Yeni önemli gelişme",
                 url = "https://example.org/new?utm_source=test",
                 source = "A",
                 publishedAtMs = 1_800_000_000_000L,
                 summary = ""
             ),
             NewsItem(
-                title = "Yeni gelişme",
+                title = "Yeni önemli gelişme",
                 url = "https://example.org/new-copy",
                 source = "B",
                 publishedAtMs = 1_800_000_000_000L,
                 summary = "Detaylı özet metni"
             ),
             NewsItem(
-                title = "Yeni gelişme (Aynı URL)",
+                title = "Yeni önemli gelişme (Aynı URL)",
                 url = "https://example.org/new",
                 source = "C",
                 publishedAtMs = 1_750_000_000_000L
@@ -131,10 +142,10 @@ class NewsEngineTest {
 
         val result = NewsFeedParser.sortAndDeduplicate(items)
         assertEquals(3, result.size)
-        assertEquals("Yeni gelişme", result[0].title)
+        assertEquals("Yeni önemli gelişme", result[0].title)
         assertEquals("Detaylı özet metni", result[0].summary)
-        assertEquals("Eski haber", result[1].title)
-        assertEquals("Tarihsiz kayıt", result[2].title)
+        assertEquals("Eski ekonomi haberi", result[1].title)
+        assertEquals("Tarihsiz kayıt başlığı", result[2].title)
         assertNull(result[2].publishedAtMs)
     }
 
@@ -155,7 +166,7 @@ class NewsEngineTest {
             NewsTab.GENERAL,
             listOf(
                 NewsItem(
-                    title = "Başlık",
+                    title = "Önemli Gündem Başlığı",
                     url = "https://feeds.bbci.co.uk/turkce/articles/1",
                     source = "BBC Türkçe",
                     publishedAtMs = now
@@ -173,8 +184,7 @@ class NewsEngineTest {
     }
 
     @Test
-    fun careerNewsFilter_rejectsDirectJobListings_syntheticFixture() {
-        // SENTETİK ÖRNEK: İş ilanı ile kariyer haberinin ayrılması
+    fun careerNewsFilter_rejectsDirectJobListings_andOldAnnouncements() {
         val jobItem = NewsItem(
             title = "Elektrik Teknisyeni İş İlanı - Son Başvuru 30.12.2026",
             url = "https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx",
@@ -184,14 +194,42 @@ class NewsEngineTest {
         )
         val newsItem = NewsItem(
             title = "KPSS ve istihdam takvimine ilişkin yeni açıklama yayımlandı",
-            url = "https://news.google.com/rss/articles/CBMiTest",
-            source = "Google Haberler",
+            url = "https://www.trthaber.com/haber/egitim/kpss-takvim-123.html",
+            source = "TRT Haber",
             publishedAtMs = 1_800_000_000_000L,
             summary = "Kamu istihdam planlaması hakkında bilgilendirme."
         )
 
         assertTrue(NewsEngine.isDirectJobPosting(jobItem))
         assertFalse(NewsEngine.isDirectJobPosting(newsItem))
+        assertTrue(NewsFeedParser.isGarbageHeadline("######"))
+        assertTrue(NewsFeedParser.isGarbageHeadline("DuyuruDetay"))
+        assertTrue(NewsFeedParser.isGarbageHeadline("Kurumsal Kimlik"))
+        assertFalse(NewsFeedParser.isGarbageHeadline("2026 KPSS tercih kılavuzu açıklandı"))
+
+        val now = 1_800_000_000_000L
+        val oldTs = now - (31L * 24L * 60L * 60L * 1000L)
+        assertFalse(NewsFeedParser.isWithinDays(oldTs, now, 30))
+        assertTrue(NewsFeedParser.isWithinDays(now - 2L * 24L * 60L * 60L * 1000L, now, 30))
+        assertTrue(NewsEngine.generalSources.none { it.url.contains("news.google.") })
+        assertTrue(NewsEngine.careerSources.none { it.url.contains("news.google.") })
+    }
+
+    @Test
+    fun sportsTab_usesOnlyVerifiedSportsFeeds_andInfersFootballCategory() {
+        val urls = NewsEngine.sportsSources.map { it.url }
+        assertTrue(urls.contains("https://www.trthaber.com/spor_articles.rss"))
+        assertTrue(urls.contains("https://www.aa.com.tr/tr/rss/default?cat=spor"))
+        assertTrue(urls.none { it.contains("ntv.com.tr/spor") || it.contains("trtspor.com.tr") })
+
+        assertEquals(
+            "Futbol",
+            NewsFeedParser.inferCategory(NewsTab.SPORTS, "Süper Lig derbisinde kritik maç sonucu")
+        )
+        assertEquals(
+            "Spor",
+            NewsFeedParser.inferCategory(NewsTab.SPORTS, "Milli yüzücüden Avrupa rekoru")
+        )
     }
 
     private class InMemoryPrefs(

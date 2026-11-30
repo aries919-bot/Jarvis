@@ -191,6 +191,39 @@ class CareerUiDomainTest {
         assertEquals("--", privateFields.company)
         assertEquals("--", privateFields.location)
         assertEquals("Vardiyalı", privateFields.workType)
-        assertEquals("--", privateFields.deadlineText)
+        assertEquals("Tarih ilanda", privateFields.deadlineText)
+    }
+
+    @Test
+    fun listingSortPrioritizesDatedOfficialListingsWhileKeepingUndatedActiveEntries() {
+        val sdf = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR")).apply {
+            timeZone = TimeZone.getTimeZone("Europe/Istanbul")
+        }
+        val nowMs = sdf.parse("10.05.2026 10:00")!!.time
+
+        val undatedOfficial = Net.Hit(
+            "DSİ Elektrik Teknisyeni Alımı",
+            "https://www.dsi.gov.tr/duyuru/1",
+            "Açık ilan"
+        )
+        val laterSecondary = Net.Hit(
+            "Teknisyen İlanı",
+            "https://www.kariyer.net/is-ilani/2",
+            "Son başvuru tarihi: 25.05.2026"
+        )
+        val soonerOfficial = Net.Hit(
+            "TCDD Teknisyen Alımı",
+            "https://www.tcdd.gov.tr/duyuru/3",
+            "Son başvuru tarihi: 15.05.2026"
+        )
+
+        val sorted = CareerListingSort.sortActiveHits(
+            listOf(undatedOfficial, laterSecondary, soonerOfficial),
+            nowMillis = nowMs
+        )
+        assertEquals(3, sorted.size)
+        assertEquals(soonerOfficial.url, sorted[0].url)
+        assertEquals(laterSecondary.url, sorted[1].url)
+        assertEquals(undatedOfficial.url, sorted[2].url)
     }
 }

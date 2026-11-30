@@ -22,6 +22,10 @@ import java.util.Date
 import java.text.SimpleDateFormat
 
 class CareerActivity : Activity() {
+    companion object {
+        const val EXTRA_OPEN_KPSS = "open_kpss"
+    }
+
     private val prefs by lazy { getSharedPreferences("j", MODE_PRIVATE) }
     private lateinit var cv: EditText
     private lateinit var role: EditText
@@ -88,6 +92,8 @@ class CareerActivity : Activity() {
     @Volatile private var searchSeq = 0L
     private val cvSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var cvSaveRunnable: Runnable? = null
+    private var kpssResult: KpssFetchResult? = null
+    private var isLoadingKpss = false
     private var lastAppliedThemeSig = ""
     private val themeListener: () -> Unit = {
         if (!isFinishing && !isDestroyed) {
@@ -111,7 +117,9 @@ class CareerActivity : Activity() {
         ThemeManager.addListener(themeListener)
 
         val incomingLegacy = intent?.getIntExtra("legacy_tab", -1) ?: -1
-        if (incomingLegacy == 5) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_KPSS, false) == true) {
+            currentPage = CareerTabMapper.TAB_KPSS
+        } else if (incomingLegacy == 5) {
             currentPage = CareerTabMapper.TAB_LISTINGS
             openCareerNewsActivity()
         } else if (incomingLegacy >= 0) {
@@ -422,6 +430,7 @@ class CareerActivity : Activity() {
         topTabRow.removeAllViews()
         val tabs = listOf(
             Triple(CareerTabMapper.TAB_LISTINGS, "career_listings", "İlanlar"),
+            Triple(CareerTabMapper.TAB_KPSS, "star", "KPSS"),
             Triple(CareerTabMapper.TAB_SEARCHES, "filter", "Aramalarım"),
             Triple(CareerTabMapper.TAB_TRACKING, "career_tracking", "Takip"),
             Triple(CareerTabMapper.TAB_CV, "career_cv", "CV'im"),
@@ -466,7 +475,7 @@ class CareerActivity : Activity() {
         if (!::pageContent.isInitialized) return
         saveCv(showToast = false)
         val prevPage = currentPage
-        currentPage = page.coerceIn(0, 6)
+        currentPage = page.coerceIn(0, 7)
         pageContent.removeAllViews()
         pageScroll.scrollTo(0, 0)
         renderHeader()
@@ -477,6 +486,10 @@ class CareerActivity : Activity() {
             pullRefreshLayout.onRefresh = when (currentPage) {
                 CareerTabMapper.TAB_LISTINGS -> ({
                     if (hasSearchRun) searchJobs() else renderPage(CareerTabMapper.TAB_LISTINGS, animateTransition = false)
+                })
+                CareerTabMapper.TAB_KPSS -> ({
+                    kpssResult = null
+                    renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
                 })
                 CareerTabMapper.TAB_SEARCHES -> ({ renderPage(CareerTabMapper.TAB_SEARCHES, animateTransition = false) })
                 // Zorunlu kural: Takip sekmesinde sürükle-yenile yalnızca listeyi ve durumu yeniler, tarama başlatmaz.
@@ -500,6 +513,7 @@ class CareerActivity : Activity() {
 
         when (currentPage) {
             CareerTabMapper.TAB_LISTINGS -> buildListingsPage()
+            CareerTabMapper.TAB_KPSS -> buildKpssPage()
             CareerTabMapper.TAB_SEARCHES -> buildSearchesPage()
             CareerTabMapper.TAB_TRACKING -> buildTrackingPage()
             CareerTabMapper.TAB_CV -> buildCvPage()
@@ -790,6 +804,249 @@ class CareerActivity : Activity() {
         }
     }
 
+    private fun buildKpssPage() {
+        val hero = panel()
+        hero.addView(label("KPSS VE ÖSYM MERKEZİ", 11f, true, accentTextColor))
+        hero.addView(label("ÖSYM canlı duyuruları, P94 net hesaplayıcı, konu takibi ve nitelik kodları", 14f, true, primaryText))
+        hero.addView(label(CareerCadreRadar.NO_INVENTED_SCORE_NOTE, 11f, false, muted))
+        val heroBtns = Ui.row(this).apply { setPadding(0, dp(6), 0, 0) }
+        heroBtns.addView(primaryButton("ÖSYM Duyurular") {
+            safeOpenUrl(CareerCadreRadar.OFFICIAL_ANNOUNCEMENTS_URL, "ÖSYM duyurular sayfası açılamadı.")
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
+        heroBtns.addView(button("Kadro radarı") {
+            showCadreRadar()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        hero.addView(heroBtns)
+        pageContent.addView(hero, params(-1, -2, 0, 2, 0, 10))
+
+        // 1. ÖSYM Canlı Duyurular & Takvim
+        val annCard = panel()
+        val annHeader = Ui.row(this)
+        annHeader.addView(label("ÖSYM & KPSS DUYURULARI", 12f, true, accentTextColor), LinearLayout.LayoutParams(0, -2, 1f))
+        val refreshBtn = button("Yenile") {
+            kpssResult = null
+            renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
+        }
+        annHeader.addView(refreshBtn, LinearLayout.LayoutParams(-2, dp(48)))
+        annCard.addView(annHeader)
+
+        val annContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        annCard.addView(annContainer)
+        pageContent.addView(annCard, params(-1, -2, 0, 0, 0, 10))
+
+        fun renderAnnouncements(res: KpssFetchResult) {
+            annContainer.removeAllViews()
+            val statusColor = when {
+                res.osymOk -> successColor
+                res.osymTlsBlocked -> warningColor
+                res.items.isNotEmpty() -> accentBlue
+                else -> dangerColor
+            }
+            annContainer.addView(label(res.osymStatusText, 12f, true, statusColor))
+            if (res.osymTlsBlocked) {
+                annContainer.addView(button("Resmî ÖSYM sayfasını tarayıcıda aç") {
+                    safeOpenUrl(CareerCadreRadar.OFFICIAL_ANNOUNCEMENTS_URL, "ÖSYM sayfası açılamadı.")
+                }, params(-1, dp(48), 0, 4, 0, 6))
+            }
+            if (res.items.isEmpty()) {
+                annContainer.addView(label("Henüz doğrulanmış KPSS veya ÖSYM duyurusu bulunamadı.", 12f, false, muted))
+                return
+            }
+            val nowMs = System.currentTimeMillis()
+            res.items.take(15).forEach { ann ->
+                val itemBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = rounded(surfaceRaised, borderColor)
+                }
+                val topRow = Ui.row(this)
+                topRow.addView(
+                    CareerUiComponents.statusPill(
+                        this,
+                        ann.category,
+                        if (ann.isOfficialOsym) successColor else accentBlue,
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(if (ann.isOfficialOsym) successColor else accentBlue, 28),
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(if (ann.isOfficialOsym) successColor else accentBlue, 110)
+                    ),
+                    LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+                )
+                topRow.addView(label(ann.source, 11f, false, muted), LinearLayout.LayoutParams(0, -2, 1f))
+                itemBox.addView(topRow)
+
+                itemBox.addView(label(ann.title, 13f, true, primaryText).apply {
+                    maxLines = 3
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                itemBox.addView(label(
+                    ann.publishedLabel,
+                    11f,
+                    ann.publishedAtMs == null,
+                    if (ann.publishedAtMs != null) accentTextColor else warningColor
+                ))
+
+                val rowBtns = Ui.row(this).apply { setPadding(0, dp(4), 0, 0) }
+                rowBtns.addView(button("Aç") {
+                    safeOpenUrl(ann.url, "Duyuru bağlantısı açılamadı.")
+                }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
+                rowBtns.addView(button("İzle") {
+                    KpssWatchlistStore.addOrUpdate(
+                        prefs,
+                        KpssWatchItem(
+                            id = ann.id,
+                            title = ann.title,
+                            url = ann.url,
+                            eventAtMs = ann.publishedAtMs,
+                            hasReminder = ann.publishedAtMs != null && ann.publishedAtMs > nowMs
+                        )
+                    )
+                    CareerMonitorScheduler.schedulePreferenceReminders(this)
+                    toast("KPSS takip listesine eklendi.")
+                    renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                itemBox.addView(rowBtns)
+                annContainer.addView(itemBox, params(-1, -2, 0, 4, 0, 6))
+            }
+        }
+
+        val cachedKpss = kpssResult
+        if (cachedKpss != null) {
+            renderAnnouncements(cachedKpss)
+        } else {
+            annContainer.addView(label("ÖSYM ve doğrulanmış KPSS kaynakları kontrol ediliyor…", 12f, true, accentTextColor))
+            if (!isLoadingKpss) {
+                isLoadingKpss = true
+                ioExecutor.execute {
+                    val fetched = KpssEngine.fetchOsymLive(applicationContext, forceNewsRefresh = false)
+                    runOnUiThread {
+                        isLoadingKpss = false
+                        kpssResult = fetched
+                        if (!isFinishing && !isDestroyed && currentPage == CareerTabMapper.TAB_KPSS) {
+                            renderAnnouncements(fetched)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. KPSS P94 Net Hesaplayıcı (Saf Deterministik)
+        val calcCard = panel()
+        calcCard.addView(label("2026 KPSS P94 NET HESAPLAYICI", 12f, true, accentTextColor))
+        calcCard.addView(label("Genel Yetenek (60) ve Genel Kültür (60) soru sayıları üzerinden net hesaplar; puan veya sıralama tahmini üretmez.", 11f, false, muted))
+
+        fun numField(hintText: String): EditText = field("", hintText, false).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        val gyRow = Ui.row(this).apply { setPadding(0, dp(6), 0, dp(4)) }
+        val gyDogru = numField("GY Doğru (0-60)")
+        val gyYanlis = numField("GY Yanlış")
+        gyRow.addView(gyDogru, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        gyRow.addView(gyYanlis, LinearLayout.LayoutParams(0, -2, 1f))
+        calcCard.addView(gyRow)
+
+        val gkRow = Ui.row(this).apply { setPadding(0, dp(2), 0, dp(6)) }
+        val gkDogru = numField("GK Doğru (0-60)")
+        val gkYanlis = numField("GK Yanlış")
+        gkRow.addView(gkDogru, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        gkRow.addView(gkYanlis, LinearLayout.LayoutParams(0, -2, 1f))
+        calcCard.addView(gkRow)
+
+        val netOutput = label("Doğru ve yanlış sayılarını girip Hesapla düğmesine dokun.", 12f, true, primaryText)
+        calcCard.addView(primaryButton("Neti hesapla") {
+            val res = KpssCalculator.calculateP94Nets(
+                gyCorrect = gyDogru.text.toString().toIntOrNull() ?: 0,
+                gyWrong = gyYanlis.text.toString().toIntOrNull() ?: 0,
+                gkCorrect = gkDogru.text.toString().toIntOrNull() ?: 0,
+                gkWrong = gkYanlis.text.toString().toIntOrNull() ?: 0
+            )
+            netOutput.setTextColor(successColor)
+            netOutput.text = res.summaryText
+        }, params(-1, dp(48), 0, 2, 0, 6))
+        calcCard.addView(netOutput)
+        pageContent.addView(calcCard, params(-1, -2, 0, 0, 0, 10))
+
+        // 3. P94 Ders & Konu Çalışma Takibi
+        val studyCard = panel()
+        val topics = KpssStudyStore.read(prefs)
+        val doneCount = topics.count { it.done }
+        val progressLabel = label("P94 DERS ÇALIŞMA TAKİBİ · $doneCount/${topics.size} tamamlandı", 12f, true, accentTextColor)
+        studyCard.addView(progressLabel)
+        topics.forEach { topic ->
+            val cb = CheckBox(this).apply {
+                text = topic.title
+                textSize = tokens.scaledSp(13f)
+                setTextColor(primaryText)
+                isChecked = topic.done
+                minimumHeight = dp(48)
+                setOnCheckedChangeListener { buttonView, _ ->
+                    ThemeManager.performHaptic(buttonView)
+                    val updated = KpssStudyStore.toggle(prefs, topic.id)
+                    val updatedDone = updated.count { it.done }
+                    progressLabel.text = "P94 DERS ÇALIŞMA TAKİBİ · $updatedDone/${updated.size} tamamlandı"
+                }
+            }
+            studyCard.addView(cb, params(-1, -2, 0, 2, 0, 2))
+        }
+        pageContent.addView(studyCard, params(-1, -2, 0, 0, 0, 10))
+
+        // 4. Nitelik Kodları Rehberi
+        val qualCard = panel()
+        qualCard.addView(label("NİTELİK KODLARI REHBERİ", 12f, true, accentTextColor))
+        KpssQualificationCatalog.codes.forEach { guide ->
+            qualCard.addView(label(guide.title, 13f, true, accentBlue))
+            qualCard.addView(label(guide.summary, 11f, false, muted))
+        }
+        pageContent.addView(qualCard, params(-1, -2, 0, 0, 0, 10))
+
+        // 5. KPSS Takip Listesi & Hatırlatıcılar
+        val watchCard = panel()
+        watchCard.addView(label("KPSS TAKİP LİSTEM", 12f, true, accentTextColor))
+        val watchItems = KpssWatchlistStore.read(prefs)
+        if (watchItems.isEmpty()) {
+            watchCard.addView(label("Yukarıdaki ÖSYM veya KPSS duyurularında 'İzle' düğmesine dokunarak buraya ekleyebilirsin.", 12f, false, muted))
+        } else {
+            val nowMs = System.currentTimeMillis()
+            val dateFmt = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR"))
+            watchItems.forEach { item ->
+                val rowBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = rounded(surfaceRaised, borderColor)
+                }
+                rowBox.addView(label(item.title, 13f, true, primaryText).apply { maxLines = 2 })
+                val dateLabel = item.eventAtMs?.let { dateFmt.format(Date(it)) } ?: CareerCadreRadar.FALLBACK_DATE_MESSAGE
+                rowBox.addView(label("Tarih: $dateLabel", 11f, false, muted))
+                val canRemind = item.eventAtMs != null && item.eventAtMs > nowMs
+                val btnRow = Ui.row(this).apply { setPadding(0, dp(4), 0, 0) }
+                btnRow.addView(button(
+                    when {
+                        !canRemind -> "Tarih yok / geçti"
+                        item.hasReminder -> "Hatırlatıcı açık"
+                        else -> "Hatırlatıcı aç"
+                    }
+                ) {
+                    if (!canRemind) {
+                        toast("Geçerli ve gelecekte bir tarih bulunmadan hatırlatıcı açılamaz.")
+                    } else {
+                        KpssWatchlistStore.toggleReminder(prefs, item.id, nowMs, this)
+                        CareerMonitorScheduler.schedulePreferenceReminders(this)
+                        renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
+                    }
+                }.apply { isEnabled = canRemind }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) })
+                btnRow.addView(button("Aç") {
+                    safeOpenUrl(item.url, "Bağlantı açılamadı.")
+                }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(4) })
+                btnRow.addView(Ui.iconBtn(this, "trash", "Takip listesinden çıkar", 48, 18, Pal.RED) {
+                    KpssWatchlistStore.remove(prefs, item.id)
+                    CareerMonitorScheduler.schedulePreferenceReminders(this)
+                    renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
+                }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                rowBox.addView(btnRow)
+                watchCard.addView(rowBox, params(-1, -2, 0, 4, 0, 6))
+            }
+        }
+        pageContent.addView(watchCard, params(-1, -2, 0, 0, 0, 12))
+    }
+
     private fun showCareerInfoSheet() {
         UiEffects.showBottomSheet(this, "İş & Kariyer · Doğruluk İlkesi") { body, dlg ->
             val card1 = CareerUiComponents.glassPanel(this)
@@ -881,7 +1138,7 @@ class CareerActivity : Activity() {
         val (radarCard, radarBody) = CareerUiComponents.accentStripCard(
             this, if (hasP94Guide || hasP93Guide) successColor else accentColor, 18
         )
-        radarBody.addView(label("ÖSYM · KPSS-2026/2 · ${CareerCadreRadar.PREFERENCE_WINDOW}", 11f, true, accentTextColor).apply {
+        radarBody.addView(label("ÖSYM · KPSS Merkezi Yerleştirme", 11f, true, accentTextColor).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
@@ -1850,7 +2107,7 @@ class CareerActivity : Activity() {
         results.addView(
             CareerUiComponents.segmentedControl(
                 this,
-                listOf("Son tarih", "Tüm aktifler"),
+                listOf("Tümü (Aktif)", "Son tarihli olanlar"),
                 searchFilter.coerceIn(0, 1)
             ) { index ->
                 searchFilter = index
@@ -1870,27 +2127,26 @@ class CareerActivity : Activity() {
         }
 
         val eligibleHits = when (searchFilter) {
-            1 -> sectorHits
-            else -> sectorHits.filter(::isMainFeedCandidate)
+            1 -> sectorHits.filter(::isMainFeedCandidate)
+            else -> sectorHits
         }
-        val visibleHits = eligibleHits.sortedBy {
-            recruitmentGroupOrder(CareerSourceCatalog.recruitmentGroup(it.title, it.snippet, it.url))
-        }
+        val currentRole = if (::role.isInitialized) role.text.toString() else ""
+        val visibleHits = CareerListingSort.sortActiveHits(eligibleHits, role = currentRole, city = activeLocation)
 
         if (visibleHits.isEmpty()) {
             val emptyMessage = when {
                 cityFilteredJobs.isEmpty() && activeJobs.isNotEmpty() ->
                     "$activeLocation konumu için eşleşen aktif ilan bulunamadı. Konumu Türkiye yapabilir veya tüm aktif ilanlara bakabilirsin."
-                searchFilter == 0 ->
-                    "Doğrudan kaynakta gelecekteki son başvuru tarihi bulunan aday yok. Tarihi belirtilmemiş tüm aktif adaylar için 'Tüm aktifler' sekmesini aç."
+                searchFilter == 1 ->
+                    "Doğrudan kaynakta gelecekteki son başvuru tarihi bulunan aday yok. Tarihi ilanda olan tüm aktif adaylar için 'Tümü (Aktif)' sekmesini aç."
                 else -> "Bu kategoride gösterilecek aktif ilan adayı yok."
             }
             results.addView(
                 CareerUiComponents.stateCard(
                     this, "career_listings", "Bu filtrede kayıt yok", emptyMessage, muted,
-                    primaryLabel = if (searchFilter == 0 && sectorHits.isNotEmpty()) "Tüm aktifleri gör" else null,
-                    onPrimary = if (searchFilter == 0 && sectorHits.isNotEmpty()) ({
-                        searchFilter = 1
+                    primaryLabel = if (searchFilter == 1 && sectorHits.isNotEmpty()) "Tümü (Aktif) sekmesini gör" else null,
+                    onPrimary = if (searchFilter == 1 && sectorHits.isNotEmpty()) ({
+                        searchFilter = 0
                         searchPage = 0
                         renderSearchResults()
                     }) else null
@@ -2291,7 +2547,7 @@ class CareerActivity : Activity() {
         parent.addView(
             CareerUiComponents.segmentedControl(
                 this,
-                listOf("Son tarih", "Tüm aktifler"),
+                listOf("Tümü (Aktif)", "Son tarihli olanlar"),
                 dailyFilter.coerceIn(0, 1)
             ) { index ->
                 dailyFilter = index
@@ -2311,17 +2567,10 @@ class CareerActivity : Activity() {
         }
 
         val filtered = when (dailyFilter) {
-            1 -> sectorItems
-            else -> sectorItems.filter(::isMainFeedCandidate)
-        }.sortedWith(compareByDescending<JSONObject> { it.optInt("profileMatchScore", 0) }
-            .thenByDescending { it.optLong("createdAt", 0L) })
-        dailyItems = if (dailySectorFilter == 0) {
-            filtered.sortedBy {
-                recruitmentGroupOrder(CareerSourceCatalog.recruitmentGroup(
-                    it.optString("title"), it.optString("snippet"), it.optString("url")
-                ))
-            }
-        } else filtered
+            1 -> sectorItems.filter(::isMainFeedCandidate)
+            else -> sectorItems
+        }
+        dailyItems = CareerListingSort.sortActiveJson(filtered)
 
         if (dailyItems.isEmpty()) {
             val title = when {
@@ -2339,13 +2588,13 @@ class CareerActivity : Activity() {
             }
             val actionTitle = when {
                 allItems.isNotEmpty() && jobItems.isEmpty() -> "Haberler sayfasını aç"
-                sectorItems.isNotEmpty() && dailyFilter == 0 -> "Tüm aktifleri gör"
+                sectorItems.isNotEmpty() && dailyFilter == 1 -> "Tümü (Aktif) sekmesini gör"
                 else -> null
             }
             val actionRun: (() -> Unit)? = when {
                 allItems.isNotEmpty() && jobItems.isEmpty() -> ({ openCareerNewsActivity() })
-                sectorItems.isNotEmpty() && dailyFilter == 0 -> ({
-                    dailyFilter = 1
+                sectorItems.isNotEmpty() && dailyFilter == 1 -> ({
+                    dailyFilter = 0
                     dailyPage = 0
                     showDailyResults(parent)
                 })
@@ -2698,7 +2947,7 @@ class CareerActivity : Activity() {
         scroll.addView(content)
 
         val status = panel()
-        status.addView(label("KPSS-2026/2 · " + CareerCadreRadar.PREFERENCE_WINDOW, 16f, true, primaryText))
+        status.addView(label("KPSS · Merkezî Yerleştirme & Nitelik Kodları", 16f, true, primaryText))
         val detectedP94Url = prefs.getString(CareerCadreRadar.P94_GUIDE_PREF_KEY, "").orEmpty()
         val detectedP93Url = prefs.getString(CareerCadreRadar.P93_GUIDE_PREF_KEY, "").orEmpty()
         val hasP94Guide = detectedP94Url.isNotBlank()

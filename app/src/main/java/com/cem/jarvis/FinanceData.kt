@@ -57,13 +57,59 @@ data class FinanceQuote(
     val stale: Boolean = false
 )
 
+data class FinanceChartPoint(
+    val timestampSeconds: Long,
+    val close: Double
+)
+
+data class BistStockData(
+    val quote: FinanceQuote,
+    val name: String,
+    val currency: String = "TRY",
+    val series1M: List<FinanceChartPoint> = emptyList()
+)
+
 object FinanceData {
     const val TCMB_TODAY_XML_URL = "https://www.tcmb.gov.tr/kurlar/today.xml"
+    const val TRUNCGIL_V4_URL = "https://finans.truncgil.com/v4/today.json"
+    const val FRANKFURTER_LATEST_URL = "https://api.frankfurter.dev/v1/latest?from=USD&to=TRY,EUR,GBP"
+    const val YAHOO_CHART_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
     const val TURKEY_MARKET_URL =
         "https://cdn.jsdelivr.net/gh/MehmetAkgul/currency-api-tr@main/v1/currencies/try-full.json"
 
+    val DEFAULT_BIST_SYMBOLS = listOf(
+        "XU100.IS",
+        "THYAO.IS",
+        "ASELS.IS",
+        "GARAN.IS",
+        "EREGL.IS",
+        "TUPRS.IS",
+        "BIMAS.IS",
+        "AKBNK.IS"
+    )
+
+    private val bistDisplayNames = mapOf(
+        "XU100.IS" to "BIST 100 Endeksi",
+        "THYAO.IS" to "Türk Hava Yolları",
+        "ASELS.IS" to "Aselsan",
+        "GARAN.IS" to "Garanti BBVA",
+        "EREGL.IS" to "Ereğli Demir Çelik",
+        "TUPRS.IS" to "Tüpraş",
+        "BIMAS.IS" to "BİM Mağazalar",
+        "AKBNK.IS" to "Akbank",
+        "KCHOL.IS" to "Koç Holding",
+        "SAHOL.IS" to "Sabancı Holding",
+        "SISE.IS" to "Şişecam",
+        "PETKM.IS" to "Petkim",
+        "TCELL.IS" to "Turkcell",
+        "YKBNK.IS" to "Yapı Kredi",
+        "ISCTR.IS" to "İş Bankası (C)"
+    )
+
     private const val FINNHUB_BASE = "https://finnhub.io/api/v1"
     private const val MAX_RETRY_ATTEMPTS = 2
+    private const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Xiaomi 11T) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private val goldAssets = listOf(
         Triple("xau_gram", "Gram altın", "TRY"),
@@ -89,32 +135,120 @@ object FinanceData {
         "10-29"  // Cumhuriyet Bayramı
     )
 
+    fun bistNameFor(symbol: String, fallbackName: String = ""): String {
+        val norm = normalizeBistSymbol(symbol)
+        return bistDisplayNames[norm] ?: fallbackName.ifBlank { norm.removeSuffix(".IS") }
+    }
+
+    fun normalizeBistSymbol(raw: String): String {
+        val clean = raw.trim().uppercase(Locale.ROOT).replace(" ", "")
+        if (clean.isBlank()) return ""
+        val stripped = clean.removePrefix("BIST:")
+        if (!isValidSymbol(stripped)) return ""
+        return if (!stripped.contains(".") && Regex("^[A-Z0-9]{2,8}$").matches(stripped)) {
+            "$stripped.IS"
+        } else {
+            stripped
+        }
+    }
+
     fun fetchTurkishMarket(): TurkishMarketSnapshot {
+        val truncgilResult = runCatching {
+            val json = request(TRUNCGIL_V4_URL)
+            parseTruncgilV4(json)
+        }
         val tcmbResult = runCatching {
             val (bytes, contentType) = requestBytes(TCMB_TODAY_XML_URL, accept = "application/xml,text/xml")
             val xml = decodeXmlBytes(bytes, contentType)
             parseTcmbXml(xml)
         }
-        val fallbackResult = runCatching {
-            val json = request(TURKEY_MARKET_URL)
-            parseTurkishMarket(json)
-        }
+        val truncgil = truncgilResult.getOrNull()
         val tcmb = tcmbResult.getOrNull()
-        val fallback = fallbackResult.getOrNull()
-        if (tcmb == null && fallback == null) {
+
+        val frankfurter = if (tcmb == null && truncgil?.prices?.none { it.id == "usd" } != false) {
+            runCatching {
+                val json = request(FRANKFURTER_LATEST_URL)
+                parseFrankfurterRates(json)
+            }.getOrNull()
+        } else null
+
+        val legacyFallback = if (truncgil == null) {
+            runCatching {
+                val json = request(TURKEY_MARKET_URL)
+                parseTurkishMarket(json)
+            }.getOrNull()
+        } else null
+
+        if (truncgil == null && tcmb == null && frankfurter == null && legacyFallback == null) {
             throw IOException(
-                tcmbResult.exceptionOrNull()?.message
-                    ?: fallbackResult.exceptionOrNull()?.message
+                truncgilResult.exceptionOrNull()?.message
+                    ?: tcmbResult.exceptionOrNull()?.message
                     ?: "Piyasa verisi alınamadı."
             )
         }
-        return mergeMarketSnapshots(tcmb, fallback)
+
+        val liveBase = truncgil ?: legacyFallback
+        val fxFallback = mergeMarketSnapshotsOrNull(tcmb, frankfurter) ?: frankfurter
+        val finalFx = when {
+            tcmb != null && !tcmb.stale -> tcmb
+            truncgil != null && truncgil.prices.any { it.id == "usd" } -> truncgil
+            tcmb != null -> tcmb
+            frankfurter != null -> frankfurter
+            else -> legacyFallback
+        }
+        return mergeLiveSnapshots(finalFx, liveBase, fxFallback)
     }
 
     fun fetchTurkishMarketPayload(): String = serializeSnapshotToCacheJson(fetchTurkishMarket())
 
     internal fun asOfflineSnapshot(snapshot: TurkishMarketSnapshot): TurkishMarketSnapshot =
         snapshot.copy(stale = true, prices = snapshot.prices.map { it.copy(stale = true) })
+
+    private fun mergeMarketSnapshotsOrNull(
+        primary: TurkishMarketSnapshot?,
+        secondary: TurkishMarketSnapshot?
+    ): TurkishMarketSnapshot? {
+        if (primary == null) return secondary
+        if (secondary == null) return primary
+        return runCatching { mergeMarketSnapshots(primary, secondary) }.getOrNull()
+    }
+
+    private fun mergeLiveSnapshots(
+        fxPrimary: TurkishMarketSnapshot?,
+        goldPrimary: TurkishMarketSnapshot?,
+        fxBackup: TurkishMarketSnapshot?
+    ): TurkishMarketSnapshot {
+        val fxMap = fxPrimary?.prices?.associateBy { it.id }.orEmpty()
+        val goldMap = goldPrimary?.prices?.associateBy { it.id }.orEmpty()
+        val backupMap = fxBackup?.prices?.associateBy { it.id }.orEmpty()
+
+        val merged = ArrayList<FinancePricePoint>()
+        for ((id, _, _) in goldAssets) {
+            goldMap[id]?.let(merged::add)
+        }
+        for ((id, _, _) in currencyAssets) {
+            val point = fxMap[id] ?: goldMap[id] ?: backupMap[id]
+            if (point != null) merged.add(point)
+        }
+        if (merged.isEmpty()) throw IOException("Altın ve döviz fiyatı bulunamadı.")
+
+        val sources = linkedSetOf<String>()
+        merged.forEach { if (it.source.isNotBlank()) sources.add(it.source) }
+        val date = goldPrimary?.date?.takeIf { it.isNotBlank() }
+            ?: fxPrimary?.date?.takeIf { it.isNotBlank() }
+            ?: fxBackup?.date.orEmpty()
+        val updatedAt = goldPrimary?.updatedAt?.takeIf { it.isNotBlank() }
+            ?: fxPrimary?.updatedAt?.takeIf { it.isNotBlank() }
+            ?: fxBackup?.updatedAt.orEmpty()
+
+        return TurkishMarketSnapshot(
+            date = date,
+            updatedAt = updatedAt,
+            stale = merged.any { it.stale },
+            sources = sources.toList(),
+            prices = merged
+        )
+    }
 
     internal fun mergeMarketSnapshots(
         tcmb: TurkishMarketSnapshot?,
@@ -149,6 +283,246 @@ object FinanceData {
             sources = sources.toList(),
             prices = mergedPrices
         )
+    }
+
+    internal fun parseTruncgilV4(
+        json: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): TurkishMarketSnapshot {
+        val root = JSONObject(json)
+        val rawUpdate = root.optString("Update_Date").ifBlank { root.optString("updated_at") }.trim()
+        val isoUpdatedAt = normalizeTruncgilTimestamp(rawUpdate)
+        val dateOnly = isoUpdatedAt.take(10)
+        val isStale = if (isoUpdatedAt.isBlank()) false else {
+            val parsedMs = parseIsoMillis(isoUpdatedAt)
+            if (parsedMs == null) false else {
+                val age = nowMillis - parsedMs
+                age > TimeUnitHours.toMillis(36L) || age < -TimeUnitHours.toMillis(2L)
+            }
+        }
+
+        val truncgilMapping = listOf(
+            Triple("xau_gram", "Gram altın", listOf("GRA", "gram-altin", "gram_altin", "GA")),
+            Triple("xau_ceyrek", "Çeyrek altın", listOf("CEYREKALTIN", "ceyrek-altin", "CEYREK")),
+            Triple("xau_yarim", "Yarım altın", listOf("YARIMALTIN", "yarim-altin", "YARIM")),
+            Triple("xau_tam", "Tam altın", listOf("TAMALTIN", "tam-altin", "TAM")),
+            Triple("xau_cumhuriyet", "Cumhuriyet altını", listOf("CUMHURIYETALTINI", "cumhuriyet-altini", "CUMHURIYET")),
+            Triple("usd", "ABD doları", listOf("USD", "usd")),
+            Triple("eur", "Euro", listOf("EUR", "eur")),
+            Triple("gbp", "İngiliz sterlini", listOf("GBP", "gbp"))
+        )
+
+        val prices = ArrayList<FinancePricePoint>()
+        for ((id, title, keys) in truncgilMapping) {
+            val item = keys.firstNotNullOfOrNull { root.optJSONObject(it) } ?: continue
+            val bid = parseFlexibleNumber(item, "Buying", "Alış", "Alis", "buying", "alis")
+            val ask = parseFlexibleNumber(item, "Selling", "Satış", "Satis", "selling", "satis") ?: bid
+            if (bid == null || ask == null || bid <= 0.0 || ask <= 0.0) continue
+            prices.add(
+                FinancePricePoint(
+                    id = id,
+                    title = title,
+                    bid = bid,
+                    ask = ask,
+                    source = "truncgil",
+                    updatedAt = isoUpdatedAt,
+                    stale = isStale
+                )
+            )
+        }
+        if (prices.isEmpty()) throw IOException("Truncgil v4 verisinde fiyat bulunamadı.")
+        return TurkishMarketSnapshot(
+            date = dateOnly,
+            updatedAt = isoUpdatedAt,
+            stale = isStale,
+            sources = listOf("truncgil"),
+            prices = prices
+        )
+    }
+
+    internal fun parseFrankfurterRates(json: String): TurkishMarketSnapshot {
+        val root = JSONObject(json)
+        val rates = root.optJSONObject("rates") ?: throw IOException("Frankfurter kur alanı eksik.")
+        val date = root.optString("date").trim()
+        val tryPerUsd = rates.optDouble("TRY", Double.NaN)
+        if (!tryPerUsd.isFinite() || tryPerUsd <= 0.0) {
+            throw IOException("Frankfurter USD/TRY oranı eksik.")
+        }
+        val eurPerUsd = rates.optDouble("EUR", Double.NaN)
+        val gbpPerUsd = rates.optDouble("GBP", Double.NaN)
+        val updatedAt = if (date.isNotBlank()) "${date}T16:00:00Z" else ""
+
+        val prices = ArrayList<FinancePricePoint>()
+        prices.add(FinancePricePoint("usd", "ABD doları", tryPerUsd, tryPerUsd, "frankfurter", updatedAt, false))
+        if (eurPerUsd.isFinite() && eurPerUsd > 0.0) {
+            val eurTry = tryPerUsd / eurPerUsd
+            prices.add(FinancePricePoint("eur", "Euro", eurTry, eurTry, "frankfurter", updatedAt, false))
+        }
+        if (gbpPerUsd.isFinite() && gbpPerUsd > 0.0) {
+            val gbpTry = tryPerUsd / gbpPerUsd
+            prices.add(FinancePricePoint("gbp", "İngiliz sterlini", gbpTry, gbpTry, "frankfurter", updatedAt, false))
+        }
+        return TurkishMarketSnapshot(
+            date = date,
+            updatedAt = updatedAt,
+            stale = false,
+            sources = listOf("frankfurter"),
+            prices = prices
+        )
+    }
+
+    fun fetchYahooChart(
+        symbol: String,
+        interval: String = "1d",
+        range: String = "1mo"
+    ): BistStockData {
+        val norm = normalizeBistSymbol(symbol).ifBlank {
+            symbol.trim().uppercase(Locale.ROOT)
+        }
+        require(isValidSymbol(norm)) { "Geçersiz hisse sembolü." }
+        val url = "$YAHOO_CHART_BASE_URL/${encode(norm)}?interval=${encode(interval)}&range=${encode(range)}"
+        val json = request(url, customUserAgent = DESKTOP_USER_AGENT)
+        return parseYahooChart(norm, json)
+    }
+
+    internal fun parseYahooChart(symbol: String, json: String): BistStockData {
+        val root = JSONObject(json)
+        val chart = root.optJSONObject("chart") ?: throw IOException("Yahoo Finance chart nesnesi eksik.")
+        val resultArr = chart.optJSONArray("result")
+        if (resultArr == null || resultArr.length() == 0) {
+            val errDesc = chart.optJSONObject("error")?.optString("description").orEmpty()
+            throw IOException(errDesc.ifBlank { "$symbol için Yahoo Finance verisi bulunamadı." })
+        }
+        val first = resultArr.getJSONObject(0)
+        val meta = first.optJSONObject("meta") ?: throw IOException("$symbol meta verisi eksik.")
+
+        val timestamps = first.optJSONArray("timestamp")
+        val closeArr = first.optJSONObject("indicators")
+            ?.optJSONArray("quote")
+            ?.optJSONObject(0)
+            ?.optJSONArray("close")
+
+        val series = ArrayList<FinanceChartPoint>()
+        if (timestamps != null && closeArr != null) {
+            val count = minOf(timestamps.length(), closeArr.length())
+            for (i in 0 until count) {
+                val ts = timestamps.optLong(i, 0L)
+                val c = closeArr.optDouble(i, Double.NaN)
+                if (ts > 0L && c.isFinite() && c > 0.0) {
+                    series.add(FinanceChartPoint(ts, c))
+                }
+            }
+        }
+
+        val current = meta.optDouble("regularMarketPrice", Double.NaN)
+            .takeIf { it.isFinite() && it > 0.0 }
+            ?: series.lastOrNull()?.close
+            ?: throw IOException("$symbol için güncel fiyat alınamadı.")
+
+        val prevClose = meta.optDouble("chartPreviousClose", Double.NaN)
+            .takeIf { it.isFinite() && it > 0.0 }
+            ?: meta.optDouble("previousClose", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            ?: series.dropLast(1).lastOrNull()?.close
+
+        val change = if (prevClose != null && prevClose > 0.0) current - prevClose else null
+        val changePct = if (prevClose != null && prevClose > 0.0 && change != null) {
+            (change / prevClose) * 100.0
+        } else null
+
+        val ts = meta.optLong("regularMarketTime", 0L)
+            .takeIf { it > 0L }
+            ?: series.lastOrNull()?.timestampSeconds
+            ?: 0L
+
+        val metaName = meta.optString("longName")
+            .ifBlank { meta.optString("shortName") }
+            .trim()
+        val displayName = bistNameFor(symbol, metaName)
+        val currency = meta.optString("currency", "TRY").ifBlank { "TRY" }
+
+        return BistStockData(
+            quote = FinanceQuote(
+                symbol = symbol,
+                current = current,
+                change = change,
+                changePercent = changePct,
+                previousClose = prevClose,
+                timestampSeconds = ts,
+                stale = false
+            ),
+            name = displayName,
+            currency = currency,
+            series1M = series
+        )
+    }
+
+    private fun parseFlexibleNumber(obj: JSONObject, vararg keys: String): Double? {
+        for (key in keys) {
+            if (!obj.has(key) || obj.isNull(key)) continue
+            val raw = obj.opt(key) ?: continue
+            when (raw) {
+                is Number -> {
+                    val v = raw.toDouble()
+                    if (v.isFinite() && v > 0.0) return v
+                }
+                is String -> {
+                    val v = parseFlexibleNumberString(raw)
+                    if (v != null && v.isFinite() && v > 0.0) return v
+                }
+            }
+        }
+        return null
+    }
+
+    internal fun parseFlexibleNumberString(raw: String?): Double? {
+        val clean = raw?.trim()?.replace("₺", "")?.replace("$", "")?.replace(" ", "") ?: return null
+        if (clean.isBlank()) return null
+        val lastDot = clean.lastIndexOf('.')
+        val lastComma = clean.lastIndexOf(',')
+        val normalized = when {
+            lastDot >= 0 && lastComma >= 0 -> {
+                if (lastComma > lastDot) {
+                    clean.replace(".", "").replace(",", ".")
+                } else {
+                    clean.replace(",", "")
+                }
+            }
+            lastComma >= 0 -> clean.replace(",", ".")
+            else -> clean
+        }
+        return normalized.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+    }
+
+    private fun normalizeTruncgilTimestamp(raw: String): String {
+        if (raw.isBlank()) return ""
+        if (raw.contains("T")) return raw
+        val match = Regex("""^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})$""").matchEntire(raw)
+        if (match != null) {
+            return "${match.groupValues[1]}T${match.groupValues[2]}+03:00"
+        }
+        val trMatch = Regex("""^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}:\d{2})(?::(\d{2}))?$""").matchEntire(raw)
+        if (trMatch != null) {
+            val sec = trMatch.groupValues[5].ifBlank { "00" }
+            return "${trMatch.groupValues[3]}-${trMatch.groupValues[2]}-${trMatch.groupValues[1]}T${trMatch.groupValues[4]}:$sec+03:00"
+        }
+        return raw
+    }
+
+    private fun parseIsoMillis(value: String): Long? {
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+            "yyyy-MM-dd'T'HH:mm:ssX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX"
+        )
+        return patterns.firstNotNullOfOrNull { pattern ->
+            runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                    isLenient = false
+                }.parse(value)?.time
+            }.getOrNull()
+        }
     }
 
     internal fun serializeSnapshotToCacheJson(snapshot: TurkishMarketSnapshot): String {
@@ -487,8 +861,12 @@ object FinanceData {
         }
     }
 
-    private fun request(address: String, finnhubApiKey: String? = null): String {
-        val (bytes, contentType) = requestBytes(address, "application/json", finnhubApiKey)
+    private fun request(
+        address: String,
+        finnhubApiKey: String? = null,
+        customUserAgent: String? = null
+    ): String {
+        val (bytes, contentType) = requestBytes(address, "application/json", finnhubApiKey, customUserAgent)
         val charset = contentType?.let { header ->
             Regex("""charset\s*=\s*["']?([A-Za-z0-9._-]+)""", RegexOption.IGNORE_CASE)
                 .find(header)?.groupValues?.getOrNull(1)?.let { name ->
@@ -501,11 +879,12 @@ object FinanceData {
     private fun requestBytes(
         address: String,
         accept: String = "application/json",
-        finnhubApiKey: String? = null
+        finnhubApiKey: String? = null,
+        customUserAgent: String? = null
     ): Pair<ByteArray, String?> = executeWithRetry {
         val headers = buildMap {
             put("Accept", accept)
-            put("User-Agent", "Aries-Android/1.23")
+            put("User-Agent", customUserAgent ?: "Aries-Android/1.23")
             if (!finnhubApiKey.isNullOrBlank()) put("X-Finnhub-Token", finnhubApiKey)
         }
         val connection = try {

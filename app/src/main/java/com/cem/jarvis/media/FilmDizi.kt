@@ -135,6 +135,11 @@ interface Tmdb {
 
     @GET("{type}/{id}/videos") suspend fun videos(@Path("type") t: String, @Path("id") id: Int): Videos
     @GET("{type}/{id}/watch/providers") suspend fun providers(@Path("type") t: String, @Path("id") id: Int): Providers
+    @GET("{type}/{id}/recommendations") suspend fun recommendations(
+        @Path("type") t: String,
+        @Path("id") id: Int,
+        @Query("language") l: String = "tr-TR"
+    ): Page
 }
 
 object TmdbAuth {
@@ -894,10 +899,14 @@ fun DetailScreen(
     var providersLoaded by remember(media.id) { mutableStateOf(false) }
     var nextEpisode by remember(media.id) { mutableStateOf<NextEpisodeInfo?>(null) }
     var reminderSet by remember(media.id) { mutableStateOf(false) }
+    var recs by remember(media.id) { mutableStateOf<List<Item>>(emptyList()) }
+    var recsLoaded by remember(media.id) { mutableStateOf(false) }
+    var recsError by remember(media.id) { mutableStateOf(false) }
 
     LaunchedEffect(media.id) {
         if (!hasTmdbToken()) {
             providersLoaded = true
+            recsLoaded = true
             return@LaunchedEffect
         }
         runCatching {
@@ -908,6 +917,15 @@ fun DetailScreen(
             trRegion = extractTrWatchProviders(api.providers(type, media.id))
         }
         providersLoaded = true
+        runCatching {
+            recs = api.recommendations(type, media.id).results
+                .filter { it.id != media.id }
+                .take(12)
+        }.onFailure {
+            recs = emptyList()
+            recsError = true
+        }
+        recsLoaded = true
         if (type == "tv") {
             runCatching {
                 val info = api.tvInfo(media.id)
@@ -990,6 +1008,10 @@ fun DetailScreen(
             FavoriteButton(media, lib)
             Spacer(Modifier.height(8.dp))
             WatchlistButton(media, lib)
+            if (type == "movie") {
+                Spacer(Modifier.height(8.dp))
+                MovieWatchedButton(media, lib)
+            }
 
             // Nerede izlenir (TR)
             Spacer(Modifier.height(16.dp))
@@ -1026,6 +1048,16 @@ fun DetailScreen(
             }
 
             if (type == "tv" && hasTmdbToken()) {
+                val watchedCount = lib.get(media.id)?.watchedEpisodeCount ?: 0
+                if (watchedCount > 0) {
+                    Text(
+                        "İzlenen bölüm: $watchedCount",
+                        color = Ap.Green,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
                 EpisodeList(media, lib)
             }
 
@@ -1038,14 +1070,22 @@ fun DetailScreen(
             )
         }
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(vm.list.filter { it.id != media.id }.take(8)) { s ->
-                    Column(Modifier.width(110.dp).clickable { onOpen(s) }) {
-                        AsyncImage(
-                            webImg(s.poster_path), s.label,
-                            Modifier.size(110.dp, 160.dp).clip(RoundedCornerShape(12.dp)).background(Ap.Raised)
-                        )
-                        Text(s.label, color = Ap.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            when {
+                !recsLoaded -> Text("Benzer içerikler yükleniyor...", color = Ap.Muted, fontSize = 13.sp)
+                recs.isEmpty() -> Text(
+                    if (recsError) "Benzer içerik yüklenemedi." else "Benzer içerik bulunamadı.",
+                    color = Ap.Muted,
+                    fontSize = 13.sp
+                )
+                else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(recs) { s ->
+                        Column(Modifier.width(110.dp).clickable { onOpen(s) }) {
+                            AsyncImage(
+                                webImg(s.poster_path), s.label,
+                                Modifier.size(110.dp, 160.dp).clip(RoundedCornerShape(12.dp)).background(Ap.Raised)
+                            )
+                            Text(s.label, color = Ap.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        }
                     }
                 }
             }

@@ -200,6 +200,9 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         AriesNotifService.gizliSay = { t -> runOnUiThread { sayGizli(t) } }
         refreshStatus()
         ioExecutor.execute { Reminders.restoreAll(applicationContext) }
+        NewsSyncScheduler.schedule(applicationContext)
+        FinanceAlerts.ensureScheduledIfActive(applicationContext)
+        FootballMatchScheduler.scheduleIfSelected(applicationContext)
         if (requestedPage == PAGE_HOME) sayGizli(greeting())
     }
 
@@ -1283,6 +1286,38 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             MainUiSheets.showAppearanceSheet(this)
         })
 
+        add(col, Ui.section(this, "Spor ve Futbol"))
+        val currentTeam = FootballPreferences.getFavoriteTeam(store.prefs)
+        lateinit var teamRow: LinearLayout
+        fun updateTeamSubtitle(teamName: String) {
+            val contentCol = teamRow.getChildAt(1) as? LinearLayout ?: return
+            val subTv = contentCol.getChildAt(1) as? TextView ?: return
+            subTv.text = teamName.ifBlank { "Seçilmedi" }
+        }
+        teamRow = Ui.listRow(this, "star", "Tutulan takım", currentTeam.ifBlank { "Seçilmedi" }, null) {
+            val teams = FootballTeams.superLigTeams
+            val items = (teams + "Seçimi kaldır").toTypedArray()
+            val cur = FootballPreferences.getFavoriteTeam(store.prefs)
+            val checkedIdx = teams.indexOfFirst { it.equals(cur, ignoreCase = true) }
+            AlertDialog.Builder(this)
+                .setTitle("Tutulan takım (Süper Lig)")
+                .setSingleChoiceItems(items, checkedIdx) { dlg, which ->
+                    val chosen = if (which in teams.indices) teams[which] else ""
+                    FootballPreferences.setFavoriteTeam(store.prefs, chosen)
+                    FootballMatchScheduler.scheduleIfSelected(this)
+                    updateTeamSubtitle(chosen)
+                    dlg.dismiss()
+                    Toast.makeText(
+                        this,
+                        if (chosen.isBlank()) "Takım seçimi kaldırıldı." else "$chosen seçildi. Maç günlerinde bildirim kontrol edilecek.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                .setNegativeButton("Kapat", null)
+                .show()
+        }
+        add(col, teamRow)
+
         add(col, Ui.section(this, "Bildirim"))
         add(col, Ui.listRow(this, "reminder", "Bildirim erişimi ver", "Gelen bildirimleri okumak için sistem izni", null) {
             safeStart(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"), "Bildirim erişimi ekranı açılamadı.")
@@ -1542,6 +1577,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         })
         sideList.addView(drawerItem("career", "İş ve Kariyer") {
             closeSide(); startActivity(Intent(this, CareerActivity::class.java))
+        })
+        sideList.addView(drawerItem("star", "KPSS") {
+            closeSide()
+            startActivity(Intent(this, CareerActivity::class.java).putExtra(CareerActivity.EXTRA_OPEN_KPSS, true))
         })
         sideList.addView(drawerItem("market", "Piyasa Merkezi") {
             closeSide(); startActivity(Intent(this, FinanceActivity::class.java))

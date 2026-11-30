@@ -1,18 +1,33 @@
 package com.cem.jarvis
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import org.json.JSONArray
 import org.json.JSONObject
-import org.w3c.dom.Element
-import org.w3c.dom.Node
-import org.xml.sax.InputSource
-import java.io.ByteArrayInputStream
+import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.IOException
 import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -20,15 +35,18 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
 
 enum class NewsTab(val index: Int, val prefKey: String, val label: String) {
     GENERAL(0, "aries_news_cache_v1_general", "Genel Haberler"),
-    CAREER(1, "aries_news_cache_v1_career", "İş ve Kariyer Haberleri");
+    CAREER(1, "aries_news_cache_v1_career", "İş ve Kariyer Haberleri"),
+    SPORTS(2, "aries_news_cache_v1_sports", "Spor / Futbol");
 
     companion object {
-        fun fromIndex(index: Int): NewsTab = if (index == 1) CAREER else GENERAL
+        fun fromIndex(index: Int): NewsTab = when (index) {
+            1 -> CAREER
+            2 -> SPORTS
+            else -> GENERAL
+        }
     }
 }
 
@@ -44,7 +62,8 @@ data class NewsItem(
     val url: String,
     val source: String,
     val publishedAtMs: Long?,
-    val summary: String = ""
+    val summary: String = "",
+    val category: String = ""
 ) {
     val publishedLabel: String
         get() = NewsDateParser.formatTr(publishedAtMs)
@@ -72,7 +91,8 @@ object NewsDateParser {
         "dd MMM yyyy HH:mm:ss z",
         "EEE, dd MMM yyyy HH:mm Z",
         "EEE, d MMM yyyy HH:mm:ss Z",
-        "d MMM yyyy HH:mm:ss Z"
+        "d MMM yyyy HH:mm:ss Z",
+        "EEE, d MMM yyyy HH:mm:ss z"
     )
 
     private val isoPatterns = listOf(
@@ -85,6 +105,29 @@ object NewsDateParser {
         "yyyy-MM-dd'T'HH:mm:ss",
         "yyyy-MM-dd HH:mm:ss",
         "yyyy-MM-dd"
+    )
+
+    private val trMonths = mapOf(
+        "ocak" to 1, "oca" to 1,
+        "şubat" to 2, "subat" to 2, "şub" to 2, "sub" to 2,
+        "mart" to 3, "mar" to 3,
+        "nisan" to 4, "nis" to 4,
+        "mayıs" to 5, "mayis" to 5, "may" to 5,
+        "haziran" to 6, "haz" to 6,
+        "temmuz" to 7, "tem" to 7,
+        "ağustos" to 8, "agustos" to 8, "ağu" to 8, "agu" to 8,
+        "eylül" to 9, "eylul" to 9, "eyl" to 9,
+        "ekim" to 10, "eki" to 10,
+        "kasım" to 11, "kasim" to 11, "kas" to 11,
+        "aralık" to 12, "aralik" to 12, "ara" to 12
+    )
+
+    private val trDateRegex = Regex(
+        """\b(\d{1,2})\s+([A-Za-zÇĞİÖŞÜçğıöşü]+)\s+(\d{4})(?:\s+(\d{1,2}):(\d{2}))?\b"""
+    )
+
+    private val numericTrDateRegex = Regex(
+        """\b(\d{2})[./-](\d{2})[./-](\d{4})(?:\s+(\d{2}):(\d{2}))?\b"""
     )
 
     fun parseToEpochMs(raw: String?): Long? {
@@ -112,8 +155,7 @@ object NewsDateParser {
             if (parsed != null) return parsed.time
         }
 
-        // Direct fallback for "dd.MM.yyyy HH:mm" or "dd.MM.yyyy"
-        for (pattern in listOf("dd.MM.yyyy HH:mm", "dd.MM.yyyy")) {
+        for (pattern in listOf("dd.MM.yyyy HH:mm", "dd.MM.yyyy", "dd/MM/yyyy HH:mm", "dd/MM/yyyy")) {
             val parsed = runCatching {
                 SimpleDateFormat(pattern, trLocale).apply {
                     timeZone = istanbulTz
@@ -121,6 +163,36 @@ object NewsDateParser {
                 }.parse(clean)
             }.getOrNull()
             if (parsed != null) return parsed.time
+        }
+
+        val trMatch = trDateRegex.find(clean)
+        if (trMatch != null) {
+            val day = trMatch.groupValues[1].toIntOrNull()
+            val monthKey = trMatch.groupValues[2].lowercase(trLocale)
+            val month = trMonths[monthKey]
+            val year = trMatch.groupValues[3].toIntOrNull()
+            val hour = trMatch.groupValues[4].toIntOrNull() ?: 12
+            val minute = trMatch.groupValues[5].toIntOrNull() ?: 0
+            if (day != null && month != null && year != null && day in 1..31 && year in 2000..2100) {
+                return Calendar.getInstance(istanbulTz, trLocale).apply {
+                    set(year, month - 1, day, hour.coerceIn(0, 23), minute.coerceIn(0, 59), 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+            }
+        }
+        return null
+    }
+
+    fun extractEmbeddedDateMs(text: String?): Long? {
+        val clean = text?.trim().orEmpty()
+        if (clean.isBlank()) return null
+        val numMatch = numericTrDateRegex.find(clean)
+        if (numMatch != null) {
+            parseToEpochMs(numMatch.value.replace('/', '.').replace('-', '.'))?.let { return it }
+        }
+        val trMatch = trDateRegex.find(clean)
+        if (trMatch != null) {
+            parseToEpochMs(trMatch.value)?.let { return it }
         }
         return null
     }
@@ -136,120 +208,301 @@ object NewsDateParser {
 object NewsFeedParser {
     private val trLocale = Locale("tr", "TR")
 
+    private val garbageExact = setOf(
+        "duyurudetay", "duyuru detay", "kurumsal kimlik", "tüm duyurular",
+        "tum duyurular", "detay", "devamı", "devamını oku", "ana sayfa",
+        "anasayfa", "iletişim", "iletisim", "hakkımızda", "hakkimizda",
+        "mevzuat", "kvkk", "çerez politikası", "sss", "menü", "menu", "tümü"
+    )
+
+    private val kpssKeywords = listOf(
+        "kpss", "ösym", "osym", "tercih", "atama", "kontenjan", "puan",
+        "memur", "kamu personel", "işkur", "iskur", "kadro", "sözleşmeli",
+        "sozlesmeli", "belediye", "staj", "kura", "kariyer", "istihdam",
+        "alım ilanı", "alimi", "sınav takvimi", "sinav takvimi", "tyt", "ayt", "ales", "dgs"
+    )
+
+    private val economyKeywords = listOf(
+        "ekonomi", "borsa", "bist", "dolar", "euro", "sterlin", "altın", "altin",
+        "tcmb", "merkez bankası", "faiz", "enflasyon", "piyasa", "hisse", "ihracat",
+        "ithalat", "bütçe", "butce", "vergi", "asgari ücret", "asgari ucret", "sgk", "emekli"
+    )
+
     fun parseFeedXml(xml: String, defaultSourceName: String): List<NewsItem> {
-        val trimmed = xml.trim()
+        val trimmed = xml.trim().removePrefix("\uFEFF")
         if (trimmed.isBlank()) return emptyList()
 
-        return runCatching {
-            val factory = DocumentBuilderFactory.newInstance().apply {
+        val pullParsed = parseWithXmlPullParser(trimmed, defaultSourceName)
+        if (pullParsed != null) return pullParsed
+
+        return parseWithJsoupFallback(trimmed, defaultSourceName)
+    }
+
+    private fun parseWithXmlPullParser(xml: String, defaultSourceName: String): List<NewsItem>? {
+        return try {
+            val factory = XmlPullParserFactory.newInstance().apply {
                 isNamespaceAware = false
-                setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-                isExpandEntityReferences = false
             }
-            val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(trimmed)))
+            val parser = factory.newPullParser()
+            parser.setInput(StringReader(xml))
+
             val items = ArrayList<NewsItem>()
+            var event = parser.eventType
+            var inItem = false
+            var inAtomEntry = false
+            var rawTitle = ""
+            var rawLink = ""
+            var rawGuid = ""
+            var rawSource = ""
+            var rawDate = ""
+            var rawDesc = ""
+            var rawCategory = ""
 
-            val rssNodes = doc.getElementsByTagName("item")
-            for (i in 0 until rssNodes.length) {
-                val el = rssNodes.item(i) as? Element ?: continue
-                parseRssItem(el, defaultSourceName)?.let(items::add)
+            fun resetCurrent() {
+                rawTitle = ""
+                rawLink = ""
+                rawGuid = ""
+                rawSource = ""
+                rawDate = ""
+                rawDesc = ""
+                rawCategory = ""
             }
 
-            if (items.isEmpty()) {
-                val atomNodes = doc.getElementsByTagName("entry")
-                for (i in 0 until atomNodes.length) {
-                    val el = atomNodes.item(i) as? Element ?: continue
-                    parseAtomEntry(el, defaultSourceName)?.let(items::add)
+            fun finalizeCurrent() {
+                val chosenLink = rawLink.ifBlank { rawGuid }
+                val sourceText = stripHtml(rawSource).ifBlank { defaultSourceName }
+                val cleanTitle = cleanHeadline(stripHtml(rawTitle), sourceText)
+                val safeUrl = canonicalHttpsUrl(chosenLink) ?: return
+                if (cleanTitle.isBlank() || isGarbageHeadline(cleanTitle)) return
+                val cleanSummary = cleanSummary(stripHtml(rawDesc), cleanTitle, sourceText)
+                val category = inferCategory(
+                    tab = NewsTab.GENERAL,
+                    title = cleanTitle,
+                    summary = cleanSummary,
+                    rawCategory = stripHtml(rawCategory)
+                )
+                items.add(
+                    NewsItem(
+                        title = cleanTitle,
+                        url = safeUrl,
+                        source = sourceText.ifBlank { defaultSourceName },
+                        publishedAtMs = NewsDateParser.parseToEpochMs(rawDate),
+                        summary = cleanSummary,
+                        category = category
+                    )
+                )
+            }
+
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = localTagName(parser.name)
+                        when {
+                            tag == "item" -> {
+                                inItem = true
+                                resetCurrent()
+                            }
+                            tag == "entry" && !inItem -> {
+                                inAtomEntry = true
+                                resetCurrent()
+                            }
+                            inItem || inAtomEntry -> {
+                                when (tag) {
+                                    "title" -> rawTitle = readTagText(parser)
+                                    "link" -> {
+                                        val href = parser.getAttributeValue(null, "href")?.trim().orEmpty()
+                                        val text = readTagText(parser)
+                                        val candidate = href.ifBlank { text }
+                                        if (rawLink.isBlank() && candidate.isNotBlank()) {
+                                            rawLink = candidate
+                                        }
+                                    }
+                                    "guid", "id" -> {
+                                        val g = readTagText(parser)
+                                        if (rawGuid.isBlank() && g.startsWith("http", ignoreCase = true)) {
+                                            rawGuid = g
+                                        }
+                                    }
+                                    "source" -> {
+                                        val s = readTagText(parser)
+                                        if (rawSource.isBlank() && s.isNotBlank()) rawSource = s
+                                    }
+                                    "pubdate", "date", "published", "updated" -> {
+                                        val d = readTagText(parser)
+                                        if (rawDate.isBlank() && d.isNotBlank()) rawDate = d
+                                    }
+                                    "description", "summary", "encoded", "content" -> {
+                                        val desc = readTagText(parser)
+                                        if (rawDesc.isBlank() && desc.isNotBlank()) rawDesc = desc
+                                    }
+                                    "category" -> {
+                                        val c = parser.getAttributeValue(null, "term")?.trim().orEmpty()
+                                            .ifBlank { readTagText(parser) }
+                                        if (rawCategory.isBlank() && c.isNotBlank()) rawCategory = c
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        val tag = localTagName(parser.name)
+                        if (tag == "item" && inItem) {
+                            finalizeCurrent()
+                            inItem = false
+                        } else if (tag == "entry" && inAtomEntry) {
+                            finalizeCurrent()
+                            inAtomEntry = false
+                        }
+                    }
                 }
+                event = parser.next()
             }
             items
-        }.getOrDefault(emptyList())
-    }
-
-    private fun parseRssItem(el: Element, defaultSourceName: String): NewsItem? {
-        val rawTitle = childText(el, "title")
-        val rawLink = childText(el, "link")
-        val sourceText = childText(el, "source").ifBlank { defaultSourceName }
-        val pubDateText = childText(el, "pubDate")
-            .ifBlank { childText(el, "dc:date") }
-            .ifBlank { childText(el, "updated") }
-        val rawDesc = childText(el, "description")
-            .ifBlank { childText(el, "summary") }
-
-        val cleanTitle = cleanHeadline(stripHtml(rawTitle), sourceText)
-        val safeUrl = canonicalHttpsUrl(rawLink) ?: return null
-        if (cleanTitle.isBlank()) return null
-
-        val cleanSummary = cleanSummary(stripHtml(rawDesc), cleanTitle, sourceText)
-        return NewsItem(
-            title = cleanTitle,
-            url = safeUrl,
-            source = sourceText.ifBlank { defaultSourceName },
-            publishedAtMs = NewsDateParser.parseToEpochMs(pubDateText),
-            summary = cleanSummary
-        )
-    }
-
-    private fun parseAtomEntry(el: Element, defaultSourceName: String): NewsItem? {
-        val rawTitle = childText(el, "title")
-        val linkEl = firstChildElement(el, "link")
-        val rawLink = linkEl?.getAttribute("href").orEmpty().ifBlank { childText(el, "link") }
-        val sourceText = childText(el, "source").ifBlank { defaultSourceName }
-        val dateText = childText(el, "published").ifBlank { childText(el, "updated") }
-        val rawDesc = childText(el, "summary").ifBlank { childText(el, "content") }
-
-        val cleanTitle = cleanHeadline(stripHtml(rawTitle), sourceText)
-        val safeUrl = canonicalHttpsUrl(rawLink) ?: return null
-        if (cleanTitle.isBlank()) return null
-
-        val cleanSummary = cleanSummary(stripHtml(rawDesc), cleanTitle, sourceText)
-        return NewsItem(
-            title = cleanTitle,
-            url = safeUrl,
-            source = sourceText.ifBlank { defaultSourceName },
-            publishedAtMs = NewsDateParser.parseToEpochMs(dateText),
-            summary = cleanSummary
-        )
-    }
-
-    private fun firstChildElement(parent: Element, tagName: String): Element? {
-        var n: Node? = parent.firstChild
-        while (n != null) {
-            if (n is Element && n.tagName.equals(tagName, ignoreCase = true)) return n
-            n = n.nextSibling
+        } catch (_: Throwable) {
+            null
         }
-        return null
     }
 
-    private fun childText(parent: Element, tagName: String): String {
-        val el = firstChildElement(parent, tagName) ?: return ""
-        return el.textContent.orEmpty().trim()
+    private fun readTagText(parser: XmlPullParser): String {
+        val sb = StringBuilder()
+        var depth = 1
+        while (depth > 0) {
+            when (parser.next()) {
+                XmlPullParser.END_TAG -> depth--
+                XmlPullParser.START_TAG -> depth++
+                XmlPullParser.TEXT, XmlPullParser.CDSECT -> sb.append(parser.text.orEmpty())
+                XmlPullParser.END_DOCUMENT -> break
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    private fun localTagName(name: String?): String =
+        name.orEmpty().substringAfter(':').lowercase(Locale.ROOT)
+
+    private fun parseWithJsoupFallback(xml: String, defaultSourceName: String): List<NewsItem> {
+        return runCatching {
+            val doc = Jsoup.parse(xml, "", Parser.xmlParser())
+            val out = ArrayList<NewsItem>()
+            val rssItems = doc.select("item")
+            for (el in rssItems) {
+                val titleRaw = el.selectFirst("title")?.text().orEmpty()
+                val linkRaw = el.selectFirst("link")?.text().orEmpty()
+                    .ifBlank { el.selectFirst("guid")?.text().orEmpty() }
+                val sourceRaw = el.selectFirst("source")?.text().orEmpty().ifBlank { defaultSourceName }
+                val dateRaw = el.selectFirst("pubDate")?.text().orEmpty()
+                    .ifBlank { el.selectFirst("dc|date, date")?.text().orEmpty() }
+                    .ifBlank { el.selectFirst("updated")?.text().orEmpty() }
+                val descRaw = el.selectFirst("description")?.text().orEmpty()
+                    .ifBlank { el.selectFirst("summary")?.text().orEmpty() }
+                val catRaw = el.selectFirst("category")?.text().orEmpty()
+
+                val cleanTitle = cleanHeadline(stripHtml(titleRaw), sourceRaw)
+                val safeUrl = canonicalHttpsUrl(linkRaw) ?: continue
+                if (cleanTitle.isBlank() || isGarbageHeadline(cleanTitle)) continue
+                val cleanSummary = cleanSummary(stripHtml(descRaw), cleanTitle, sourceRaw)
+                out.add(
+                    NewsItem(
+                        title = cleanTitle,
+                        url = safeUrl,
+                        source = sourceRaw,
+                        publishedAtMs = NewsDateParser.parseToEpochMs(dateRaw),
+                        summary = cleanSummary,
+                        category = inferCategory(NewsTab.GENERAL, cleanTitle, cleanSummary, catRaw)
+                    )
+                )
+            }
+            if (out.isEmpty()) {
+                for (el in doc.select("entry")) {
+                    val titleRaw = el.selectFirst("title")?.text().orEmpty()
+                    val linkEl = el.selectFirst("link")
+                    val linkRaw = linkEl?.attr("href").orEmpty().ifBlank { linkEl?.text().orEmpty() }
+                    val sourceRaw = el.selectFirst("source")?.text().orEmpty().ifBlank { defaultSourceName }
+                    val dateRaw = el.selectFirst("published")?.text().orEmpty()
+                        .ifBlank { el.selectFirst("updated")?.text().orEmpty() }
+                    val descRaw = el.selectFirst("summary")?.text().orEmpty()
+                        .ifBlank { el.selectFirst("content")?.text().orEmpty() }
+                    val catRaw = el.selectFirst("category")?.attr("term").orEmpty()
+
+                    val cleanTitle = cleanHeadline(stripHtml(titleRaw), sourceRaw)
+                    val safeUrl = canonicalHttpsUrl(linkRaw) ?: continue
+                    if (cleanTitle.isBlank() || isGarbageHeadline(cleanTitle)) continue
+                    val cleanSummary = cleanSummary(stripHtml(descRaw), cleanTitle, sourceRaw)
+                    out.add(
+                        NewsItem(
+                            title = cleanTitle,
+                            url = safeUrl,
+                            source = sourceRaw,
+                            publishedAtMs = NewsDateParser.parseToEpochMs(dateRaw),
+                            summary = cleanSummary,
+                            category = inferCategory(NewsTab.GENERAL, cleanTitle, cleanSummary, catRaw)
+                        )
+                    )
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
     }
 
     internal fun stripHtml(value: String): String {
         if (value.isBlank()) return ""
-        var clean = value
-            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
-            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
-            .replace(Regex("""(?i)<br\s*/?>|</p>|</div>|</li>"""), " ")
-            .replace(Regex("<[^>]*>"), " ")
-            .replace("&amp;", "&")
-            .replace("&quot;", "\"")
-            .replace("&#x27;", "'")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&nbsp;", " ")
-        clean = clean.replace(Regex("&#(\\d+);")) { match ->
-            match.groupValues[1].toIntOrNull()?.takeIf { it in 1..65535 }?.toChar()?.toString() ?: match.value
+        val parsed = runCatching {
+            val docText = Jsoup.parse(value).text()
+            Parser.unescapeEntities(docText, false)
+        }.getOrElse { value }
+        return parsed
+            .replace('\u00A0', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    internal fun isGarbageHeadline(title: String): Boolean {
+        val clean = title.trim()
+        if (clean.length < 12) return true
+        if (clean.startsWith("#") || clean.contains("###")) return true
+        val lower = clean.lowercase(trLocale)
+        if (lower in garbageExact) return true
+        if (lower.startsWith("duyurudetay") || lower.startsWith("kurumsal kimlik")) return true
+        val alphaNumCount = clean.count { it.isLetterOrDigit() }
+        val nonWsCount = clean.count { !it.isWhitespace() }
+        if (nonWsCount == 0 || alphaNumCount * 2 < nonWsCount) return true
+        return false
+    }
+
+    internal fun inferCategory(
+        tab: NewsTab,
+        title: String,
+        summary: String = "",
+        rawCategory: String = ""
+    ): String {
+        if (tab == NewsTab.SPORTS) {
+            val hay = "$title $summary $rawCategory".lowercase(trLocale)
+            return if ("süper lig" in hay || "super lig" in hay || "futbol" in hay || "gol" in hay || "maç" in hay || "derbi" in hay) {
+                "Futbol"
+            } else {
+                "Spor"
+            }
         }
-        clean = clean.replace(Regex("&#x([0-9a-fA-F]+);")) { match ->
-            match.groupValues[1].toIntOrNull(16)?.takeIf { it in 1..65535 }?.toChar()?.toString() ?: match.value
-        }
-        return clean.replace(Regex("\\s+"), " ").trim()
+        val hay = "$title $summary $rawCategory".lowercase(trLocale)
+        if (tab == NewsTab.CAREER || kpssKeywords.any { it in hay }) return "KPSS & Kamu"
+        if (economyKeywords.any { it in hay }) return "Ekonomi"
+        return "Gündem"
+    }
+
+    internal fun isCareerRelevant(item: NewsItem): Boolean {
+        val hay = "${item.title} ${item.summary} ${item.category}".lowercase(trLocale)
+        return kpssKeywords.any { it in hay }
+    }
+
+    internal fun isWithinDays(
+        publishedAtMs: Long?,
+        nowMs: Long = System.currentTimeMillis(),
+        maxDays: Int = 30
+    ): Boolean {
+        if (publishedAtMs == null || publishedAtMs <= 0L) return true
+        val maxAgeMs = maxDays.toLong() * 24L * 60L * 60L * 1000L
+        val age = nowMs - publishedAtMs
+        return age <= maxAgeMs
     }
 
     private fun cleanHeadline(title: String, source: String): String {
@@ -281,10 +534,15 @@ object NewsFeedParser {
 
     internal fun canonicalHttpsUrl(raw: String): String? {
         val trimmed = raw.trim()
-        if (!trimmed.startsWith("https://", ignoreCase = true)) return null
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        if (trimmed.isBlank()) return null
+        val upgraded = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+            else -> return null
+        }
+        val uri = runCatching { URI(upgraded) }.getOrNull() ?: return null
         if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return null
-        return trimmed.substringBefore("#")
+        return upgraded.substringBefore("#")
     }
 
     internal fun normalizedTitleKey(title: String): String {
@@ -323,6 +581,7 @@ object NewsFeedParser {
         val output = ArrayList<NewsItem>(sorted.size)
 
         for (item in sorted) {
+            if (isGarbageHeadline(item.title)) continue
             val urlKey = normalizedUrlKey(item.url)
             val titleKey = normalizedTitleKey(item.title)
             if (urlKey.isBlank() || titleKey.isBlank()) continue
@@ -333,10 +592,12 @@ object NewsFeedParser {
                 val existing = output[existingIdx]
                 val betterSummary = existing.summary.isBlank() && item.summary.isNotBlank()
                 val betterDate = existing.publishedAtMs == null && item.publishedAtMs != null
-                if (betterDate || betterSummary) {
+                val betterCat = existing.category.isBlank() && item.category.isNotBlank()
+                if (betterDate || betterSummary || betterCat) {
                     output[existingIdx] = existing.copy(
                         publishedAtMs = existing.publishedAtMs ?: item.publishedAtMs,
-                        summary = existing.summary.ifBlank { item.summary }
+                        summary = existing.summary.ifBlank { item.summary },
+                        category = existing.category.ifBlank { item.category }
                     )
                 }
                 continue
@@ -409,6 +670,7 @@ class NewsCacheStore(
                     .put("source", item.source)
                     .put("publishedAtMs", item.publishedAtMs ?: JSONObject.NULL)
                     .put("summary", item.summary)
+                    .put("category", item.category)
             )
         }
         return arr.toString()
@@ -420,19 +682,24 @@ class NewsCacheStore(
         val out = ArrayList<NewsItem>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val title = o.optString("title").trim()
+            val title = NewsFeedParser.stripHtml(o.optString("title"))
             val url = NewsFeedParser.canonicalHttpsUrl(o.optString("url")) ?: continue
-            if (title.isBlank()) continue
+            if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title)) continue
             val ts = if (o.has("publishedAtMs") && !o.isNull("publishedAtMs")) {
                 o.optLong("publishedAtMs", 0L).takeIf { it > 0L }
             } else null
+            val summary = NewsFeedParser.stripHtml(o.optString("summary", ""))
+            val source = o.optString("source", "--")
+            val category = o.optString("category", "")
+                .ifBlank { NewsFeedParser.inferCategory(NewsTab.GENERAL, title, summary) }
             out.add(
                 NewsItem(
                     title = title,
                     url = url,
-                    source = o.optString("source", "--"),
+                    source = source,
                     publishedAtMs = ts,
-                    summary = o.optString("summary", "")
+                    summary = summary,
+                    category = category
                 )
             )
         }
@@ -441,7 +708,21 @@ class NewsCacheStore(
 }
 
 object NewsEngine {
+    const val CAREER_NEWS_MAX_AGE_DAYS = 30
+
     val generalSources = listOf(
+        NewsFeedSource(
+            id = "trt_gundem",
+            name = "TRT Haber",
+            url = "https://www.trthaber.com/sondakika.rss",
+            tab = NewsTab.GENERAL
+        ),
+        NewsFeedSource(
+            id = "ntv_turkiye",
+            name = "NTV",
+            url = "https://www.ntv.com.tr/turkiye.rss",
+            tab = NewsTab.GENERAL
+        ),
         NewsFeedSource(
             id = "bbc_tr",
             name = "BBC Türkçe",
@@ -449,46 +730,56 @@ object NewsEngine {
             tab = NewsTab.GENERAL
         ),
         NewsFeedSource(
-            id = "gnews_tr_top",
-            name = "Google Haberler · Türkiye",
-            url = "https://news.google.com/rss?hl=tr&gl=TR&ceid=TR:tr",
-            tab = NewsTab.GENERAL
-        ),
-        NewsFeedSource(
-            id = "gnews_tr_gundem",
-            name = "Google Haberler · Gündem",
-            url = "https://news.google.com/rss/search?q=T%C3%BCrkiye+g%C3%BCndem&hl=tr&gl=TR&ceid=TR:tr",
+            id = "aa_guncel",
+            name = "Anadolu Ajansı",
+            url = "https://www.aa.com.tr/tr/rss/default?cat=guncel",
             tab = NewsTab.GENERAL
         )
     )
 
     val careerSources = listOf(
         NewsFeedSource(
-            id = "gnews_kpss",
-            name = "Google Haberler · KPSS & Memur",
-            url = "https://news.google.com/rss/search?q=KPSS+OR+memur+al%C4%B1m%C4%B1&hl=tr&gl=TR&ceid=TR:tr",
+            id = "trt_career",
+            name = "TRT Haber · Kamu & İstihdam",
+            url = "https://www.trthaber.com/sondakika.rss",
             tab = NewsTab.CAREER
         ),
         NewsFeedSource(
-            id = "gnews_kamu_iskur",
-            name = "Google Haberler · Kamu & İŞKUR",
-            url = "https://news.google.com/rss/search?q=kamu+personel+al%C4%B1m%C4%B1+OR+%C4%B0%C5%9EKUR&hl=tr&gl=TR&ceid=TR:tr",
+            id = "aa_career",
+            name = "AA · Kamu & KPSS",
+            url = "https://www.aa.com.tr/tr/rss/default?cat=guncel",
             tab = NewsTab.CAREER
         ),
         NewsFeedSource(
-            id = "gnews_belediye_staj_kura",
-            name = "Google Haberler · Belediye, Staj & Kura",
-            url = "https://news.google.com/rss/search?q=belediye+personel+al%C4%B1m%C4%B1+OR+staj+program%C4%B1+OR+kura&hl=tr&gl=TR&ceid=TR:tr",
+            id = "ntv_career",
+            name = "NTV · Türkiye & İstihdam",
+            url = "https://www.ntv.com.tr/turkiye.rss",
             tab = NewsTab.CAREER
         )
     )
 
+    val sportsSources = listOf(
+        NewsFeedSource(
+            id = "trt_spor",
+            name = "TRT Haber · Spor",
+            url = "https://www.trthaber.com/spor_articles.rss",
+            tab = NewsTab.SPORTS
+        ),
+        NewsFeedSource(
+            id = "aa_spor",
+            name = "Anadolu Ajansı · Spor",
+            url = "https://www.aa.com.tr/tr/rss/default?cat=spor",
+            tab = NewsTab.SPORTS
+        )
+    )
+
     private val inFlightTabs = ConcurrentHashMap<NewsTab, Boolean>()
-    private val fetchExecutor = Executors.newFixedThreadPool(3)
+    private val fetchExecutor = Executors.newFixedThreadPool(4)
 
     fun sourcesFor(tab: NewsTab): List<NewsFeedSource> = when (tab) {
         NewsTab.GENERAL -> generalSources
         NewsTab.CAREER -> careerSources
+        NewsTab.SPORTS -> sportsSources
     }
 
     fun readCached(context: Context, tab: NewsTab): NewsLoadResult {
@@ -654,9 +945,18 @@ object NewsEngine {
                 }
                 val body = conn.inputStream.use { Net.readLimitedText(it) }
                 val parsed = NewsFeedParser.parseFeedXml(body, source.name)
-                val filtered = if (source.tab == NewsTab.CAREER) {
-                    parsed.filterNot(::isDirectJobPosting)
-                } else parsed
+                val now = System.currentTimeMillis()
+                val filtered = when (source.tab) {
+                    NewsTab.CAREER -> parsed
+                        .filterNot(::isDirectJobPosting)
+                        .filter { NewsFeedParser.isCareerRelevant(it) }
+                        .filter { NewsFeedParser.isWithinDays(it.publishedAtMs, now, CAREER_NEWS_MAX_AGE_DAYS) }
+                        .map { it.copy(category = "KPSS & Kamu") }
+                    NewsTab.SPORTS -> parsed.map {
+                        it.copy(category = NewsFeedParser.inferCategory(NewsTab.SPORTS, it.title, it.summary))
+                    }
+                    NewsTab.GENERAL -> parsed
+                }
 
                 cache.saveConditionalHeaders(
                     source.id,
@@ -692,38 +992,147 @@ object NewsEngine {
         return CareerContentClassifier.classify(item.title, item.summary, item.url).isJobListing
     }
 
-    private fun mergeCareerLocalAnnouncements(
+    internal fun mergeCareerLocalAnnouncements(
         prefs: SharedPreferences,
         tab: NewsTab,
-        base: List<NewsItem>
+        base: List<NewsItem>,
+        nowMs: Long = System.currentTimeMillis()
     ): List<NewsItem> {
         if (tab != NewsTab.CAREER) return base
-        val merged = ArrayList(base)
+        val merged = ArrayList<NewsItem>(base.filter {
+            NewsFeedParser.isWithinDays(it.publishedAtMs, nowMs, CAREER_NEWS_MAX_AGE_DAYS) &&
+                !NewsFeedParser.isGarbageHeadline(it.title)
+        })
         for (prefKey in listOf("career_news_items", "career_monitor_results")) {
             val raw = prefs.getString(prefKey, "[]").orEmpty()
             val arr = runCatching { JSONArray(raw) }.getOrNull() ?: continue
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val title = obj.optString("title").trim()
+                val title = NewsFeedParser.stripHtml(obj.optString("title"))
                 val url = NewsFeedParser.canonicalHttpsUrl(obj.optString("url")) ?: continue
-                val snippet = obj.optString("snippet").trim()
-                if (title.isBlank()) continue
+                val snippet = NewsFeedParser.stripHtml(obj.optString("snippet"))
+                if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title)) continue
                 val classification = CareerContentClassifier.classify(title, snippet, url)
                 if (classification.isJobListing) continue
-                val ts = obj.optLong("lastSeenAt", 0L)
-                    .takeIf { it > 0L }
+
+                val embeddedTs = NewsDateParser.extractEmbeddedDateMs("$title $snippet")
+                val publishedObjTs = obj.optLong("publishedAtMs", 0L).takeIf { it > 0L }
+                    ?: NewsDateParser.parseToEpochMs(obj.optString("publishedAt"))
+                val seenTs = obj.optLong("lastSeenAt", 0L).takeIf { it > 0L }
                     ?: obj.optLong("createdAt", 0L).takeIf { it > 0L }
+                val effectiveTs = publishedObjTs ?: embeddedTs ?: seenTs
+
+                if (!NewsFeedParser.isWithinDays(effectiveTs, nowMs, CAREER_NEWS_MAX_AGE_DAYS)) continue
+
                 merged.add(
                     NewsItem(
                         title = title,
                         url = url,
                         source = obj.optString("source").ifBlank { classification.label },
-                        publishedAtMs = ts,
-                        summary = snippet.take(200)
+                        publishedAtMs = effectiveTs,
+                        summary = snippet.take(200),
+                        category = "KPSS & Kamu"
                     )
                 )
             }
         }
         return merged
+    }
+}
+
+object NewsSyncScheduler {
+    private const val UNIQUE_WORK = "aries_news_sync_6h"
+    internal const val CHANNEL_ID = "aries_news_kpss_updates"
+    private const val SEEN_KPSS_KEY = "aries_news_seen_kpss_v1"
+
+    fun schedule(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+        val request = PeriodicWorkRequestBuilder<NewsSyncWorker>(6, TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            UNIQUE_WORK,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
+    }
+
+    internal fun notifyNewKpssNews(context: Context, items: List<NewsItem>) {
+        if (items.isEmpty()) return
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences("j", Context.MODE_PRIVATE)
+        val kpssItems = items.filter {
+            val hay = "${it.title} ${it.summary}".lowercase(Locale("tr", "TR"))
+            "kpss" in hay || "ösym" in hay || "osym" in hay || "tercih" in hay || "atama" in hay
+        }
+        if (kpssItems.isEmpty()) return
+
+        val prev = prefs.getStringSet(SEEN_KPSS_KEY, emptySet()).orEmpty()
+        val firstSeed = prev.isEmpty()
+        val fresh = kpssItems.filter { it.url !in prev }
+        val nextSet = (prev + kpssItems.map { it.url }).toList().takeLast(120).toSet()
+        prefs.edit().putStringSet(SEEN_KPSS_KEY, nextSet).apply()
+
+        if (firstSeed || fresh.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "KPSS ve Kariyer Haberleri",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                )
+            )
+        }
+        val first = fresh.first()
+        val pi = PendingIntent.getActivity(
+            app,
+            7201,
+            Intent(app, NewsActivity::class.java).apply {
+                putExtra(NewsActivity.EXTRA_NEWS_TAB, NewsTab.CAREER.index)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(app, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(app)
+        }
+        val title = if (fresh.size == 1) "Yeni KPSS / ÖSYM duyurusu" else "${fresh.size} yeni KPSS haberi"
+        val notification = builder
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(first.title)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(7201, notification)
+    }
+}
+
+class NewsSyncWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        return try {
+            NewsEngine.fetchTab(applicationContext, NewsTab.GENERAL, force = true)
+            val career = NewsEngine.fetchTab(applicationContext, NewsTab.CAREER, force = true)
+            NewsSyncScheduler.notifyNewKpssNews(applicationContext, career.items)
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
+        }
     }
 }

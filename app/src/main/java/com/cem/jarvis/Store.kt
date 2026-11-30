@@ -155,6 +155,44 @@ class Store(ctx: Context) {
         put("watch", list.joinToString(","))
     }
 
+    fun bistWatch(): List<String> {
+        val raw = prefs.getString("bist_watch", null)
+        if (raw == null) return FinanceData.DEFAULT_BIST_SYMBOLS
+        return raw.split(",").map { it.trim().uppercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }
+    }
+
+    fun addBistWatch(rawSym: String): String {
+        val sym = FinanceData.normalizeBistSymbol(rawSym)
+        if (sym.isBlank()) return ""
+        val list = bistWatch().toMutableList()
+        if (!list.contains(sym)) list.add(sym)
+        put("bist_watch", list.joinToString(","))
+        return sym
+    }
+
+    fun removeBistWatch(sym: String) {
+        val norm = FinanceData.normalizeBistSymbol(sym)
+        val remaining = bistWatch().filterNot { it.equals(norm, ignoreCase = true) || it.equals(sym, ignoreCase = true) }
+        put("bist_watch", remaining.joinToString(","))
+    }
+
+    fun bistFavorites(): Set<String> =
+        prefs.getStringSet("bist_favs", emptySet()).orEmpty()
+
+    fun toggleBistFavorite(sym: String): Boolean {
+        val norm = FinanceData.normalizeBistSymbol(sym).ifBlank { sym.uppercase(java.util.Locale.ROOT) }
+        val next = bistFavorites().toMutableSet()
+        val added = if (next.contains(norm)) {
+            next.remove(norm)
+            false
+        } else {
+            next.add(norm)
+            true
+        }
+        prefs.edit().putStringSet("bist_favs", next).apply()
+        return added
+    }
+
     fun exportJson(): String = JSONObject()
         .put("facts", facts())
         .put("tasks", tasks())
@@ -185,10 +223,17 @@ class Store(ctx: Context) {
         val e = prefs.edit()
         for (k in listOf(
             "convs", "cur", "facts", "tasks", "watch", "hist", "app_files",
-            "finance_alerts", "finance_market_snapshot_v1", "order"
+            "finance_alerts", "finance_market_snapshot_v1", "order",
+            "bist_watch", "bist_favs"
         )) e.remove(k)
         for (k in prefs.all.keys) {
-            if (k.startsWith("finance_quote_cache_v1_") || k.startsWith("career_")) {
+            if (k.startsWith("finance_quote_cache_v1_") ||
+                k.startsWith("bist_") ||
+                k.startsWith("career_") ||
+                k.startsWith("kpss_") ||
+                k.startsWith("aries_news_") ||
+                k.startsWith("aries_football_")
+            ) {
                 e.remove(k)
             }
         }
