@@ -261,7 +261,7 @@ object Net {
             connection.setRequestProperty("User-Agent", ARIES_SOURCE_USER_AGENT)
             for ((k, v) in activeHeaders) connection.setRequestProperty(k, v)
             val code = connection.responseCode
-            if (code in 300..399) {
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 val location = connection.getHeaderField("Location").orEmpty()
                 connection.disconnect()
                 if (location.isBlank()) throw IOException("Yönlendirme adresi boş.")
@@ -595,6 +595,81 @@ object Net {
             " (%+.2f%%)".format(Locale.US, it)
         } ?: " (değişim bilgisi yok)"
         return "%s: %.2f%s".format(Locale.US, quote.symbol, quote.current, change)
+    }
+}
+
+object ConditionalHttpCache {
+    const val AUTO_REFRESH_STALE_MS: Long = 3L * 60L * 60_000L
+
+    data class FetchResult(
+        val code: Int,
+        val body: String,
+        val fromConditionalCache: Boolean,
+        val fetchedAtMs: Long
+    )
+
+    fun isStaleOrMissing(updatedAtMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
+        updatedAtMs <= 0L || (nowMs - updatedAtMs) >= AUTO_REFRESH_STALE_MS
+
+    fun formatUpdatedClock(updatedAtMs: Long): String {
+        if (updatedAtMs <= 0L) return "--:--"
+        return java.text.SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(java.util.Date(updatedAtMs))
+    }
+
+    fun getWithConditionalHeaders(
+        context: android.content.Context?,
+        cacheKey: String,
+        url: String,
+        connectTimeoutMs: Int = 8000,
+        readTimeoutMs: Int = 12000,
+        extraHeaders: Map<String, String> = emptyMap(),
+        charset: java.nio.charset.Charset = Charsets.UTF_8
+    ): FetchResult {
+        val prefs = context?.applicationContext?.getSharedPreferences("j", android.content.Context.MODE_PRIVATE)
+        val safeKey = "http_cond_" + cacheKey.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(80)
+        val prevEtag = prefs?.getString("${safeKey}_etag", "")?.trim().orEmpty()
+        val prevLastModified = prefs?.getString("${safeKey}_lm", "")?.trim().orEmpty()
+        val prevBody = prefs?.getString("${safeKey}_body", "").orEmpty()
+
+        val headers = LinkedHashMap<String, String>(extraHeaders)
+        if (prevBody.isNotBlank()) {
+            if (prevEtag.isNotBlank()) headers.putIfAbsent("If-None-Match", prevEtag)
+            if (prevLastModified.isNotBlank()) headers.putIfAbsent("If-Modified-Since", prevLastModified)
+        }
+
+        val connection = Net.openSafeHttpsConnection(
+            initialUrl = url,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
+            extraHeaders = headers
+        )
+        return try {
+            val code = connection.responseCode
+            val nowMs = System.currentTimeMillis()
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED && prevBody.isNotBlank()) {
+                prefs?.edit()?.putLong("${safeKey}_ts", nowMs)?.apply()
+                FetchResult(304, prevBody, fromConditionalCache = true, fetchedAtMs = nowMs)
+            } else if (code in 200..299) {
+                val bytes = connection.inputStream.use { Net.readLimitedBytes(it) }
+                val body = String(bytes, charset)
+                val newEtag = connection.getHeaderField("ETag")?.trim().orEmpty()
+                val newLm = connection.getHeaderField("Last-Modified")?.trim().orEmpty()
+                if (prefs != null && body.isNotBlank() && body.length <= 180_000) {
+                    prefs.edit()
+                        .putString("${safeKey}_etag", newEtag)
+                        .putString("${safeKey}_lm", newLm)
+                        .putString("${safeKey}_body", body)
+                        .putLong("${safeKey}_ts", nowMs)
+                        .apply()
+                }
+                FetchResult(code, body, fromConditionalCache = false, fetchedAtMs = nowMs)
+            } else {
+                runCatching { connection.errorStream?.close() }
+                FetchResult(code, "", fromConditionalCache = false, fetchedAtMs = nowMs)
+            }
+        } finally {
+            connection.disconnect()
+        }
     }
 }
 

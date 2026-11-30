@@ -232,6 +232,93 @@ class NewsEngineTest {
         )
     }
 
+    @Test
+    fun strictKpssKamuMatching_rejectsUnrelatedPoliticalNews_andRequiresWholeWordsInLead() {
+        assertFalse(
+            NewsFeedParser.matchesStrictKpssKamu(
+                "İspanya Başbakanı Sanchez istifa kararı aldı",
+                "Parlamentoda genel sekreter ve ticaret bakanı açıklamaları takip ediliyor."
+            )
+        )
+        assertFalse(
+            NewsFeedParser.matchesStrictKpssKamu(
+                "Ticaret Bakanı yeni dış ticaret verilerini paylaştı",
+                "Büyüme ve istihdam beklentilerine değinildi."
+            )
+        )
+        assertFalse(
+            NewsFeedParser.matchesStrictKpssKamu(
+                "Ekonomi toplantısı değerlendirmesi",
+                "Toplantı tamamlandı. İkinci cümlede KPSS ve memur konusu geçti."
+            )
+        )
+        assertTrue(
+            NewsFeedParser.matchesStrictKpssKamu(
+                "2026 KPSS tercih sonuçları ÖSYM tarafından açıklandı",
+                "Adaylar sonuçları sistemden görebilir."
+            )
+        )
+        assertTrue(
+            NewsFeedParser.matchesStrictKpssKamu(
+                "Yeni personel planlaması açıklandı",
+                "Kamu personel alımı ve sözleşmeli personel atama takvimi yayımlandı."
+            )
+        )
+    }
+
+    @Test
+    fun staticPagesAndTables_areRejected_andSportsContentIsolatedFromGeneralAndCareer() {
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Personel Durumu", "Kurum tablosu"))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("İşgücü İstemi Detayı", ""))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Kariyer ve Staj", ""))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Sıkça Sorulan Sorular", ""))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Duyurular", ""))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Hakkımızda", ""))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Mevzuat", ""))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("İletişim", ""))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Kadro | Ünvan | Sayı", "Detay"))
+        assertTrue(NewsFeedParser.isStaticInstitutionOrTable("Normal Başlık", "--- | ---"))
+        assertFalse(NewsFeedParser.isStaticInstitutionOrTable("ÖSYM KPSS tercih duyurusu yayımlandı", "Başvurular başladı."))
+
+        assertTrue(NewsFeedParser.isSportsContent("Süper Lig derbisinde hakem kararları", ""))
+        assertTrue(NewsFeedParser.isSportsContent("UEFA Şampiyonlar Ligi maç özeti", ""))
+        assertFalse(NewsFeedParser.isSportsContent("2026 KPSS tercih kılavuzu açıklandı", ""))
+    }
+
+    @Test
+    fun mergeCareerLocalAnnouncements_dropsUndatedEntriesWithoutScanTimeFallback() {
+        val prefs = InMemoryPrefs()
+        val now = 1_800_000_000_000L
+        val rawArr = """
+            [
+              {
+                "title": "Tarihi olmayan KPSS duyurusu",
+                "url": "https://www.osym.gov.tr/undated-test",
+                "snippet": "ÖSYM duyuru özeti.",
+                "seenTs": $now
+              },
+              {
+                "title": "Personel Durumu",
+                "url": "https://www.dsi.gov.tr/personel-durumu",
+                "snippet": "Birim | Adet | ---",
+                "publishedAtMs": $now
+              },
+              {
+                "title": "2026 KPSS Atama ve Sözleşmeli Personel Duyurusu",
+                "url": "https://www.osym.gov.tr/dated-kpss-test",
+                "snippet": "24.11.2026 tarihli KPSS tercih takvimi açıklandı.",
+                "publishedAtMs": ${now - 60_000L}
+              }
+            ]
+        """.trimIndent()
+        prefs.edit().putString("career_news_items", rawArr).apply()
+
+        val merged = NewsEngine.mergeCareerLocalAnnouncements(prefs, NewsTab.CAREER, emptyList(), now)
+        assertEquals(1, merged.size)
+        assertEquals("https://www.osym.gov.tr/dated-kpss-test", merged.first().url)
+        assertEquals("KPSS & Kamu", merged.first().category)
+    }
+
     private class InMemoryPrefs(
         private val map: MutableMap<String, Any?> = mutableMapOf()
     ) : SharedPreferences {

@@ -1305,11 +1305,20 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                     val chosen = if (which in teams.indices) teams[which] else ""
                     FootballPreferences.setFavoriteTeam(store.prefs, chosen)
                     FootballMatchScheduler.scheduleIfSelected(this)
+                    if (chosen.isNotBlank()) {
+                        val appCtx = applicationContext
+                        ioExecutor.execute {
+                            val res = FootballScheduleRepository.fetchSchedule(appCtx, force = true)
+                            if (res.ok && res.matches.isNotEmpty()) {
+                                FootballMatchScheduler.notifyIfMatchToday(appCtx, chosen, res.matches)
+                            }
+                        }
+                    }
                     updateTeamSubtitle(chosen)
                     dlg.dismiss()
                     Toast.makeText(
                         this,
-                        if (chosen.isBlank()) "Takım seçimi kaldırıldı." else "$chosen seçildi. Maç günlerinde bildirim kontrol edilecek.",
+                        if (chosen.isBlank()) "Takım seçimi kaldırıldı." else "$chosen seçildi. Fikstür güncelleniyor.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }

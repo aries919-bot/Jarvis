@@ -362,4 +362,45 @@ class FinanceDataTest {
         assertEquals("XU100.IS", FinanceData.normalizeBistSymbol("xu100"))
         assertEquals("THYAO.IS", FinanceData.normalizeBistSymbol("BIST:thyao"))
     }
+
+    @Test
+    fun parseYahooChart_prefersYesterdayDailyCloseOverOneMonthChartPreviousClose() {
+        // SENTETİK ÖRNEK: 1 aylık seride chartPreviousClose (1 ay önceki = 250.0) yerine dünkü kapanış (295.0) kullanılmalı
+        val json = """
+            {
+              "chart": {
+                "result": [
+                  {
+                    "meta": {
+                      "currency": "TRY",
+                      "symbol": "THYAO.IS",
+                      "shortName": "THY",
+                      "regularMarketPrice": 297.95,
+                      "chartPreviousClose": 250.00,
+                      "regularMarketTime": 1795957200
+                    },
+                    "timestamp": [1793365200, 1795870800, 1795957200],
+                    "indicators": {
+                      "quote": [
+                        { "close": [250.0, 295.0, 297.95] }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val bist = FinanceData.parseYahooChart("THYAO.IS", json)
+        assertEquals(295.0, bist.quote.previousClose!!, 0.001)
+        assertEquals(2.95, bist.quote.change!!, 0.001)
+        assertEquals(1.0, bist.quote.changePercent!!, 0.01)
+
+        val serialized = FinanceData.serializeBistMapToJson(mapOf("THYAO.IS" to bist))
+        val restored = FinanceData.parseBistMapFromJson(serialized)
+        assertEquals(1, restored.size)
+        assertEquals(297.95, restored["THYAO.IS"]!!.quote.current, 0.001)
+        assertEquals(1.0, restored["THYAO.IS"]!!.quote.changePercent!!, 0.01)
+        assertEquals(3, restored["THYAO.IS"]!!.series1M.size)
+    }
 }

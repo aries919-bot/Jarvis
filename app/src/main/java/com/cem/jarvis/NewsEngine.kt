@@ -212,21 +212,57 @@ object NewsFeedParser {
         "duyurudetay", "duyuru detay", "kurumsal kimlik", "tüm duyurular",
         "tum duyurular", "detay", "devamı", "devamını oku", "ana sayfa",
         "anasayfa", "iletişim", "iletisim", "hakkımızda", "hakkimizda",
-        "mevzuat", "kvkk", "çerez politikası", "sss", "menü", "menu", "tümü"
+        "mevzuat", "kvkk", "çerez politikası", "sss", "menü", "menu", "tümü",
+        "duyurular", "sıkça sorulan sorular", "sikca sorulan sorular",
+        "personel durumu", "işgücü istemi detayı", "isgucu istemi detayi",
+        "kariyer ve staj"
     )
 
-    private val kpssKeywords = listOf(
-        "kpss", "ösym", "osym", "tercih", "atama", "kontenjan", "puan",
-        "memur", "kamu personel", "işkur", "iskur", "kadro", "sözleşmeli",
-        "sozlesmeli", "belediye", "staj", "kura", "kariyer", "istihdam",
-        "alım ilanı", "alimi", "sınav takvimi", "sinav takvimi", "tyt", "ayt", "ales", "dgs"
+    private val staticPagePhrases = listOf(
+        "personel durumu", "isgucu istemi detayi", "kariyer ve staj",
+        "sikca sorulan sorular", "sikca sorulan", "hakkimizda",
+        "kurumsal kimlik", "duyurudetay", "cerez politikasi",
+        "gizlilik politikasi", "kullanim kosullari", "kvkk aydinlatma"
     )
 
-    private val economyKeywords = listOf(
-        "ekonomi", "borsa", "bist", "dolar", "euro", "sterlin", "altın", "altin",
-        "tcmb", "merkez bankası", "faiz", "enflasyon", "piyasa", "hisse", "ihracat",
-        "ithalat", "bütçe", "butce", "vergi", "asgari ücret", "asgari ucret", "sgk", "emekli"
+    private val staticExactOrStandalone = setOf(
+        "duyurular", "iletisim", "mevzuat", "hakkimizda", "sss",
+        "personel durumu", "isgucu istemi detayi", "kariyer ve staj",
+        "sikca sorulan sorular"
     )
+
+    private val strictKpssRegexes: List<Regex> = listOf(
+        "kpss", "osym", "dmp", "memur", "memurlar", "memuru", "memurluga",
+        "kamu personeli", "kamu personel", "kamu personel alimi",
+        "personel alimi", "memur alimi", "isci alimi", "surekli isci alimi",
+        "sozlesmeli personel", "sozlesmeli alim", "iskur",
+        "atama", "atamalar", "atamasi", "atamalari", "atama karari",
+        "tercih kilavuzu", "kpss tercih", "kpss puan", "merkezi yerlestirme",
+        "osym takvimi", "sinav takvimi"
+    ).map { term ->
+        Regex("(?<![a-z0-9])${Regex.escape(term)}(?![a-z0-9])")
+    }
+
+    private val sportsStrictRegexes: List<Regex> = listOf(
+        "futbol", "super lig", "sampiyonlar ligi", "avrupa ligi", "konferans ligi",
+        "ziraat turkiye kupasi", "turkiye kupasi", "galatasaray", "fenerbahce",
+        "besiktas", "trabzonspor", "basaksehir", "samsunspor", "eyupspor",
+        "goztepe", "konyaspor", "antalyaspor", "kayserispor", "kasimpasa",
+        "teknik direktor", "hakem", "kirmizi kart", "sari kart", "penalti",
+        "ofsayt", "mac sonucu", "mac ozeti", "maci kazandi", "derbi",
+        "basketbol", "voleybol", "hentbol", "tenis", "formula 1",
+        "olimpiyat", "milli takim", "a milli", "puan durumu", "fikstur", "spor"
+    ).map { term ->
+        Regex("(?<![a-z0-9])${Regex.escape(term)}(?![a-z0-9])")
+    }
+
+    private val economyRegexes: List<Regex> = listOf(
+        "ekonomi", "borsa", "bist", "dolar", "euro", "sterlin", "altin",
+        "tcmb", "merkez bankasi", "faiz", "enflasyon", "piyasa", "hisse", "ihracat",
+        "ithalat", "butce", "vergi", "asgari ucret", "sgk", "emekli"
+    ).map { term ->
+        Regex("(?<![a-z0-9])${Regex.escape(term)}(?![a-z0-9])")
+    }
 
     fun parseFeedXml(xml: String, defaultSourceName: String): List<NewsItem> {
         val trimmed = xml.trim().removePrefix("\uFEFF")
@@ -456,17 +492,71 @@ object NewsFeedParser {
             .trim()
     }
 
+    internal fun normalizeForMatch(value: String): String = value
+        .replace('İ', 'i')
+        .replace('I', 'ı')
+        .lowercase(trLocale)
+        .replace('ı', 'i')
+        .replace('ş', 's')
+        .replace('ğ', 'g')
+        .replace('ü', 'u')
+        .replace('ö', 'o')
+        .replace('ç', 'c')
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    internal fun firstSentence(text: String): String {
+        val clean = text.trim()
+        if (clean.isBlank()) return ""
+        return clean.split(Regex("(?<=[.!?])\\s+|\\n+"), limit = 2)
+            .firstOrNull()
+            .orEmpty()
+            .trim()
+    }
+
+    internal fun isStaticInstitutionOrTable(title: String, summary: String = ""): Boolean {
+        val cleanTitle = title.trim()
+        val cleanSummary = summary.trim()
+        if ('|' in cleanTitle || '|' in cleanSummary) return true
+        if ("---" in cleanTitle || "---" in cleanSummary) return true
+
+        val normTitle = normalizeForMatch(cleanTitle)
+        if (normTitle in staticExactOrStandalone) return true
+        val normTitleAndFirst = normalizeForMatch("$cleanTitle ${firstSentence(cleanSummary)}")
+        if (staticPagePhrases.any { it in normTitleAndFirst }) return true
+        if (normTitle.endsWith(" duyurular") || normTitle.endsWith(" iletisim") || normTitle.endsWith(" mevzuat")) {
+            return true
+        }
+        return false
+    }
+
     internal fun isGarbageHeadline(title: String): Boolean {
         val clean = title.trim()
         if (clean.length < 12) return true
         if (clean.startsWith("#") || clean.contains("###")) return true
+        if ('|' in clean || "---" in clean) return true
         val lower = clean.lowercase(trLocale)
         if (lower in garbageExact) return true
+        val norm = normalizeForMatch(clean)
+        if (norm in staticExactOrStandalone) return true
+        if (staticPagePhrases.any { it in norm }) return true
         if (lower.startsWith("duyurudetay") || lower.startsWith("kurumsal kimlik")) return true
         val alphaNumCount = clean.count { it.isLetterOrDigit() }
         val nonWsCount = clean.count { !it.isWhitespace() }
         if (nonWsCount == 0 || alphaNumCount * 2 < nonWsCount) return true
         return false
+    }
+
+    internal fun isSportsContent(title: String, summary: String = "", rawCategory: String = ""): Boolean {
+        val leadNorm = normalizeForMatch("$title ${firstSentence(summary)} $rawCategory")
+        if (leadNorm.isBlank()) return false
+        return sportsStrictRegexes.any { it.containsMatchIn(leadNorm) }
+    }
+
+    internal fun matchesStrictKpssKamu(title: String, summary: String = ""): Boolean {
+        val leadNorm = normalizeForMatch("$title ${firstSentence(summary)}")
+        if (leadNorm.isBlank()) return false
+        return strictKpssRegexes.any { it.containsMatchIn(leadNorm) }
     }
 
     internal fun inferCategory(
@@ -475,23 +565,26 @@ object NewsFeedParser {
         summary: String = "",
         rawCategory: String = ""
     ): String {
-        if (tab == NewsTab.SPORTS) {
-            val hay = "$title $summary $rawCategory".lowercase(trLocale)
-            return if ("süper lig" in hay || "super lig" in hay || "futbol" in hay || "gol" in hay || "maç" in hay || "derbi" in hay) {
+        if (tab == NewsTab.SPORTS || isSportsContent(title, summary, rawCategory)) {
+            val hay = normalizeForMatch("$title $summary $rawCategory")
+            return if ("super lig" in hay || "futbol" in hay || "gol" in hay || "mac" in hay || "derbi" in hay ||
+                "galatasaray" in hay || "fenerbahce" in hay || "besiktas" in hay || "trabzonspor" in hay
+            ) {
                 "Futbol"
             } else {
                 "Spor"
             }
         }
-        val hay = "$title $summary $rawCategory".lowercase(trLocale)
-        if (tab == NewsTab.CAREER || kpssKeywords.any { it in hay }) return "KPSS & Kamu"
-        if (economyKeywords.any { it in hay }) return "Ekonomi"
+        if (tab == NewsTab.CAREER || matchesStrictKpssKamu(title, summary)) return "KPSS & Kamu"
+        val hay = normalizeForMatch("$title ${firstSentence(summary)} $rawCategory")
+        if (economyRegexes.any { it.containsMatchIn(hay) }) return "Ekonomi"
         return "Gündem"
     }
 
     internal fun isCareerRelevant(item: NewsItem): Boolean {
-        val hay = "${item.title} ${item.summary} ${item.category}".lowercase(trLocale)
-        return kpssKeywords.any { it in hay }
+        if (isStaticInstitutionOrTable(item.title, item.summary)) return false
+        if (isSportsContent(item.title, item.summary)) return false
+        return matchesStrictKpssKamu(item.title, item.summary)
     }
 
     internal fun isWithinDays(
@@ -615,6 +708,7 @@ class NewsCacheStore(
 ) {
     companion object {
         const val MIN_REFRESH_INTERVAL_MS = 5 * 60_000L
+        const val AUTO_REFRESH_INTERVAL_MS = ConditionalHttpCache.AUTO_REFRESH_STALE_MS
         private const val ETAG_PREFIX = "aries_news_etag_v1_"
         private const val LAST_MOD_PREFIX = "aries_news_lastmod_v1_"
         private const val FEED_CACHE_PREFIX = "aries_news_feed_v1_"
@@ -684,14 +778,16 @@ class NewsCacheStore(
             val o = arr.optJSONObject(i) ?: continue
             val title = NewsFeedParser.stripHtml(o.optString("title"))
             val url = NewsFeedParser.canonicalHttpsUrl(o.optString("url")) ?: continue
-            if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title)) continue
             val ts = if (o.has("publishedAtMs") && !o.isNull("publishedAtMs")) {
                 o.optLong("publishedAtMs", 0L).takeIf { it > 0L }
             } else null
+            if (ts == null) continue
             val summary = NewsFeedParser.stripHtml(o.optString("summary", ""))
+            if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title) || NewsFeedParser.isStaticInstitutionOrTable(title, summary)) {
+                continue
+            }
             val source = o.optString("source", "--")
-            val category = o.optString("category", "")
-                .ifBlank { NewsFeedParser.inferCategory(NewsTab.GENERAL, title, summary) }
+            val category = NewsFeedParser.inferCategory(NewsTab.GENERAL, title, summary)
             out.add(
                 NewsItem(
                     title = title,
@@ -785,17 +881,37 @@ object NewsEngine {
     fun readCached(context: Context, tab: NewsTab): NewsLoadResult {
         val prefs = context.applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
         val cache = NewsCacheStore(prefs)
-        val cached = mergeCareerLocalAnnouncements(prefs, tab, cache.readTabItems(tab))
+        val rawCached = cache.readTabItems(tab).filterTabItems(tab)
+        val cached = mergeCareerLocalAnnouncements(prefs, tab, rawCached).filterTabItems(tab)
         val updated = cache.tabLastUpdatedMs(tab)
         return NewsLoadResult(
             tab = tab,
             items = NewsFeedParser.sortAndDeduplicate(cached),
             updatedAtMs = updated,
             fromCache = true,
-            isStaleOrOffline = updated <= 0L || (System.currentTimeMillis() - updated) > NewsCacheStore.MIN_REFRESH_INTERVAL_MS,
+            isStaleOrOffline = updated <= 0L || (System.currentTimeMillis() - updated) >= NewsCacheStore.AUTO_REFRESH_INTERVAL_MS,
             failedSources = 0,
             totalSources = sourcesFor(tab).size
         )
+    }
+
+    private fun List<NewsItem>.filterTabItems(tab: NewsTab): List<NewsItem> = when (tab) {
+        NewsTab.GENERAL -> filter {
+            it.publishedAtMs != null && it.publishedAtMs > 0L &&
+                !NewsFeedParser.isStaticInstitutionOrTable(it.title, it.summary) &&
+                !NewsFeedParser.isSportsContent(it.title, it.summary, it.category)
+        }.map { it.copy(category = NewsFeedParser.inferCategory(NewsTab.GENERAL, it.title, it.summary)) }
+        NewsTab.CAREER -> filter {
+            it.publishedAtMs != null && it.publishedAtMs > 0L &&
+                !NewsFeedParser.isStaticInstitutionOrTable(it.title, it.summary) &&
+                !NewsFeedParser.isSportsContent(it.title, it.summary, it.category) &&
+                NewsFeedParser.isCareerRelevant(it) &&
+                !isDirectJobPosting(it)
+        }.map { it.copy(category = "KPSS & Kamu") }
+        NewsTab.SPORTS -> filter {
+            it.publishedAtMs != null && it.publishedAtMs > 0L &&
+                !NewsFeedParser.isStaticInstitutionOrTable(it.title, it.summary)
+        }.map { it.copy(category = NewsFeedParser.inferCategory(NewsTab.SPORTS, it.title, it.summary)) }
     }
 
     fun fetchTab(context: Context, tab: NewsTab, force: Boolean = false): NewsLoadResult {
@@ -946,16 +1062,24 @@ object NewsEngine {
                 val body = conn.inputStream.use { Net.readLimitedText(it) }
                 val parsed = NewsFeedParser.parseFeedXml(body, source.name)
                 val now = System.currentTimeMillis()
+                val datedClean = parsed.filter {
+                    it.publishedAtMs != null && it.publishedAtMs > 0L &&
+                        !NewsFeedParser.isStaticInstitutionOrTable(it.title, it.summary)
+                }
                 val filtered = when (source.tab) {
-                    NewsTab.CAREER -> parsed
+                    NewsTab.CAREER -> datedClean
                         .filterNot(::isDirectJobPosting)
                         .filter { NewsFeedParser.isCareerRelevant(it) }
                         .filter { NewsFeedParser.isWithinDays(it.publishedAtMs, now, CAREER_NEWS_MAX_AGE_DAYS) }
                         .map { it.copy(category = "KPSS & Kamu") }
-                    NewsTab.SPORTS -> parsed.map {
+                    NewsTab.SPORTS -> datedClean.map {
                         it.copy(category = NewsFeedParser.inferCategory(NewsTab.SPORTS, it.title, it.summary))
                     }
-                    NewsTab.GENERAL -> parsed
+                    NewsTab.GENERAL -> datedClean
+                        .filterNot { NewsFeedParser.isSportsContent(it.title, it.summary, it.category) }
+                        .map {
+                            it.copy(category = NewsFeedParser.inferCategory(NewsTab.GENERAL, it.title, it.summary))
+                        }
                 }
 
                 cache.saveConditionalHeaders(
@@ -1000,8 +1124,11 @@ object NewsEngine {
     ): List<NewsItem> {
         if (tab != NewsTab.CAREER) return base
         val merged = ArrayList<NewsItem>(base.filter {
-            NewsFeedParser.isWithinDays(it.publishedAtMs, nowMs, CAREER_NEWS_MAX_AGE_DAYS) &&
-                !NewsFeedParser.isGarbageHeadline(it.title)
+            it.publishedAtMs != null && it.publishedAtMs > 0L &&
+                NewsFeedParser.isWithinDays(it.publishedAtMs, nowMs, CAREER_NEWS_MAX_AGE_DAYS) &&
+                !NewsFeedParser.isGarbageHeadline(it.title) &&
+                !NewsFeedParser.isStaticInstitutionOrTable(it.title, it.summary) &&
+                NewsFeedParser.isCareerRelevant(it)
         })
         for (prefKey in listOf("career_news_items", "career_monitor_results")) {
             val raw = prefs.getString(prefKey, "[]").orEmpty()
@@ -1011,27 +1138,34 @@ object NewsEngine {
                 val title = NewsFeedParser.stripHtml(obj.optString("title"))
                 val url = NewsFeedParser.canonicalHttpsUrl(obj.optString("url")) ?: continue
                 val snippet = NewsFeedParser.stripHtml(obj.optString("snippet"))
-                if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title)) continue
+                if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title) ||
+                    NewsFeedParser.isStaticInstitutionOrTable(title, snippet)
+                ) continue
+                if (NewsFeedParser.isSportsContent(title, snippet)) continue
                 val classification = CareerContentClassifier.classify(title, snippet, url)
                 if (classification.isJobListing) continue
+
+                val candidateItem = NewsItem(
+                    title = title,
+                    url = url,
+                    source = obj.optString("source").ifBlank { classification.label },
+                    publishedAtMs = null,
+                    summary = snippet,
+                    category = "KPSS & Kamu"
+                )
+                if (!NewsFeedParser.isCareerRelevant(candidateItem)) continue
 
                 val embeddedTs = NewsDateParser.extractEmbeddedDateMs("$title $snippet")
                 val publishedObjTs = obj.optLong("publishedAtMs", 0L).takeIf { it > 0L }
                     ?: NewsDateParser.parseToEpochMs(obj.optString("publishedAt"))
-                val seenTs = obj.optLong("lastSeenAt", 0L).takeIf { it > 0L }
-                    ?: obj.optLong("createdAt", 0L).takeIf { it > 0L }
-                val effectiveTs = publishedObjTs ?: embeddedTs ?: seenTs
+                val effectiveTs = publishedObjTs ?: embeddedTs ?: continue
 
                 if (!NewsFeedParser.isWithinDays(effectiveTs, nowMs, CAREER_NEWS_MAX_AGE_DAYS)) continue
 
                 merged.add(
-                    NewsItem(
-                        title = title,
-                        url = url,
-                        source = obj.optString("source").ifBlank { classification.label },
+                    candidateItem.copy(
                         publishedAtMs = effectiveTs,
-                        summary = snippet.take(200),
-                        category = "KPSS & Kamu"
+                        summary = snippet.take(200)
                     )
                 )
             }
@@ -1129,7 +1263,9 @@ class NewsSyncWorker(
         return try {
             NewsEngine.fetchTab(applicationContext, NewsTab.GENERAL, force = true)
             val career = NewsEngine.fetchTab(applicationContext, NewsTab.CAREER, force = true)
+            NewsEngine.fetchTab(applicationContext, NewsTab.SPORTS, force = true)
             NewsSyncScheduler.notifyNewKpssNews(applicationContext, career.items)
+            runCatching { KpssEngine.fetchOsymLive(applicationContext) }
             Result.success()
         } catch (_: Exception) {
             Result.retry()

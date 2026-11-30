@@ -48,6 +48,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 private const val MARKET_CACHE_PREF = "finance_market_snapshot_v1"
+private const val MARKET_CACHE_TS_PREF = "finance_market_updated_at_ms"
+private const val BIST_CACHE_PREF = "finance_bist_cache_v1"
+private const val BIST_CACHE_TS_PREF = "finance_bist_updated_at_ms"
+private const val STOCKS_CACHE_TS_PREF = "finance_stocks_updated_at_ms"
 private const val QUOTE_CACHE_PREFIX = "finance_quote_cache_v1_"
 
 class FinanceActivity : Activity() {
@@ -67,14 +71,16 @@ class FinanceActivity : Activity() {
     private lateinit var bistFilterHost: LinearLayout
     private var latestMarket: TurkishMarketSnapshot? = null
     private var latestMarketSuffix: String = ""
+    private var marketUpdatedAtMs: Long = 0L
+    private var bistUpdatedAtMs: Long = 0L
+    private var stocksUpdatedAtMs: Long = 0L
     private var marketFilter: Int = 0
     private var bistFilter: Int = 0 // 0=Tümü, 1=Favoriler
     private val latestQuotes = mutableMapOf<String, FinanceQuote>()
     private val latestBist = mutableMapOf<String, BistStockData>()
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
     private val stockExecutor: ExecutorService = Executors.newFixedThreadPool(4)
-    private val autoRefreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val autoRefreshIntervalMs = 60_000L
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var symbolDebounceRunnable: Runnable? = null
     private var marketInFlight = false
     private var bistInFlight = false
@@ -85,14 +91,6 @@ class FinanceActivity : Activity() {
     private var stocksRequestId = 0
     private var lastAppliedThemeSig = ""
     private var lastKnownFinnhubKeyPresent = false
-    private val autoRefreshRunnable = object : Runnable {
-        override fun run() {
-            if (!isFinishing && !isDestroyed) {
-                refreshAll()
-                autoRefreshHandler.postDelayed(this, autoRefreshIntervalMs)
-            }
-        }
-    }
     private val themeListener: () -> Unit = {
         if (!isFinishing && !isDestroyed) {
             runOnUiThread {
@@ -115,8 +113,10 @@ class FinanceActivity : Activity() {
         ThemeManager.addListener(themeListener)
         lastAppliedThemeSig = themeSignature()
         lastKnownFinnhubKeyPresent = FinanceKeyStore.hasKey(this)
+        restorePersistedCaches()
         setContentView(buildScreen())
-        refreshAll()
+        renderInitialCaches()
+        refreshIfNeeded()
     }
 
     override fun onResume() {
@@ -131,13 +131,11 @@ class FinanceActivity : Activity() {
                 updateStockVisibility()
                 if (hasKeyNow) refreshStocks()
             }
+            refreshIfNeeded()
         }
-        autoRefreshHandler.removeCallbacks(autoRefreshRunnable)
-        autoRefreshHandler.postDelayed(autoRefreshRunnable, autoRefreshIntervalMs)
     }
 
     override fun onPause() {
-        autoRefreshHandler.removeCallbacks(autoRefreshRunnable)
         super.onPause()
     }
 
@@ -147,8 +145,8 @@ class FinanceActivity : Activity() {
     }
 
     override fun onDestroy() {
-        symbolDebounceRunnable?.let { autoRefreshHandler.removeCallbacks(it) }
-        autoRefreshHandler.removeCallbacksAndMessages(null)
+        symbolDebounceRunnable?.let { uiHandler.removeCallbacks(it) }
+        uiHandler.removeCallbacksAndMessages(null)
         ThemeManager.removeListener(themeListener)
         marketInFlight = false
         bistInFlight = false
@@ -160,6 +158,77 @@ class FinanceActivity : Activity() {
         ioExecutor.shutdownNow()
         stockExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun restorePersistedCaches() {
+        marketUpdatedAtMs = prefs.getLong(MARKET_CACHE_TS_PREF, 0L)
+        if (latestMarket == null) {
+            val cachedJson = prefs.getString(MARKET_CACHE_PREF, null).orEmpty()
+            if (cachedJson.isNotBlank()) {
+                val cached = runCatching {
+                    FinanceData.asOfflineSnapshot(FinanceData.parseTurkishMarket(cachedJson))
+                }.getOrNull()
+                if (cached != null) {
+                    latestMarket = cached
+                    latestMarketSuffix = " · ÖNBELLEK"
+                }
+            }
+        }
+        bistUpdatedAtMs = prefs.getLong(BIST_CACHE_TS_PREF, 0L)
+        if (latestBist.isEmpty()) {
+            val bistJson = prefs.getString(BIST_CACHE_PREF, null).orEmpty()
+            if (bistJson.isNotBlank()) {
+                val parsed = FinanceData.parseBistMapFromJson(bistJson)
+                if (parsed.isNotEmpty()) {
+                    latestBist.putAll(parsed)
+                }
+            }
+        }
+        stocksUpdatedAtMs = prefs.getLong(STOCKS_CACHE_TS_PREF, 0L)
+    }
+
+    private fun renderInitialCaches() {
+        val snapshot = latestMarket
+        if (snapshot != null && ::marketRows.isInitialized) {
+            renderMarket(snapshot, latestMarketSuffix)
+        }
+        if (::bistRows.isInitialized) {
+            if (latestBist.isNotEmpty() && ::bistStatus.isInitialized) {
+                val clock = ConditionalHttpCache.formatUpdatedClock(bistUpdatedAtMs)
+                bistStatus.text = "Önbellek · Yahoo Finance · Son güncelleme: $clock"
+                bistStatus.setTextColor(tokens.muted)
+            }
+            renderBistRows()
+        }
+        if (::stockRows.isInitialized) {
+            updateStockVisibility()
+            renderCachedOrLoadedQuotes()
+        }
+        if (::alertRows.isInitialized) {
+            renderAlerts()
+        }
+    }
+
+    private fun refreshIfNeeded() {
+        val marketStale = latestMarket == null || ConditionalHttpCache.isStaleOrMissing(marketUpdatedAtMs)
+        if (marketStale && ::marketRows.isInitialized) {
+            refreshMarket()
+        }
+        val watchBist = Store(this).bistWatch().distinct()
+        val bistMissing = latestBist.isEmpty() || watchBist.any { it !in latestBist }
+        val bistStale = bistMissing || ConditionalHttpCache.isStaleOrMissing(bistUpdatedAtMs)
+        if (bistStale && ::bistRows.isInitialized) {
+            refreshBist()
+        }
+        updateStockVisibility()
+        if (FinanceKeyStore.hasKey(this) && ::stockRows.isInitialized) {
+            val watchStocks = Store(this).watch().distinct()
+            val stocksMissing = watchStocks.any { it !in latestQuotes && readQuoteCache(it) == null }
+            if (stocksMissing || ConditionalHttpCache.isStaleOrMissing(stocksUpdatedAtMs)) {
+                refreshStocks()
+            }
+        }
+        if (::alertRows.isInitialized) renderAlerts()
     }
 
     private fun applyThemeLive() {
@@ -318,7 +387,7 @@ class FinanceActivity : Activity() {
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    symbolDebounceRunnable?.let { autoRefreshHandler.removeCallbacks(it) }
+                    symbolDebounceRunnable?.let { uiHandler.removeCallbacks(it) }
                     val query = s?.toString()?.trim().orEmpty()
                     if (query.length < 2) {
                         if (query.isEmpty() && ::lookupRows.isInitialized) lookupRows.removeAllViews()
@@ -330,7 +399,7 @@ class FinanceActivity : Activity() {
                         }
                     }
                     symbolDebounceRunnable = runnable
-                    autoRefreshHandler.postDelayed(runnable, 420L)
+                    uiHandler.postDelayed(runnable, 420L)
                 }
                 override fun afterTextChanged(s: android.text.Editable?) {}
             })
@@ -469,7 +538,7 @@ class FinanceActivity : Activity() {
         }
         ioExecutor.execute {
             val result = runCatching {
-                val snapshot = FinanceData.fetchTurkishMarket()
+                val snapshot = FinanceData.fetchTurkishMarket(applicationContext)
                 val payload = FinanceData.serializeSnapshotToCacheJson(snapshot)
                 snapshot to payload
             }
@@ -479,7 +548,11 @@ class FinanceActivity : Activity() {
                 result.onSuccess { (snapshot, payload) ->
                     latestMarket = snapshot
                     latestMarketSuffix = ""
-                    prefs.edit().putString(MARKET_CACHE_PREF, payload).apply()
+                    marketUpdatedAtMs = System.currentTimeMillis()
+                    prefs.edit()
+                        .putString(MARKET_CACHE_PREF, payload)
+                        .putLong(MARKET_CACHE_TS_PREF, marketUpdatedAtMs)
+                        .apply()
                     AppDiagnostics.recordSuccess(
                         applicationContext,
                         "Piyasa",
@@ -564,9 +637,19 @@ class FinanceActivity : Activity() {
                 for ((sym, res) in results) {
                     res.onSuccess { data -> latestBist[sym] = data }
                 }
+                if (okCount > 0) {
+                    bistUpdatedAtMs = System.currentTimeMillis()
+                    prefs.edit()
+                        .putString(BIST_CACHE_PREF, FinanceData.serializeBistMapToJson(latestBist))
+                        .putLong(BIST_CACHE_TS_PREF, bistUpdatedAtMs)
+                        .apply()
+                }
+                val clock = ConditionalHttpCache.formatUpdatedClock(bistUpdatedAtMs)
                 if (::bistStatus.isInitialized) {
                     bistStatus.text = if (okCount > 0) {
-                        "15 dk gecikmeli · Yahoo Finance · ${okCount}/${symbols.size} sembol güncel"
+                        "15 dk gecikmeli · Yahoo Finance · ${okCount}/${symbols.size} sembol · Son güncelleme: $clock"
+                    } else if (latestBist.isNotEmpty()) {
+                        "Önbellek · Son güncelleme: $clock · yenileme başarısız"
                     } else {
                         "BIST verisi alınamadı: ${safeError(firstFail ?: Exception("Bağlantı hatası"))}"
                     }
@@ -748,8 +831,9 @@ class FinanceActivity : Activity() {
             stale -> "Son iş günü kuru · "
             else -> "Güncel · "
         }
+        val clock = ConditionalHttpCache.formatUpdatedClock(marketUpdatedAtMs)
         marketStatus.text = statusPrefix +
-            "Zaman: $time$suffix · Kaynak: " + snapshot.sources.joinToString(", ") { sourceLabel(it) }.ifBlank { "--" }
+            "Son güncelleme: $clock · Zaman: $time$suffix · Kaynak: " + snapshot.sources.joinToString(", ") { sourceLabel(it) }.ifBlank { "--" }
         marketStatus.setTextColor(if (stale || suffix.isNotBlank()) tokens.amber else tokens.muted)
         val groups = buildList {
             if (marketFilter == 0 || marketFilter == 1) {
@@ -946,6 +1030,10 @@ class FinanceActivity : Activity() {
                 if (requestId == stocksRequestId) stocksInFlight = false
                 if (isFinishing || isDestroyed || requestId != stocksRequestId) return@runOnUiThread
                 stockRows.removeAllViews()
+                if (okCount > 0) {
+                    stocksUpdatedAtMs = System.currentTimeMillis()
+                    prefs.edit().putLong(STOCKS_CACHE_TS_PREF, stocksUpdatedAtMs).apply()
+                }
                 results.forEach { (symbol, result) ->
                     result.onSuccess { quote ->
                         latestQuotes[symbol] = quote

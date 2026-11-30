@@ -152,9 +152,19 @@ object FinanceData {
         }
     }
 
-    fun fetchTurkishMarket(): TurkishMarketSnapshot {
+    fun fetchTurkishMarket(context: Context? = null): TurkishMarketSnapshot {
         val truncgilResult = runCatching {
-            val json = request(TRUNCGIL_V4_URL)
+            val json = if (context != null) {
+                val res = ConditionalHttpCache.getWithConditionalHeaders(
+                    context = context,
+                    cacheKey = "market_truncgil_v4",
+                    url = TRUNCGIL_V4_URL
+                )
+                if ((res.code in 200..299 || res.code == 304) && res.body.isNotBlank()) res.body
+                else throw IOException("Truncgil HTTP ${res.code}")
+            } else {
+                request(TRUNCGIL_V4_URL)
+            }
             parseTruncgilV4(json)
         }
         val tcmbResult = runCatching {
@@ -167,7 +177,17 @@ object FinanceData {
 
         val frankfurter = if (tcmb == null && truncgil?.prices?.none { it.id == "usd" } != false) {
             runCatching {
-                val json = request(FRANKFURTER_LATEST_URL)
+                val json = if (context != null) {
+                    val res = ConditionalHttpCache.getWithConditionalHeaders(
+                        context = context,
+                        cacheKey = "market_frankfurter_latest",
+                        url = FRANKFURTER_LATEST_URL
+                    )
+                    if ((res.code in 200..299 || res.code == 304) && res.body.isNotBlank()) res.body
+                    else throw IOException("Frankfurter HTTP ${res.code}")
+                } else {
+                    request(FRANKFURTER_LATEST_URL)
+                }
                 parseFrankfurterRates(json)
             }.getOrNull()
         } else null
@@ -419,20 +439,24 @@ object FinanceData {
             ?: series.lastOrNull()?.close
             ?: throw IOException("$symbol için güncel fiyat alınamadı.")
 
-        val prevClose = meta.optDouble("chartPreviousClose", Double.NaN)
+        val refTs = meta.optLong("regularMarketTime", 0L)
+            .takeIf { it > 0L }
+            ?: series.lastOrNull()?.timestampSeconds
+            ?: 0L
+        val recentDailyPrevClose = derivePreviousTradingDayClose(series, refTs)
+
+        val prevClose = meta.optDouble("regularMarketPreviousClose", Double.NaN)
             .takeIf { it.isFinite() && it > 0.0 }
             ?: meta.optDouble("previousClose", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
-            ?: series.dropLast(1).lastOrNull()?.close
+            ?: recentDailyPrevClose
+            ?: meta.optDouble("chartPreviousClose", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
 
         val change = if (prevClose != null && prevClose > 0.0) current - prevClose else null
         val changePct = if (prevClose != null && prevClose > 0.0 && change != null) {
             (change / prevClose) * 100.0
         } else null
 
-        val ts = meta.optLong("regularMarketTime", 0L)
-            .takeIf { it > 0L }
-            ?: series.lastOrNull()?.timestampSeconds
-            ?: 0L
+        val ts = refTs
 
         val metaName = meta.optString("longName")
             .ifBlank { meta.optString("shortName") }
@@ -454,6 +478,87 @@ object FinanceData {
             currency = currency,
             series1M = series
         )
+    }
+
+    internal fun derivePreviousTradingDayClose(
+        series: List<FinanceChartPoint>,
+        refTimestampSeconds: Long
+    ): Double? {
+        if (series.isEmpty()) return null
+        val tz = TimeZone.getTimeZone("Europe/Istanbul")
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
+        val effectiveRefTs = if (refTimestampSeconds > 0L) refTimestampSeconds else series.last().timestampSeconds
+        val refDayKey = dayFmt.format(java.util.Date(effectiveRefTs * 1000L))
+        val maxWindowSec = 7L * 86_400L
+        val candidate = series.lastOrNull { pt ->
+            val ptDayKey = dayFmt.format(java.util.Date(pt.timestampSeconds * 1000L))
+            val ageSec = effectiveRefTs - pt.timestampSeconds
+            ptDayKey < refDayKey && ageSec in 1L..maxWindowSec
+        }
+        return candidate?.close
+    }
+
+    internal fun serializeBistMapToJson(items: Map<String, BistStockData>): String {
+        val arr = JSONArray()
+        for ((sym, data) in items) {
+            val pts = JSONArray()
+            data.series1M.takeLast(35).forEach { pt ->
+                pts.put(JSONObject().put("t", pt.timestampSeconds).put("c", pt.close))
+            }
+            arr.put(
+                JSONObject()
+                    .put("symbol", sym)
+                    .put("name", data.name)
+                    .put("currency", data.currency)
+                    .put("current", data.quote.current)
+                    .put("change", data.quote.change)
+                    .put("changePercent", data.quote.changePercent)
+                    .put("previousClose", data.quote.previousClose)
+                    .put("timestampSeconds", data.quote.timestampSeconds)
+                    .put("series", pts)
+            )
+        }
+        return arr.toString()
+    }
+
+    internal fun parseBistMapFromJson(raw: String): Map<String, BistStockData> {
+        if (raw.isBlank()) return emptyMap()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, BistStockData>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val sym = o.optString("symbol").trim()
+            val current = o.optDouble("current", Double.NaN)
+            if (sym.isBlank() || !current.isFinite() || current <= 0.0) continue
+            val ptsArr = o.optJSONArray("series")
+            val series = ArrayList<FinanceChartPoint>(ptsArr?.length() ?: 0)
+            if (ptsArr != null) {
+                for (j in 0 until ptsArr.length()) {
+                    val p = ptsArr.optJSONObject(j) ?: continue
+                    val t = p.optLong("t", 0L)
+                    val c = p.optDouble("c", Double.NaN)
+                    if (t > 0L && c.isFinite() && c > 0.0) {
+                        series += FinanceChartPoint(t, c)
+                    }
+                }
+            }
+            val quote = FinanceQuote(
+                symbol = sym,
+                current = current,
+                change = o.optDouble("change", Double.NaN).takeIf { it.isFinite() },
+                changePercent = o.optDouble("changePercent", Double.NaN).takeIf { it.isFinite() },
+                previousClose = o.optDouble("previousClose", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                timestampSeconds = o.optLong("timestampSeconds", 0L),
+                stale = true
+            )
+            out[sym] = BistStockData(
+                quote = quote,
+                name = o.optString("name", bistNameFor(sym)).ifBlank { bistNameFor(sym) },
+                currency = o.optString("currency", "TRY").ifBlank { "TRY" },
+                series1M = series
+            )
+        }
+        return out
     }
 
     private fun parseFlexibleNumber(obj: JSONObject, vararg keys: String): Double? {

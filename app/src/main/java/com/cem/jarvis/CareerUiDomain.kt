@@ -249,7 +249,8 @@ sealed class CareerCardStructuredFields {
         val cadreTitle: String,
         val kpssRequirement: String,
         val applicationChannel: String,
-        val deadlineText: String
+        val deadlineText: String,
+        val quotaText: String = "--"
     ) : CareerCardStructuredFields()
 
     data class PrivateFields(
@@ -258,7 +259,8 @@ sealed class CareerCardStructuredFields {
         val position: String,
         val location: String,
         val workType: String,
-        val deadlineText: String
+        val deadlineText: String,
+        val quotaText: String = "--"
     ) : CareerCardStructuredFields()
 }
 
@@ -278,6 +280,12 @@ object CareerCardFieldExtractor {
         val uiCategory = CareerCategoryMapper.mapToUiCategory(title, snippet, url)
         val facts = CareerListingIntelligence.analyze(title, snippet, url, nowMillis)
         val deadline = CareerDateRules.analyzeDeadline(title, snippet, nowMillis)
+        val rawQuota = facts.quotaText?.takeIf { it.isNotBlank() }
+        val quota = if (rawQuota != null) {
+            if (rawQuota.all { it.isDigit() || it == '.' }) "$rawQuota kadro" else rawQuota
+        } else {
+            "--"
+        }
         val sourceName = CareerSourceCatalog.sourceName(url)
             .substringBefore(" – ")
             .trim()
@@ -305,7 +313,8 @@ object CareerCardFieldExtractor {
                 cadreTitle = cadreTitle,
                 kpssRequirement = kpss,
                 applicationChannel = channel,
-                deadlineText = deadline.label
+                deadlineText = deadline.label,
+                quotaText = quota
             )
         } else {
             val company = sourceName ?: "--"
@@ -325,7 +334,8 @@ object CareerCardFieldExtractor {
                 position = cleanTitle,
                 location = location,
                 workType = workType,
-                deadlineText = deadline.label
+                deadlineText = deadline.label,
+                quotaText = quota
             )
         }
     }

@@ -94,6 +94,7 @@ class CareerActivity : Activity() {
     private var cvSaveRunnable: Runnable? = null
     private var kpssResult: KpssFetchResult? = null
     private var isLoadingKpss = false
+    private var searchUpdatedAtMs: Long = 0L
     private var lastAppliedThemeSig = ""
     private val themeListener: () -> Unit = {
         if (!isFinishing && !isDestroyed) {
@@ -224,13 +225,14 @@ class CareerActivity : Activity() {
         }
 
         role = field(roleValue, "Örn. elektrik teknisyeni", false)
-        place = field(placeValue, "Örn. Türkiye veya Malatya", false)
+        place = field(placeValue, "Örn. Türkiye veya İstanbul", false)
         category = Spinner(this).apply {
             adapter = ArrayAdapter(this@CareerActivity, android.R.layout.simple_spinner_item, filters).apply {
                 setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             }
             setSelection(prefs.getInt("career_filter", 0).coerceIn(0, filters.lastIndex))
         }
+        restoreCachedListingsIfPresent()
     }
 
     private fun currentLocationText(): String {
@@ -365,6 +367,7 @@ class CareerActivity : Activity() {
 
         val actionDesc = when (currentPage) {
             CareerTabMapper.TAB_LISTINGS -> "İlan aramasını yenile"
+            CareerTabMapper.TAB_KPSS -> "KPSS ve ÖSYM duyurularını yenile"
             CareerTabMapper.TAB_SEARCHES -> "Kayıtlı aramaları yenile"
             CareerTabMapper.TAB_TRACKING -> "Takip listesini yenile"
             CareerTabMapper.TAB_EXPIRED -> "Süresi dolan ilanları yenile"
@@ -373,6 +376,7 @@ class CareerActivity : Activity() {
         topActionBtn = Ui.iconBtn(this, "refresh", actionDesc, 48, 20, Pal.ACCENT_TEXT, Pal.CARD2, Pal.LINE) {
             when (currentPage) {
                 CareerTabMapper.TAB_LISTINGS -> searchJobs()
+                CareerTabMapper.TAB_KPSS -> refreshKpssNow()
                 // Takip sekmesinde üst yenileme de yalnızca listeyi ve durumu yeniler; tarama başlatmaz.
                 CareerTabMapper.TAB_TRACKING -> {
                     refreshMonitorStatus()
@@ -484,13 +488,8 @@ class CareerActivity : Activity() {
 
         if (::pullRefreshLayout.isInitialized) {
             pullRefreshLayout.onRefresh = when (currentPage) {
-                CareerTabMapper.TAB_LISTINGS -> ({
-                    if (hasSearchRun) searchJobs() else renderPage(CareerTabMapper.TAB_LISTINGS, animateTransition = false)
-                })
-                CareerTabMapper.TAB_KPSS -> ({
-                    kpssResult = null
-                    renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
-                })
+                CareerTabMapper.TAB_LISTINGS -> ({ searchJobs() })
+                CareerTabMapper.TAB_KPSS -> ({ refreshKpssNow() })
                 CareerTabMapper.TAB_SEARCHES -> ({ renderPage(CareerTabMapper.TAB_SEARCHES, animateTransition = false) })
                 // Zorunlu kural: Takip sekmesinde sürükle-yenile yalnızca listeyi ve durumu yeniler, tarama başlatmaz.
                 CareerTabMapper.TAB_TRACKING -> ({
@@ -541,7 +540,7 @@ class CareerActivity : Activity() {
         formCard.addView(whatInput, params(-1, -2, 0, 2, 0, 8))
 
         formCard.addView(label("Nerede", 12f, true, muted))
-        val whereInput = field(curLoc, "Örn. Türkiye, İstanbul, Malatya", false)
+        val whereInput = field(curLoc, "Örn. Türkiye, İstanbul, Ankara", false)
         formCard.addView(whereInput, params(-1, -2, 0, 2, 0, 8))
 
         val focusSwitch = Switch(this).apply {
@@ -823,10 +822,7 @@ class CareerActivity : Activity() {
         val annCard = panel()
         val annHeader = Ui.row(this)
         annHeader.addView(label("ÖSYM & KPSS DUYURULARI", 12f, true, accentTextColor), LinearLayout.LayoutParams(0, -2, 1f))
-        val refreshBtn = button("Yenile") {
-            kpssResult = null
-            renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
-        }
+        val refreshBtn = button("Yenile") { refreshKpssNow() }
         annHeader.addView(refreshBtn, LinearLayout.LayoutParams(-2, dp(48)))
         annCard.addView(annHeader)
 
@@ -842,7 +838,8 @@ class CareerActivity : Activity() {
                 res.items.isNotEmpty() -> accentBlue
                 else -> dangerColor
             }
-            annContainer.addView(label(res.osymStatusText, 12f, true, statusColor))
+            val updatedClock = ConditionalHttpCache.formatUpdatedClock(res.fetchedAtMs)
+            annContainer.addView(label("${res.osymStatusText} · Son güncelleme: $updatedClock", 12f, true, statusColor))
             if (res.osymTlsBlocked) {
                 annContainer.addView(button("Resmî ÖSYM sayfasını tarayıcıda aç") {
                     safeOpenUrl(CareerCadreRadar.OFFICIAL_ANNOUNCEMENTS_URL, "ÖSYM sayfası açılamadı.")
@@ -908,9 +905,24 @@ class CareerActivity : Activity() {
             }
         }
 
-        val cachedKpss = kpssResult
-        if (cachedKpss != null) {
-            renderAnnouncements(cachedKpss)
+        val memoryOrDiskCached = kpssResult ?: KpssEngine.readCached(this)?.also { kpssResult = it }
+        if (memoryOrDiskCached != null) {
+            renderAnnouncements(memoryOrDiskCached)
+            if (KpssEngine.isCacheStaleForAutoRefresh(this) && !isLoadingKpss) {
+                isLoadingKpss = true
+                ioExecutor.execute {
+                    val fetched = KpssEngine.fetchOsymLive(applicationContext, forceNewsRefresh = false)
+                    runOnUiThread {
+                        isLoadingKpss = false
+                        if (fetched.items.isNotEmpty() || fetched.osymOk) {
+                            kpssResult = fetched
+                            if (!isFinishing && !isDestroyed && currentPage == CareerTabMapper.TAB_KPSS) {
+                                renderAnnouncements(fetched)
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             annContainer.addView(label("ÖSYM ve doğrulanmış KPSS kaynakları kontrol ediliyor…", 12f, true, accentTextColor))
             if (!isLoadingKpss) {
@@ -1174,6 +1186,11 @@ class CareerActivity : Activity() {
         results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pageContent.addView(results, params(-1, -2, 0, 4, 0, 8))
         renderSearchResults()
+        if (hasSearchRun && searchHits.isNotEmpty() && !isSearching &&
+            ConditionalHttpCache.isStaleOrMissing(searchUpdatedAtMs)
+        ) {
+            searchJobs(silent = true)
+        }
     }
 
     private fun showSearchFilterSheet() {
@@ -1189,7 +1206,7 @@ class CareerActivity : Activity() {
                 setHorizontallyScrolling(false)
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             }
-            val placeInput = field(currentPlace, "Örn. Malatya veya Türkiye geneli", false).apply {
+            val placeInput = field(currentPlace, "Örn. Türkiye geneli veya İstanbul", false).apply {
                 setSingleLine(false)
                 minLines = 1
                 maxLines = 2
@@ -1218,7 +1235,7 @@ class CareerActivity : Activity() {
 
             body.addView(label("Şehir / bölge", 12f, true, muted))
             body.addView(placeInput, params(-1, -2, 0, 2, 0, 6))
-            body.addView(quickChipRow(listOf("Malatya", "Elazığ", "Adıyaman", "Türkiye geneli")) { selected ->
+            body.addView(quickChipRow(listOf("Türkiye", "İstanbul", "Ankara", "İzmir")) { selected ->
                 placeInput.setText(selected)
             }, params(-1, dp(48), 0, 0, 0, 10))
 
@@ -1426,7 +1443,7 @@ class CareerActivity : Activity() {
         statusCard.addView(topRow)
 
         val dailySwitch = Switch(this).apply {
-            text = "Sabah + akşam otomatik tarama"
+            text = "6 saatte bir otomatik tarama"
             setTextColor(primaryText)
             textSize = tokens.scaledSp(14f)
             isChecked = prefs.getBoolean("career_monitor_enabled", false)
@@ -1443,10 +1460,10 @@ class CareerActivity : Activity() {
                     queueManualScan()
                     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 74031)
-                    toast("Sabah-akşam takibi açıldı; ilk tarama başlatıldı.")
+                    toast("6 saatlik otomatik takip açıldı; ilk tarama başlatıldı.")
                 } else {
                     CareerMonitorScheduler.cancel(this@CareerActivity)
-                    toast("Günlük takip durduruldu.")
+                    toast("Otomatik takip durduruldu.")
                 }
                 refreshMonitorStatus()
             }
@@ -1580,10 +1597,8 @@ class CareerActivity : Activity() {
         Dal: [DİPLOMADAKİ DALI EKLE]
         Mezuniyet yılı: [YILI EKLE]
 
-        Turgut Özal Üniversitesi – Arapgir MYO
-        Program: Elektrik (ön lisans)
-        Durum: 2. sınıf öğrencisi – eğitim devam ediyor
-        Beklenen mezuniyet: [BİLİYORSAN EKLE]
+        Üniversite / MYO: [OKUL VE BÖLÜMÜNÜ EKLE]
+        Durum: [MEZUNİYET VEYA SINIF BİLGİSİ EKLE]
 
         TEKNİK BECERİLER
         [Yalnızca gerçekten uygulayabildiğin becerileri ekle. Örnekler:
@@ -1603,12 +1618,12 @@ class CareerActivity : Activity() {
         [Varsa ehliyet ve diğer belgeler]
 
         KPSS
-        Ortaöğretim KPSS: Sınava girdim. Sonuç/puan: [SONUÇ BELGESİNDEKİ BİLGİYİ EKLE]
+        [Varsa KPSS puan türün ve sonuç belgendeki bilgiler.]
         [Kamu başvurularında puan türü ve geçerlilik bilgisini ilgili ilanla karşılaştır.]
 
         İŞ HEDEFİ VE TERCİH EDİLEN BÖLGE
         Elektrik teknisyenliği, pano montajı, bakım-onarım, üretim ve uygun diğer başlangıç pozisyonları.
-        Öncelik: Malatya, Battalgazi ve Yeşilyurt; servis veya konaklama sunulursa Elazığ, Adıyaman ve diğer şehirler.
+        Tercih edilen konum: Türkiye geneli / [ŞEHİR EKLE]
 
         İLETİŞİM
         Ad Soyad: [EKLE]
@@ -1789,9 +1804,11 @@ class CareerActivity : Activity() {
         live.observeForever(observer)
     }
 
-    private fun searchJobs() {
-        (getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
-            ?.hideSoftInputFromWindow(if (::role.isInitialized) role.windowToken else window.decorView.windowToken, 0)
+    private fun searchJobs(silent: Boolean = false) {
+        if (!silent) {
+            (getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.hideSoftInputFromWindow(if (::role.isInitialized) role.windowToken else window.decorView.windowToken, 0)
+        }
         val r = role.text.toString().trim()
         val p = place.text.toString().trim()
         val selectedCategory = category.selectedItemPosition
@@ -1800,8 +1817,10 @@ class CareerActivity : Activity() {
             return
         }
         if (r.isBlank()) {
-            toast("Aramak istediğin pozisyonu yaz.")
-            showSearchFilterSheet()
+            if (!silent) {
+                toast("Aramak istediğin pozisyonu yaz.")
+                showSearchFilterSheet()
+            }
             return
         }
         saveCv(showToast = false)
@@ -1813,7 +1832,7 @@ class CareerActivity : Activity() {
         }
         searchFailure = null
         searchDiagnostic = ""
-        if (::results.isInitialized) {
+        if (!silent && ::results.isInitialized) {
             results.removeAllViews()
             results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
                 params(-1, -2, 0, 2, 0, 6))
@@ -1823,7 +1842,13 @@ class CareerActivity : Activity() {
         ioExecutor.execute {
             var exceptionMessage: String? = null
             val batch = try {
-                CareerSearchEngine.searchBatch(selectedCategory, r, p, SecureStore.read(this, "bulut"))
+                CareerSearchEngine.searchBatch(
+                    category = selectedCategory,
+                    role = r,
+                    city = p,
+                    cloudToken = SecureStore.read(this, "bulut"),
+                    context = applicationContext
+                )
             } catch (error: Exception) {
                 exceptionMessage = error.message
                 null
@@ -1879,6 +1904,10 @@ class CareerActivity : Activity() {
                 }
                 searchDuplicateCounts = dupMap
                 searchHits = CareerSearchEngine.deduplicateHits(rawHits).take(60)
+                if (searchHits.isNotEmpty()) {
+                    searchUpdatedAtMs = System.currentTimeMillis()
+                    saveCachedListings(searchHits, searchUpdatedAtMs)
+                }
                 if (batch != null && batch.sourceHealth.isNotEmpty()) {
                     CareerSourceHealthStore.save(prefs, batch.sourceHealth)
                 }
@@ -2158,7 +2187,7 @@ class CareerActivity : Activity() {
         val totalPages = (visibleHits.size + pageSize - 1) / pageSize
         searchPage = searchPage.coerceIn(0, totalPages - 1)
         results.addView(label(
-            "${visibleHits.size} kayıt · Sayfa ${searchPage + 1}/$totalPages",
+            "${visibleHits.size} kayıt · Sayfa ${searchPage + 1}/$totalPages · Son güncelleme: ${ConditionalHttpCache.formatUpdatedClock(searchUpdatedAtMs)}",
             12f, true, accentTextColor
         ))
         if (searchDiagnostic.isNotBlank()) results.addView(label(searchDiagnostic, 10f, false, muted))
@@ -2315,20 +2344,26 @@ class CareerActivity : Activity() {
             isFuture -> successColor
             else -> warningColor
         }
+        val cardDeadlineText = when {
+            facts.explicitDeadline != null -> deadlineSummary.formattedDate
+            !storedDeadline.isNullOrBlank() &&
+                !storedDeadline.startsWith("SÜRESİ", true) &&
+                !storedDeadline.startsWith("ESKİ", true) &&
+                !storedDeadline.startsWith("Tarih ilanda", true) -> storedDeadline
+            else -> "--"
+        }
         when (structured) {
             is CareerCardStructuredFields.PublicFields -> {
-                addFieldLine(card, "Kurum", structured.institution)
-                addFieldLine(card, "Kadro / Ünvan", structured.cadreTitle)
-                addFieldLine(card, "KPSS / Şart", structured.kpssRequirement)
-                addFieldLine(card, "Başvuru Kanalı", structured.applicationChannel)
-                addFieldLine(card, "Son Tarih", storedDeadline ?: structured.deadlineText, deadlineTone)
+                addFieldLine(card, "Kurum / Şirket", structured.institution)
+                addFieldLine(card, "Pozisyon", structured.cadreTitle)
+                addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
+                addFieldLine(card, "Kadro Sayısı", structured.quotaText)
             }
             is CareerCardStructuredFields.PrivateFields -> {
-                addFieldLine(card, "Şirket", structured.company)
+                addFieldLine(card, "Kurum / Şirket", structured.company)
                 addFieldLine(card, "Pozisyon", structured.position)
-                addFieldLine(card, "Konum", structured.location)
-                addFieldLine(card, "Çalışma Türü", structured.workType)
-                addFieldLine(card, "Son Tarih", storedDeadline ?: structured.deadlineText, deadlineTone)
+                addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
+                addFieldLine(card, "Kadro Sayısı", structured.quotaText)
             }
         }
         if (duplicateSourceCount > 1) {
@@ -2736,7 +2771,7 @@ class CareerActivity : Activity() {
         val roleText = if (::role.isInitialized) role.text.toString().trim()
             else prefs.getString("career_role", "Elektrik teknisyeni").orEmpty()
         val cityText = if (::place.isInitialized) place.text.toString().trim()
-            else prefs.getString("career_place", "Malatya").orEmpty()
+            else prefs.getString("career_place", "Türkiye").orEmpty()
         val cloudToken = SecureStore.read(this, "bulut")
         ioExecutor.execute {
             val batch = runCatching {
@@ -2885,6 +2920,60 @@ class CareerActivity : Activity() {
         cadreGuideStatus.setTextColor(if (hasP94 || hasP93) accentColor else warningColor)
     }
 
+    private fun restoreCachedListingsIfPresent() {
+        searchUpdatedAtMs = prefs.getLong("career_listings_cache_ts_v1", 0L)
+        val raw = prefs.getString("career_listings_cache_v1", null) ?: return
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
+        val loaded = ArrayList<Net.Hit>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val t = o.optString("title").trim()
+            val u = o.optString("url").trim()
+            val s = o.optString("snippet").trim()
+            if (t.isNotBlank() && u.startsWith("https://")) {
+                loaded += Net.Hit(t, u, s)
+            }
+        }
+        if (loaded.isNotEmpty()) {
+            searchHits = loaded
+            hasSearchRun = true
+            searchDiagnostic = "Önbellekten yüklendi (${loaded.size} kayıt)"
+        }
+    }
+
+    private fun saveCachedListings(hits: List<Net.Hit>, timestampMs: Long) {
+        val arr = JSONArray()
+        hits.take(60).forEach { h ->
+            arr.put(
+                JSONObject()
+                    .put("title", h.title)
+                    .put("url", h.url)
+                    .put("snippet", h.snippet)
+            )
+        }
+        prefs.edit()
+            .putString("career_listings_cache_v1", arr.toString())
+            .putLong("career_listings_cache_ts_v1", timestampMs)
+            .apply()
+    }
+
+    private fun refreshKpssNow() {
+        if (isLoadingKpss) return
+        isLoadingKpss = true
+        syncTopActionProgress()
+        ioExecutor.execute {
+            val fetched = KpssEngine.fetchOsymLive(applicationContext, forceNewsRefresh = true)
+            runOnUiThread {
+                isLoadingKpss = false
+                syncTopActionProgress()
+                kpssResult = fetched
+                if (!isFinishing && !isDestroyed && currentPage == CareerTabMapper.TAB_KPSS) {
+                    renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
+                }
+            }
+        }
+    }
+
     private fun refreshMonitorStatus() {
         if (!::monitorStatus.isInitialized) return
         val enabled = prefs.getBoolean("career_monitor_enabled", false)
@@ -2895,13 +2984,14 @@ class CareerActivity : Activity() {
         val error = prefs.getString("career_monitor_last_error", null)
         val lastType = prefs.getString("career_monitor_last_run_type", "").orEmpty()
         val lastSlot = prefs.getString("career_monitor_last_slot", "").orEmpty()
+        val updatedClock = ConditionalHttpCache.formatUpdatedClock(last)
         val time = if (last > 0L) SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR")).format(Date(last)) else "Henüz tarama yapılmadı"
         val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         monitorStatus.text = buildString {
-            append(if (enabled) "Otomatik takip: Açık (08.30 + 20.30)" else "Otomatik takip: Kapalı")
+            append(if (enabled) "Otomatik takip: Açık (6 saatte bir · günde 4 kez)" else "Otomatik takip: Kapalı")
             if (running) append("\nŞu anda ").append(prefs.getString("career_monitor_running_slot", "Kaynaklar")).append(" taraması sürüyor…")
-            append("\nSon kontrol: ").append(time)
+            append("\nSon güncelleme: ").append(updatedClock).append(" (").append(time).append(")")
             if (last > 0L) {
                 append(" · ").append(lastType).append(" / ").append(lastSlot)
                 append("\nSon tarama: ").append(resultCount).append(" toplam kayıt · ").append(count).append(" yeni iş ilanı adayı")

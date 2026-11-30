@@ -414,7 +414,7 @@ object CareerSourceAdapters {
         AdapterSpec("osym_duyuru", "ÖSYM Duyurular", "https://www.osym.gov.tr/Duyurular/Index"),
         AdapterSpec("kamu_ilan_sbb", "Kamu İlan Sistemi (SBB)", "https://kamuilan.sbb.gov.tr/"),
         AdapterSpec("iskur_esube", "İŞKUR Açık İş / Duyurular", "https://www.iskur.gov.tr/duyurular"),
-        AdapterSpec("ozal_personel", "Malatya Turgut Özal Ünv. Personel", "https://personel.ozal.edu.tr/announcements-all"),
+        AdapterSpec("ilan_gov", "Resmî İlan Portalı (ilan.gov.tr)", "https://www.ilan.gov.tr/"),
         AdapterSpec("kariyer_kapisi", "Kariyer Kapısı (e-Devlet)", "https://kariyerkapisi.gov.tr/isealim", authGateNotice = true)
     )
 
@@ -446,7 +446,9 @@ object CareerSourceAdapters {
             if (!CareerSourceCatalog.isTrustedUrl(safeUrl)) continue
 
             val title = NewsFeedParser.stripHtml(anchor.text())
-            if (title.length < 10 || NewsFeedParser.isGarbageHeadline(title)) continue
+            if (title.length < 10 || NewsFeedParser.isGarbageHeadline(title) ||
+                NewsFeedParser.isStaticInstitutionOrTable(title, sourceLabel)
+            ) continue
             if (!CareerSourceCatalog.isLikelyJobResult(title, sourceLabel)) continue
 
             val dedupKey = safeUrl.substringBefore("#")
@@ -481,7 +483,8 @@ object CareerSourceAdapters {
 
     fun collectPublicSources(
         breaker: ProviderCircuitBreaker,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        context: android.content.Context? = null
     ): AdapterOutcome {
         val collectedHits = ArrayList<Net.Hit>()
         val healthList = ArrayList<CareerSourceHealth>()
@@ -540,21 +543,36 @@ object CareerSourceAdapters {
 
             try {
                 HostRateLimiter.acquire(host, robots.crawlDelayMs)
-                val conn = Net.openSafeHttpsConnection(
-                    initialUrl = spec.url,
-                    connectTimeoutMs = 6000,
-                    readTimeoutMs = 9000,
-                    extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
-                )
-                val html = try {
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        runCatching { conn.errorStream?.close() }
-                        throw IOException("HTTP $code")
+                val html = if (context != null) {
+                    val res = ConditionalHttpCache.getWithConditionalHeaders(
+                        context = context,
+                        cacheKey = "career_adapter_${spec.id}",
+                        url = spec.url,
+                        connectTimeoutMs = 6000,
+                        readTimeoutMs = 9000,
+                        extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+                    )
+                    if (res.code != 304 && res.code !in 200..299) {
+                        throw IOException("HTTP ${res.code}")
                     }
-                    conn.inputStream.use { Net.readLimitedText(it, 512 * 1024) }
-                } finally {
-                    conn.disconnect()
+                    res.body
+                } else {
+                    val conn = Net.openSafeHttpsConnection(
+                        initialUrl = spec.url,
+                        connectTimeoutMs = 6000,
+                        readTimeoutMs = 9000,
+                        extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+                    )
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            runCatching { conn.errorStream?.close() }
+                            throw IOException("HTTP $code")
+                        }
+                        conn.inputStream.use { Net.readLimitedText(it, 512 * 1024) }
+                    } finally {
+                        conn.disconnect()
+                    }
                 }
                 if (looksLikeAuthOrCaptchaWall(html)) {
                     val msg = "Güvenlik / oturum duvarı · Resmî sayfada aç"

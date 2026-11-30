@@ -227,12 +227,13 @@ class Store(ctx: Context) {
             "bist_watch", "bist_favs"
         )) e.remove(k)
         for (k in prefs.all.keys) {
-            if (k.startsWith("finance_quote_cache_v1_") ||
+            if (k.startsWith("finance_") ||
                 k.startsWith("bist_") ||
                 k.startsWith("career_") ||
                 k.startsWith("kpss_") ||
                 k.startsWith("aries_news_") ||
-                k.startsWith("aries_football_")
+                k.startsWith("aries_football_") ||
+                k.startsWith("http_cond_")
             ) {
                 e.remove(k)
             }

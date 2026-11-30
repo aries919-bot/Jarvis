@@ -56,7 +56,9 @@ data class FootballScheduleResult(
     val sourceName: String,
     val statusMessage: String,
     val fetchedAtMs: Long
-)
+) {
+    val updatedAtMs: Long get() = fetchedAtMs
+}
 
 object FootballTeams {
     val superLigTeams = listOf(
@@ -181,9 +183,9 @@ object FootballScheduleParser {
             .replace('â', 'a')
             .replace('î', 'i')
             .replace('û', 'u')
-            .replace(Regex("""\ba\.?\s*ş\.?\b"""), " ")
-            .replace(Regex("""\b(fk|sk|kulubu|kulübü|futbol|sportif|faaliyetler|istanbul|tümosan|tumosan|corendon|arca|caykur|çaykur)\b"""), " ")
             .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace(Regex("""\ba\s+s\b"""), " ")
+            .replace(Regex("""\b(fk|sk|as|kulubu|futbol|sportif|faaliyetler|istanbul|tumosan|corendon|arca|caykur)\b"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
         return stripped
@@ -199,22 +201,115 @@ object FootballScheduleParser {
         return selWords.all { word -> cand.contains(word) }
     }
 
+    private val trDateInlineRegex = Regex("""\b(\d{2}\.\d{2}\.\d{4})\b""")
+    private val trTimeInlineRegex = Regex("""\b(\d{2}:\d{2})\b""")
+    private val scorePairRegex = Regex("""^\s*(\d{1,2})\s*[-–:]\s*(\d{1,2})\s*$""")
+
+    fun currentSuperLigSeason(nowMs: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance(istanbulTz, trLocale).apply { timeInMillis = nowMs }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH)
+        val startYear = if (month >= Calendar.JULY) year else year - 1
+        return "$startYear-${startYear + 1}"
+    }
+
+    private fun deduplicateMatchesPreservingOrder(matches: List<FootballMatch>): List<FootballMatch> {
+        val seen = LinkedHashMap<String, FootballMatch>()
+        matches.forEach { m ->
+            val key = "${m.dateDdMmYyyy}|${normalizeTeamName(m.homeTeam)}|${normalizeTeamName(m.awayTeam)}"
+            val existing = seen[key]
+            seen[key] = if (existing == null) {
+                m
+            } else {
+                existing.copy(
+                    timeHhMm = if (existing.timeHhMm != "--" && timeRegex.matches(existing.timeHhMm)) existing.timeHhMm else m.timeHhMm,
+                    homeScore = existing.homeScore.ifBlank { m.homeScore },
+                    awayScore = existing.awayScore.ifBlank { m.awayScore },
+                    sourceName = existing.sourceName.ifBlank { m.sourceName }
+                )
+            }
+        }
+        return seen.values.toList()
+    }
+
+    fun mergeMatchLists(
+        primary: List<FootballMatch>,
+        secondary: List<FootballMatch>
+    ): List<FootballMatch> {
+        val byKey = LinkedHashMap<String, FootballMatch>()
+        fun keyOf(m: FootballMatch): String {
+            val h = normalizeTeamName(m.homeTeam)
+            val a = normalizeTeamName(m.awayTeam)
+            return "${m.dateDdMmYyyy}|$h|$a"
+        }
+        fun mergePair(existing: FootballMatch?, incoming: FootballMatch): FootballMatch {
+            if (existing == null) return incoming
+            return existing.copy(
+                timeHhMm = if (existing.timeHhMm != "--" && timeRegex.matches(existing.timeHhMm)) existing.timeHhMm else incoming.timeHhMm,
+                homeScore = existing.homeScore.ifBlank { incoming.homeScore },
+                awayScore = existing.awayScore.ifBlank { incoming.awayScore },
+                sourceName = existing.sourceName.ifBlank { incoming.sourceName }
+            )
+        }
+        primary.forEach { m ->
+            val k = keyOf(m)
+            byKey[k] = mergePair(byKey[k], m)
+        }
+        secondary.forEach { m ->
+            val k = keyOf(m)
+            byKey[k] = mergePair(byKey[k], m)
+        }
+        val dateFmt = SimpleDateFormat("dd.MM.yyyy", trLocale).apply {
+            isLenient = false
+            timeZone = istanbulTz
+        }
+        return byKey.values.sortedWith(
+            compareBy<FootballMatch> { m ->
+                runCatching { dateFmt.parse(m.dateDdMmYyyy)?.time ?: Long.MAX_VALUE }.getOrDefault(Long.MAX_VALUE)
+            }.thenBy { it.timeHhMm }
+        )
+    }
+
+    private fun isKnownSuperLigTeam(candidate: String): Boolean =
+        FootballTeams.superLigTeams.any { team -> matchesTeam(team, candidate) }
+
+    private fun cleanTeamCell(raw: String): String =
+        raw.replace(Regex("""\s+"""), " ").trim()
+
+    private fun looksLikeValidTeamLabel(text: String): Boolean {
+        if (text.length !in 3..45) return false
+        if (dateRegex.matches(text) || timeRegex.matches(text) || scorePairRegex.matches(text)) return false
+        if (text.all { it.isDigit() || it == '-' || it == ':' || it == '.' || it.isWhitespace() }) return false
+        val lower = text.lowercase(trLocale)
+        if (lower in setOf("v", "vs", "detay", "maç detayı", "istatistik", "hakem", "stad", "stadyum", "tarih", "saat")) return false
+        return text.any(Char::isLetter)
+    }
+
     fun parseTffSuperLigHtml(html: String): List<FootballMatch> {
         if (html.isBlank()) return emptyList()
         val doc = Jsoup.parse(html)
         val out = ArrayList<FootballMatch>()
-        val rows = doc.select("[id*=dtlHaftaninMaclari][id$=_ayrt1]")
-        for (row in rows) {
-            val dateText = row.selectFirst("[id$=_lblTarih]")?.text()?.trim().orEmpty()
-            val timeText = row.selectFirst("[id$=_lblSaat]")?.text()?.trim().orEmpty()
-            val homeText = row.selectFirst("[id$=_Label4]")?.text()?.trim().orEmpty()
-            val awayText = row.selectFirst("[id$=_Label1]")?.text()?.trim().orEmpty()
-            val homeScore = row.selectFirst("[id$=_Label5]")?.text()?.trim().orEmpty()
-            val awayScore = row.selectFirst("[id$=_Label6]")?.text()?.trim().orEmpty()
 
+        // 1) Klasik TFF DataList satırları (dtlHaftaninMaclari)
+        val primaryRows = doc.select("[id*=dtlHaftaninMaclari][id$=_ayrt1], [id*=dtlHaftaninMaclari] tr, [id*=grdHaftaninMaclari] tr")
+        for (row in primaryRows) {
+            val dateText = row.selectFirst("[id*=lblTarih]")?.text()?.trim().orEmpty()
+                .ifBlank { trDateInlineRegex.find(row.text())?.groupValues?.getOrNull(1).orEmpty() }
             if (!dateRegex.matches(dateText)) continue
-            if (homeText.isBlank() || awayText.isBlank()) continue
-            val cleanTime = if (timeRegex.matches(timeText)) timeText else "--"
+
+            val timeRaw = row.selectFirst("[id*=lblSaat]")?.text()?.trim().orEmpty()
+                .ifBlank { trTimeInlineRegex.find(row.text())?.groupValues?.getOrNull(1).orEmpty() }
+            val homeText = cleanTeamCell(
+                row.selectFirst("[id$=_Label4], [id*=lblEvSahibi], [id*=EvSahibi]")?.text().orEmpty()
+            )
+            val awayText = cleanTeamCell(
+                row.selectFirst("[id$=_Label1], [id*=lblMisafir], [id*=Misafir]")?.text().orEmpty()
+            )
+            val homeScore = row.selectFirst("[id$=_Label5], [id*=lblEvSkor]")?.text()?.trim().orEmpty()
+            val awayScore = row.selectFirst("[id$=_Label6], [id*=lblMisafirSkor]")?.text()?.trim().orEmpty()
+
+            if (!looksLikeValidTeamLabel(homeText) || !looksLikeValidTeamLabel(awayText)) continue
+            val cleanTime = if (timeRegex.matches(timeRaw)) timeRaw else "--"
 
             out += FootballMatch(
                 dateDdMmYyyy = dateText,
@@ -226,7 +321,77 @@ object FootballScheduleParser {
                 sourceName = "TFF Süper Lig"
             )
         }
-        return out
+        if (out.isNotEmpty()) return deduplicateMatchesPreservingOrder(out)
+
+        // 2) Esnek TFF tablo / kart ayrıştırıcısı (TFF şablon güncellemeleri için)
+        val candidateContainers = doc.select("table tr, div[class*=haftaninMac], div[class*=fikstur], li[class*=match], tr[class*=mac]")
+        for (row in candidateContainers) {
+            val rowText = row.text().trim()
+            if (rowText.length > 260) continue
+            val dateMatch = trDateInlineRegex.find(rowText)?.groupValues?.getOrNull(1) ?: continue
+            val timeMatch = trTimeInlineRegex.find(rowText)?.groupValues?.getOrNull(1) ?: "--"
+
+            var homeText = ""
+            var awayText = ""
+            var homeScore = ""
+            var awayScore = ""
+
+            val clubLinks = row.select("a[href*=kulup], a[href*=takim], a[href*=pageID=395], a[href*=pageID=552]")
+                .map { cleanTeamCell(it.text()) }
+                .filter { looksLikeValidTeamLabel(it) }
+                .distinct()
+            if (clubLinks.size >= 2) {
+                homeText = clubLinks[0]
+                awayText = clubLinks[1]
+            } else {
+                val cellTexts = row.select("td, span")
+                    .map { cleanTeamCell(it.ownText().ifBlank { it.text() }) }
+                    .filter { looksLikeValidTeamLabel(it) }
+                    .distinct()
+                val knownTeams = cellTexts.filter { isKnownSuperLigTeam(it) }
+                if (knownTeams.size >= 2) {
+                    homeText = knownTeams[0]
+                    awayText = knownTeams[1]
+                } else {
+                    val splitMatch = Regex("""(.{3,40}?)\s+(?:[-–]|vs\.?)\s+(.{3,40})""").find(
+                        rowText.replace(dateMatch, " ").replace(timeMatch, " ")
+                    )
+                    if (splitMatch != null) {
+                        val h = cleanTeamCell(splitMatch.groupValues[1])
+                        val a = cleanTeamCell(splitMatch.groupValues[2])
+                        if ((isKnownSuperLigTeam(h) || isKnownSuperLigTeam(a)) &&
+                            looksLikeValidTeamLabel(h) && looksLikeValidTeamLabel(a)
+                        ) {
+                            homeText = h
+                            awayText = a
+                        }
+                    }
+                }
+            }
+
+            if (homeText.isBlank() || awayText.isBlank() || normalizeTeamName(homeText) == normalizeTeamName(awayText)) {
+                continue
+            }
+            val scoreText = row.select("td, span").firstNotNullOfOrNull { el ->
+                val txt = el.text().trim()
+                scorePairRegex.matchEntire(txt)
+            }
+            if (scoreText != null) {
+                homeScore = scoreText.groupValues[1]
+                awayScore = scoreText.groupValues[2]
+            }
+
+            out += FootballMatch(
+                dateDdMmYyyy = dateMatch,
+                timeHhMm = timeMatch,
+                homeTeam = homeText,
+                awayTeam = awayText,
+                homeScore = homeScore,
+                awayScore = awayScore,
+                sourceName = "TFF Süper Lig"
+            )
+        }
+        return deduplicateMatchesPreservingOrder(out)
     }
 
     fun parseTheSportsDbJson(json: String): List<FootballMatch> {
@@ -328,8 +493,15 @@ object FootballScheduleParser {
 
 object FootballScheduleRepository {
     const val TFF_SUPER_LIG_URL = "https://www.tff.org/default.aspx?pageID=198"
-    private const val THESPORTSDB_SUPER_LIG_URL = "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4339"
-    private const val CACHE_TTL_MS = 30 * 60_000L
+    private const val THESPORTSDB_NEXT_URL_V3 = "https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=4339"
+    private const val THESPORTSDB_NEXT_URL_FALLBACK = "https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=4339"
+    private const val CACHE_TTL_MS = ConditionalHttpCache.AUTO_REFRESH_STALE_MS
+    private val istanbulTz = TimeZone.getTimeZone("Europe/Istanbul")
+
+    private fun theSportsDbSeasonUrls(season: String): List<String> = listOf(
+        "https://www.thesportsdb.com/api/v1/json/3/eventsseason.php?id=4339&s=$season",
+        "https://www.thesportsdb.com/api/v1/json/123/eventsseason.php?id=4339&s=$season"
+    )
 
     fun fetchSchedule(context: Context, force: Boolean = false): FootballScheduleResult {
         val app = context.applicationContext
@@ -341,16 +513,42 @@ object FootballScheduleRepository {
             }
         }
 
+        val favoriteTeam = FootballPreferences.getFavoriteTeam(prefs)
         val tffOutcome = fetchFromTff(app)
-        if (tffOutcome != null && tffOutcome.matches.isNotEmpty()) {
+        val tffCoversTeam = tffOutcome != null && tffOutcome.matches.isNotEmpty() && (
+            favoriteTeam.isBlank() ||
+                FootballScheduleParser.findNextMatchForTeam(favoriteTeam, tffOutcome.matches) != null
+            )
+
+        if (tffCoversTeam && tffOutcome != null) {
             FootballPreferences.saveCache(prefs, tffOutcome)
             return tffOutcome
         }
 
         val sportsDbOutcome = fetchFromTheSportsDb(app)
-        if (sportsDbOutcome != null && sportsDbOutcome.matches.isNotEmpty()) {
-            FootballPreferences.saveCache(prefs, sportsDbOutcome)
-            return sportsDbOutcome
+        val mergedMatches = when {
+            tffOutcome != null && sportsDbOutcome != null ->
+                FootballScheduleParser.mergeMatchLists(tffOutcome.matches, sportsDbOutcome.matches)
+            tffOutcome != null -> tffOutcome.matches
+            sportsDbOutcome != null -> sportsDbOutcome.matches
+            else -> emptyList()
+        }
+
+        if (mergedMatches.isNotEmpty()) {
+            val sourceLabel = when {
+                tffOutcome != null && sportsDbOutcome != null -> "TFF + TheSportsDB"
+                tffOutcome != null -> tffOutcome.sourceName
+                else -> sportsDbOutcome?.sourceName ?: "TheSportsDB"
+            }
+            val combined = FootballScheduleResult(
+                ok = true,
+                matches = mergedMatches,
+                sourceName = sourceLabel,
+                statusMessage = "${mergedMatches.size} maç okundu ($sourceLabel)",
+                fetchedAtMs = System.currentTimeMillis()
+            )
+            FootballPreferences.saveCache(prefs, combined)
+            return combined
         }
 
         return FootballScheduleResult(
@@ -373,22 +571,48 @@ object FootballScheduleRepository {
                 return null
             }
             HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 800L))
+            val prefs = context.getSharedPreferences("j", Context.MODE_PRIVATE)
+            val condPrefix = "http_cond_tff_super_lig"
+            val prevBody = prefs.getString("${condPrefix}_body", "").orEmpty()
+            val prevEtag = prefs.getString("${condPrefix}_etag", "").orEmpty()
+            val prevLm = prefs.getString("${condPrefix}_lm", "").orEmpty()
+            val reqHeaders = LinkedHashMap<String, String>().apply {
+                put("Accept-Language", "tr-TR,tr;q=0.9")
+                if (prevBody.isNotBlank()) {
+                    if (prevEtag.isNotBlank()) put("If-None-Match", prevEtag)
+                    if (prevLm.isNotBlank()) put("If-Modified-Since", prevLm)
+                }
+            }
             val conn = Net.openSafeHttpsConnection(
                 initialUrl = TFF_SUPER_LIG_URL,
                 connectTimeoutMs = 8000,
                 readTimeoutMs = 15000,
-                extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+                extraHeaders = reqHeaders
             )
             try {
                 val code = conn.responseCode
-                if (code !in 200..299) {
-                    runCatching { conn.errorStream?.close() }
-                    AppDiagnostics.recordError(context, "Futbol", "TFF Süper Lig", code, "HTTP $code")
-                    return null
+                val html: String
+                if (code == 304 && prevBody.isNotBlank()) {
+                    html = prevBody
+                    prefs.edit().putLong("${condPrefix}_ts", System.currentTimeMillis()).apply()
+                } else {
+                    if (code !in 200..299) {
+                        runCatching { conn.errorStream?.close() }
+                        AppDiagnostics.recordError(context, "Futbol", "TFF Süper Lig", code, "HTTP $code")
+                        return null
+                    }
+                    val bytes = conn.inputStream.use { Net.readLimitedBytes(it, 1024 * 1024) }
+                    val charset = resolveTffCharset(conn.contentType)
+                    html = String(bytes, charset)
+                    if (html.isNotBlank() && html.length <= 260_000) {
+                        prefs.edit()
+                            .putString("${condPrefix}_etag", conn.getHeaderField("ETag")?.trim().orEmpty())
+                            .putString("${condPrefix}_lm", conn.getHeaderField("Last-Modified")?.trim().orEmpty())
+                            .putString("${condPrefix}_body", html)
+                            .putLong("${condPrefix}_ts", System.currentTimeMillis())
+                            .apply()
+                    }
                 }
-                val bytes = conn.inputStream.use { Net.readLimitedBytes(it, 1024 * 1024) }
-                val charset = resolveTffCharset(conn.contentType)
-                val html = String(bytes, charset)
                 val matches = FootballScheduleParser.parseTffSuperLigHtml(html)
                 if (matches.isEmpty()) {
                     AppDiagnostics.recordError(context, "Futbol", "TFF Süper Lig", code, "Fikstür satırı çözümlenemedi")
@@ -411,46 +635,86 @@ object FootballScheduleRepository {
         }
     }
 
-    private fun fetchFromTheSportsDb(context: Context): FootballScheduleResult? {
-        return try {
-            val uri = URI(THESPORTSDB_SUPER_LIG_URL)
+    private fun filterUpcomingOrRecentMatches(matches: List<FootballMatch>, nowMs: Long = System.currentTimeMillis()): List<FootballMatch> {
+        if (matches.size <= 40) return matches
+        val windowStart = Calendar.getInstance(istanbulTz, Locale("tr", "TR")).apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_YEAR, -2)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val sdf = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).apply {
+            isLenient = false
+            timeZone = istanbulTz
+        }
+        val filtered = matches.filter { m ->
+            val t = runCatching { sdf.parse(m.dateDdMmYyyy)?.time }.getOrNull() ?: return@filter false
+            t >= windowStart
+        }
+        return if (filtered.isNotEmpty()) filtered else matches.takeLast(60)
+    }
+
+    private fun fetchSportsDbEndpoint(context: Context, cacheKey: String, urls: List<String>): Pair<Int?, List<FootballMatch>> {
+        var lastCode: Int? = null
+        for (url in urls) {
+            val uri = URI(url)
             val host = uri.host.orEmpty()
             val path = (uri.rawPath ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
             val rules = RobotsTxtPolicy.rulesForHost(host)
             if (!RobotsTxtPolicy.isPathAllowed(rules, path)) {
-                AppDiagnostics.recordError(context, "Futbol", "TheSportsDB", 403, "robots.txt kısıtı")
-                return null
+                lastCode = 403
+                continue
             }
             HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 800L))
-            val conn = Net.openSafeHttpsConnection(
-                initialUrl = THESPORTSDB_SUPER_LIG_URL,
-                connectTimeoutMs = 8000,
-                readTimeoutMs = 15000
-            )
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    runCatching { conn.errorStream?.close() }
-                    AppDiagnostics.recordError(context, "Futbol", "TheSportsDB", code, "HTTP $code")
-                    return null
-                }
-                val json = conn.inputStream.use { Net.readLimitedText(it, 512 * 1024) }
-                val matches = FootballScheduleParser.parseTheSportsDbJson(json)
-                if (matches.isEmpty()) {
-                    AppDiagnostics.recordError(context, "Futbol", "TheSportsDB", code, "Maç kaydı bulunamadı")
-                    return null
-                }
-                AppDiagnostics.recordSuccess(context, "Futbol", "TheSportsDB", code, matches.size, "Süper Lig fikstürü alındı")
-                FootballScheduleResult(
-                    ok = true,
-                    matches = matches,
-                    sourceName = "TheSportsDB",
-                    statusMessage = "${matches.size} maç okundu (TheSportsDB)",
-                    fetchedAtMs = System.currentTimeMillis()
+            val res = runCatching {
+                ConditionalHttpCache.getWithConditionalHeaders(
+                    context = context,
+                    cacheKey = cacheKey,
+                    url = url,
+                    connectTimeoutMs = 8000,
+                    readTimeoutMs = 15000
                 )
-            } finally {
-                conn.disconnect()
+            }.getOrNull() ?: continue
+            lastCode = res.code
+            if ((res.code in 200..299 || res.code == 304) && res.body.isNotBlank()) {
+                val parsed = FootballScheduleParser.parseTheSportsDbJson(res.body)
+                if (parsed.isNotEmpty()) return res.code to parsed
             }
+        }
+        return lastCode to emptyList()
+    }
+
+    private fun fetchFromTheSportsDb(context: Context): FootballScheduleResult? {
+        return try {
+            val season = FootballScheduleParser.currentSuperLigSeason()
+            val (seasonCode, seasonMatches) = fetchSportsDbEndpoint(
+                context = context,
+                cacheKey = "sportsdb_superlig_season_$season",
+                urls = theSportsDbSeasonUrls(season)
+            )
+            val (nextCode, nextMatches) = fetchSportsDbEndpoint(
+                context = context,
+                cacheKey = "sportsdb_superlig_next",
+                urls = listOf(THESPORTSDB_NEXT_URL_V3, THESPORTSDB_NEXT_URL_FALLBACK)
+            )
+            val merged = FootballScheduleParser.mergeMatchLists(nextMatches, seasonMatches)
+            val trimmed = filterUpcomingOrRecentMatches(merged)
+            if (trimmed.isEmpty()) {
+                val errCode = nextCode ?: seasonCode
+                AppDiagnostics.recordError(context, "Futbol", "TheSportsDB", errCode, "Maç kaydı bulunamadı")
+                return null
+            }
+            val okCode = seasonCode ?: nextCode ?: 200
+            AppDiagnostics.recordSuccess(context, "Futbol", "TheSportsDB", okCode, trimmed.size, "Süper Lig fikstürü alındı ($season)")
+            FootballScheduleResult(
+                ok = true,
+                matches = trimmed,
+                sourceName = "TheSportsDB",
+                statusMessage = "${trimmed.size} maç okundu (TheSportsDB)",
+                fetchedAtMs = System.currentTimeMillis()
+            )
         } catch (e: Exception) {
             AppDiagnostics.recordError(context, "Futbol", "TheSportsDB", null, DiagnosticsSanitizer.maskReason(e.message ?: "Hata"))
             null
@@ -468,7 +732,8 @@ object FootballScheduleRepository {
 }
 
 object FootballMatchScheduler {
-    private const val UNIQUE_WORK = "aries_football_match_check_8h"
+    private const val LEGACY_UNIQUE_WORK = "aries_football_match_check_8h"
+    private const val UNIQUE_WORK = "aries_football_match_sync_6h"
     internal const val CHANNEL_ID = "aries_football_match_day"
     private const val NOTIF_ID = 7301
 
@@ -477,6 +742,7 @@ object FootballMatchScheduler {
         val prefs = app.getSharedPreferences("j", Context.MODE_PRIVATE)
         val team = FootballPreferences.getFavoriteTeam(prefs)
         val wm = WorkManager.getInstance(app)
+        wm.cancelUniqueWork(LEGACY_UNIQUE_WORK)
         if (team.isBlank()) {
             wm.cancelUniqueWork(UNIQUE_WORK)
             return
@@ -485,9 +751,8 @@ object FootballMatchScheduler {
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
-        val request = PeriodicWorkRequestBuilder<FootballMatchWorker>(8, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<FootballMatchWorker>(6, TimeUnit.HOURS)
             .setConstraints(constraints)
-            .setInitialDelay(initialMorningDelayMs(), TimeUnit.MILLISECONDS)
             .build()
         wm.enqueueUniquePeriodicWork(
             UNIQUE_WORK,

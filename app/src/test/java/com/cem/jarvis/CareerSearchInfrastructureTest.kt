@@ -145,4 +145,14 @@ class CareerSearchInfrastructureTest {
         val expectedHm = SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date(ts))
         assertEquals("Son tarama $expectedHm, 4 / 5 kaynak okundu", CareerSourceHealthStore.formatSummary(4, 5, ts))
     }
+
+    @Test
+    fun officialSourceSpecsAreDebiasedAndIsLikelyJobResultRejectsStaticPages() {
+        assertTrue(CareerSourceAdapters.specs.none { it.url.contains("ozal.edu.tr", ignoreCase = true) })
+        assertTrue(CareerSourceAdapters.specs.any { it.url.contains("ilan.gov.tr", ignoreCase = true) })
+
+        assertFalse(CareerSourceCatalog.isLikelyJobResult("Sıkça Sorulan Sorular", "Başvuru ve alım hakkında sorular"))
+        assertFalse(CareerSourceCatalog.isLikelyJobResult("Kadro | Adet", "--- | ---"))
+        assertTrue(CareerSourceCatalog.isLikelyJobResult("Elektrik Teknisyeni Personel Alımı", "Son başvuru 20.12.2026."))
+    }
 }

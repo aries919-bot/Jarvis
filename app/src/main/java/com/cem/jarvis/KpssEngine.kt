@@ -331,6 +331,81 @@ object KpssEngine {
         return out
     }
 
+    private const val KEY_CACHE_JSON = "kpss_cache_v1"
+    private const val KEY_CACHE_TS = "kpss_cache_ts_v1"
+
+    fun isCacheStaleForAutoRefresh(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
+        return ConditionalHttpCache.isStaleOrMissing(prefs.getLong(KEY_CACHE_TS, 0L))
+    }
+
+    fun readCached(context: Context): KpssFetchResult? {
+        val prefs = context.applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_CACHE_JSON, null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val arr = obj.optJSONArray("items") ?: JSONArray()
+            val list = ArrayList<KpssAnnouncement>(arr.length())
+            for (i in 0 until arr.length()) {
+                val it = arr.optJSONObject(i) ?: continue
+                val title = NewsFeedParser.stripHtml(it.optString("title"))
+                val url = UrlSafety.sanitizeHttpsUrl(it.optString("url")) ?: continue
+                if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title) ||
+                    NewsFeedParser.isStaticInstitutionOrTable(title)
+                ) continue
+                val publishedAt = if (it.has("publishedAtMs") && !it.isNull("publishedAtMs")) {
+                    it.optLong("publishedAtMs", 0L).takeIf { ts -> ts > 0L }
+                } else null
+                list += KpssAnnouncement(
+                    id = it.optString("id", url.hashCode().toString()),
+                    title = title,
+                    url = url,
+                    source = it.optString("source", "ÖSYM / KPSS"),
+                    publishedAtMs = publishedAt,
+                    publishedLabel = it.optString("publishedLabel", CareerCadreRadar.FALLBACK_DATE_MESSAGE),
+                    category = it.optString("category", "KPSS Haber"),
+                    isOfficialOsym = it.optBoolean("isOfficialOsym", false)
+                )
+            }
+            val fetchedAtMs = obj.optLong("fetchedAtMs", prefs.getLong(KEY_CACHE_TS, 0L))
+            KpssFetchResult(
+                items = list,
+                osymOk = obj.optBoolean("osymOk", false),
+                osymTlsBlocked = obj.optBoolean("osymTlsBlocked", false),
+                osymStatusText = obj.optString("osymStatusText", "Önbellek yüklendi."),
+                fetchedAtMs = fetchedAtMs
+            )
+        }.getOrNull()
+    }
+
+    private fun saveCache(context: Context, result: KpssFetchResult) {
+        val prefs = context.applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
+        val arr = JSONArray()
+        result.items.take(40).forEach { ann ->
+            arr.put(
+                JSONObject()
+                    .put("id", ann.id)
+                    .put("title", ann.title)
+                    .put("url", ann.url)
+                    .put("source", ann.source)
+                    .put("publishedAtMs", ann.publishedAtMs ?: JSONObject.NULL)
+                    .put("publishedLabel", ann.publishedLabel)
+                    .put("category", ann.category)
+                    .put("isOfficialOsym", ann.isOfficialOsym)
+            )
+        }
+        val root = JSONObject()
+            .put("items", arr)
+            .put("osymOk", result.osymOk)
+            .put("osymTlsBlocked", result.osymTlsBlocked)
+            .put("osymStatusText", result.osymStatusText)
+            .put("fetchedAtMs", result.fetchedAtMs)
+        prefs.edit()
+            .putString(KEY_CACHE_JSON, root.toString())
+            .putLong(KEY_CACHE_TS, result.fetchedAtMs)
+            .apply()
+    }
+
     fun fetchOsymLive(context: Context, forceNewsRefresh: Boolean = false): KpssFetchResult {
         val app = context.applicationContext
         val collected = ArrayList<KpssAnnouncement>()
@@ -355,28 +430,31 @@ object KpssEngine {
                     continue
                 }
                 HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 700L))
-                val conn = Net.openSafeHttpsConnection(
-                    initialUrl = pageUrl,
+                val cond = ConditionalHttpCache.getWithConditionalHeaders(
+                    context = app,
+                    cacheKey = "osym_" + label.hashCode(),
+                    url = pageUrl,
                     connectTimeoutMs = 8000,
                     readTimeoutMs = 15000,
                     extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
                 )
-                try {
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        runCatching { conn.errorStream?.close() }
-                        AppDiagnostics.recordError(app, "KPSS", label, code, "HTTP $code")
-                        statusNotes += "$label: HTTP $code"
-                        continue
-                    }
-                    val html = conn.inputStream.use { Net.readLimitedText(it, 1024 * 1024) }
-                    val parsed = parseOsymHtml(html, pageUrl, label)
-                    collected.addAll(parsed)
-                    if (parsed.isNotEmpty()) osymOk = true
-                    AppDiagnostics.recordSuccess(app, "KPSS", label, code, parsed.size, "Resmî ÖSYM sayfası okundu")
-                } finally {
-                    conn.disconnect()
+                val code = cond.code
+                if (code != 304 && code !in 200..299) {
+                    AppDiagnostics.recordError(app, "KPSS", label, code, "HTTP $code")
+                    statusNotes += "$label: HTTP $code"
+                    continue
                 }
+                val parsed = parseOsymHtml(cond.body, pageUrl, label)
+                collected.addAll(parsed)
+                if (parsed.isNotEmpty() || cond.fromConditionalCache) osymOk = true
+                AppDiagnostics.recordSuccess(
+                    app,
+                    "KPSS",
+                    label,
+                    code,
+                    parsed.size,
+                    if (cond.fromConditionalCache) "Önbellek doğrulandı (304)" else "Resmî ÖSYM sayfası okundu"
+                )
             } catch (e: Exception) {
                 val tlsIssue = isTlsCertificateException(e)
                 if (tlsIssue) osymTlsBlocked = true
@@ -433,13 +511,17 @@ object KpssEngine {
             else -> statusNotes.firstOrNull() ?: "KPSS / ÖSYM duyurusu alınamadı."
         }
 
-        return KpssFetchResult(
+        val result = KpssFetchResult(
             items = sorted,
             osymOk = osymOk,
             osymTlsBlocked = osymTlsBlocked,
             osymStatusText = statusText,
             fetchedAtMs = System.currentTimeMillis()
         )
+        if (sorted.isNotEmpty() || osymOk) {
+            saveCache(app, result)
+        }
+        return result
     }
 
     internal fun isTlsCertificateException(error: Throwable?): Boolean {

@@ -132,6 +132,45 @@ class FootballEngineTest {
         assertEquals("", FootballPreferences.getFavoriteTeam(prefs))
     }
 
+    @Test
+    fun parseTffSuperLigHtml_handlesFlexibleClubLinkTableRows_andMergesWithSeason() {
+        val flexibleHtml = """
+            <html><body>
+              <table class="fikstur">
+                <tr>
+                  <td>06.12.2026</td>
+                  <td>19:00</td>
+                  <td><a href="/default.aspx?pageID=395&kulupID=1">FENERBAHÇE A.Ş.</a></td>
+                  <td> - </td>
+                  <td><a href="/default.aspx?pageID=395&kulupID=2">TRABZONSPOR A.Ş.</a></td>
+                </tr>
+              </table>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = FootballScheduleParser.parseTffSuperLigHtml(flexibleHtml)
+        assertEquals(1, parsed.size)
+        assertEquals("06.12.2026", parsed[0].dateDdMmYyyy)
+        assertEquals("19:00", parsed[0].timeHhMm)
+        assertTrue(FootballScheduleParser.matchesTeam("Fenerbahçe", parsed[0].homeTeam))
+        assertTrue(FootballScheduleParser.matchesTeam("Trabzonspor", parsed[0].awayTeam))
+
+        val secondary = listOf(
+            FootballMatch("06.12.2026", "16:00", "Fenerbahce", "Trabzonspor", sourceName = "TheSportsDB"),
+            FootballMatch("13.12.2026", "20:00", "Galatasaray", "Besiktas", sourceName = "TheSportsDB")
+        )
+        val merged = FootballScheduleParser.mergeMatchLists(parsed, secondary)
+        assertEquals(2, merged.size)
+        assertEquals("19:00", merged[0].timeHhMm)
+        assertEquals("TFF Süper Lig", merged[0].sourceName)
+
+        val sdf = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR")).apply {
+            timeZone = TimeZone.getTimeZone("Europe/Istanbul")
+        }
+        assertEquals("2026-2027", FootballScheduleParser.currentSuperLigSeason(sdf.parse("30.11.2026 12:00")!!.time))
+        assertEquals("2025-2026", FootballScheduleParser.currentSuperLigSeason(sdf.parse("15.03.2026 12:00")!!.time))
+    }
+
     private class InMemoryPrefs(
         private val map: MutableMap<String, Any?> = mutableMapOf()
     ) : SharedPreferences {

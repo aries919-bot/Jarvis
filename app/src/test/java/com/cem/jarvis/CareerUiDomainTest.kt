@@ -180,6 +180,14 @@ class CareerUiDomainTest {
         publicFields as CareerCardStructuredFields.PublicFields
         assertEquals("Devlet Su İşleri Genel Müdürlüğü", publicFields.institution)
         assertTrue(publicFields.kpssRequirement.contains("KPSS"))
+        assertEquals("--", publicFields.quotaText)
+
+        val withQuota = CareerCardFieldExtractor.extract(
+            title = "DSİ 25 sürekli işçi alımı",
+            snippet = "Elektrik teknisyeni kadrosu için son başvuru: 20.06.2026",
+            url = "https://www.dsi.gov.tr/duyuru/100"
+        ) as CareerCardStructuredFields.PublicFields
+        assertEquals("25 kadro", withQuota.quotaText)
 
         val privateFields = CareerCardFieldExtractor.extract(
             title = "Pano Montaj Teknisyeni",
@@ -192,6 +200,7 @@ class CareerUiDomainTest {
         assertEquals("--", privateFields.location)
         assertEquals("Vardiyalı", privateFields.workType)
         assertEquals("Tarih ilanda", privateFields.deadlineText)
+        assertEquals("--", privateFields.quotaText)
     }
 
     @Test

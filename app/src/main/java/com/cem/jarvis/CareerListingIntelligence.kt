@@ -141,10 +141,11 @@ object CareerListingIntelligence {
      */
     fun extractQuota(text: String): String? {
         val normalized = normalize(text)
+        val mod = """(?:(?:surekli|daimi|sozlesmeli|kadrolu|gecici|mevsimlik)\s+)?"""
         val patterns = listOf(
-            Regex("""toplam\s+(\d[\d.]*)\s*(?:kişi|kisi|kişilik|kisilik|personel|işçi|isci|kontenjan|pozisyon|memur|teknisyen|tekniker)\b"""),
+            Regex("""toplam\s+(\d[\d.]*)\s*${mod}(?:kişi|kisi|kişilik|kisilik|personel|işçi|isci|kontenjan|pozisyon|kadro|memur|teknisyen|tekniker)\b"""),
             Regex("""(\d[\d.]*)\s*(?:kişilik|kisilik|kişi|kisi)\s*(?:kadro|personel|alım|alim|kontenjan|pozisyon)?\b"""),
-            Regex("""(\d[\d.]*)\s*(?:personel|işçi|isci|kontenjan|pozisyon)\s*(?:alımı|alimi|istihdam|kadrosu)?\b""")
+            Regex("""(\d[\d.]*)\s*${mod}(?:personel|işçi|isci|kontenjan|pozisyon|kadro|memur|teknisyen|tekniker)\b""")
         )
         val raw = patterns.asSequence().mapNotNull { it.find(normalized)?.groupValues?.getOrNull(1) }.firstOrNull()
             ?: return null

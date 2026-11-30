@@ -366,6 +366,20 @@ object CareerSourceCatalog {
     }
 
     fun isLikelyJobResult(title: String, snippet: String): Boolean {
+        if (NewsFeedParser.isStaticInstitutionOrTable(title, snippet)) return false
+        val leadNorm = CareerCategoryMapper.normalizeTurkish("$title ${NewsFeedParser.firstSentence(snippet)}")
+        val leadIndicators = listOf(
+            "personel", "isci", "alim", "alimi", "ilan", "ilani", "ilanlari",
+            "kadro", "basvuru", "pozisyon", "sinav", "memur", "teknisyen",
+            "tekniker", "muhendis", "kura", "noter", "evrak", "nihai liste",
+            "yerlestirme", "staj", "stajyer", "genclik programi", "isgucu uyum",
+            "sozlesmeli", "job", "vacancy"
+        )
+        val hasLeadWord = leadIndicators.any { term ->
+            Regex("(?<![a-z0-9])${Regex.escape(term)}(?![a-z0-9])").containsMatchIn(leadNorm) ||
+                (term.length >= 5 && term in leadNorm)
+        }
+        if (!hasLeadWord) return false
         val text = (title + " " + snippet).lowercase(Locale("tr", "TR"))
         val indicators = listOf(
             "personel al", "işçi al", "is ilan", "iş ilan", "ilanı", "ilanlari", "ilanları",
@@ -722,7 +736,7 @@ object CareerSearchEngine {
     private fun queryList(category: Int, role: String, city: String): List<String> {
         val year = Calendar.getInstance().get(Calendar.YEAR)
         val r = role.ifBlank { "elektrik teknisyeni pano montaj bakım üretim depo operatör satış işçi personel" }
-        val c = city.ifBlank { "Malatya Türkiye" }
+        val c = city.ifBlank { "Türkiye" }
         val publicKpss = listOf(
             "site:osym.gov.tr KPSS-$year/2 ortaöğretim P94 merkezi yerleştirme tercih kılavuzu",
             "site:osym.gov.tr KPSS ortaöğretim P94 $year/2 nitelik kodu 2023 2001",
@@ -731,7 +745,7 @@ object CareerSearchEngine {
             "site:isealimkariyerkapisi.cbiko.gov.tr lise ortaöğretim personel alımı KPSS $year $c",
             "site:ilan.gov.tr personel alımı lise ortaöğretim KPSS $year $c",
             "site:resmigazete.gov.tr personel alımı atama ortaöğretim KPSS $year $c",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr 4/B sözleşmeli personel alımı KPSS ortaöğretim $year",
+            "site:ilan.gov.tr OR site:kamuilan.sbb.gov.tr 4/B sözleşmeli personel alımı KPSS ortaöğretim $year",
             "site:icisleri.gov.tr OR site:personeltemin.msb.gov.tr OR site:jandarma.gov.tr OR site:sg.gov.tr personel temin memur işçi sınav kura sonuç $year",
             "site:personeltemin.jandarma.gov.tr uzman erbaş astsubay personel alımı başvuru son tarih $year",
             "site:memur365.com/kamu-personel-alimi kamu personel alımı başvuru tarihi şartlar son tarih $year",
@@ -742,18 +756,14 @@ object CareerSearchEngine {
             "site:esube.iskur.gov.tr açık iş ilanı $r $c $year",
             "site:acikisharita.iskur.gov.tr $c elektrik teknisyen işçi açık iş $year",
             "site:yerelyonetimler.csb.gov.tr belediye işçi personel alımı $year $c",
-            "site:malatya.bel.tr personel alımı iş ilanı $year",
-            "site:battalgazi.bel.tr personel işçi alımı $year",
-            "site:yesilyurt.bel.tr personel işçi alımı $year",
+            "site:bel.tr belediye personel işçi alımı başvuru $year $c",
+            "site:iskur.gov.tr sürekli işçi personel alımı başvuru $year $c",
             "site:gov.tr personel alımı KPSS ortaöğretim lise P94 $year",
             "site:gov.tr sürekli işçi alımı İŞKUR kura noter kurası $year",
             "site:gov.tr sözleşmeli personel alım ilanı son başvuru $year",
             "site:gov.tr elektrik teknisyeni tekniker bakım onarım personel alımı $year",
             "site:gov.tr kura sonuçları asıl yedek sınav mülakat personel $year",
             "site:bel.tr belediye şirketi personel işçi alımı başvuru $year $c",
-            "site:malatyatso.org.tr İŞKUR açık iş ilanları $year",
-            "site:malorsa.org.tr personel alım ilanı Malatya OSB $year",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr İŞKUR kura personel işçi alımı sonuçları $year",
             "site:icisleri.gov.tr OR site:jandarma.gov.tr OR site:sg.gov.tr sözleşmeli destek personeli işçi alımı başvuru kura sonuç $year",
             "site:personeltemin.msb.gov.tr uzman erbaş teknik sınıf personel temin başvuru sonuç $year",
             "site:memur365.com/kamu-personel-alimi kamu personel alımı başvuru tarihi şartlar son tarih $year",
@@ -796,7 +806,7 @@ object CareerSearchEngine {
             "site:guc.iskur.gov.tr \"Geleceğim Meslekte\" meslek yüksekokulu MYO son sınıf danışmanlık işveren $year",
             "site:ulusalstajprogrami.iskur.gov.tr OR site:staj.iskur.gov.tr OR site:stajportali.iskur.gov.tr üniversite öğrencisi lise ve üniversite Ulusal Staj Programı teknik staj $year",
             "site:esube.iskur.gov.tr/Istihdam/IstNeetIupArama.aspx NEET İşgücü Uyum Programı İUP ilçe başvuru $year",
-            "elektrik öğrencisi zorunlu staj Malatya Elazığ Adıyaman üniversite kurum işyeri başvurusu $year"
+            "elektrik öğrencisi zorunlu staj $c üniversite kurum işyeri başvurusu $year"
         )
         val postAssociate = listOf(
             "elektrik teknikeri ön lisans mezunu KPSS P93 personel alımı $year",
@@ -809,7 +819,7 @@ object CareerSearchEngine {
             "site:kgm.gov.tr noter kurası işçi alımı kura sonuçları $year",
             "site:ant.gov.tr personel alımı noter kurası asıl yedek sonuç $year",
             "site:iskur.gov.tr kura ile işçi alımı başvuru kura sonuçları $year",
-            "noter kurası işçi alımı elektrikçi teknisyen Malatya Elazığ Adıyaman $year",
+            "noter kurası işçi alımı elektrikçi teknisyen $c $year",
             "kamu işçi alımı evrak kontrol kuraya katılacaklar kura sonucu $year",
             "kamu personel alımı kura tarihi saat asıl yedek liste sonuçları $year",
             "işçi alımı sınav yeri sınav tarihi mülakat sonucu nihai liste $year"
@@ -1021,9 +1031,9 @@ object CareerSearchEngine {
         }
     }
 
-    private fun fetchAdaptersCached(): CareerSourceAdapters.AdapterOutcome {
+    private fun fetchAdaptersCached(context: Context? = null): CareerSourceAdapters.AdapterOutcome {
         adapterCache.get("official")?.let { return it }
-        val outcome = CareerSourceAdapters.collectPublicSources(circuitBreaker)
+        val outcome = CareerSourceAdapters.collectPublicSources(circuitBreaker, context = context)
         adapterCache.put("official", outcome)
         return outcome
     }
@@ -1031,7 +1041,7 @@ object CareerSearchEngine {
     private fun collect(
         queries: List<String>,
         timeoutSeconds: Long,
-        city: String = "Malatya",
+        city: String = "Türkiye",
         initialHits: Collection<Net.Hit> = emptyList(),
         initialErrors: List<String> = emptyList(),
         initialSuccessfulQueries: Int = 0,
@@ -1168,12 +1178,13 @@ object CareerSearchEngine {
         category: Int,
         role: String,
         city: String,
-        cloudToken: String = ""
+        cloudToken: String = "",
+        context: Context? = null
     ): CareerScanBatch {
         val cacheKey = "search:$category|${role.lowercase(Locale.ROOT).trim()}|${city.lowercase(Locale.ROOT).trim()}"
         queryCache.get(cacheKey)?.let { return it }
 
-        val adapterOutcome = fetchAdaptersCached()
+        val adapterOutcome = fetchAdaptersCached(context)
         val adapterSuccess = if (adapterOutcome.health.any { it.ok && it.itemCount > 0 }) 1 else 0
         val adapterHits = adapterOutcome.hits.filter(::isEligibleSearchResult)
 
@@ -1235,8 +1246,13 @@ object CareerSearchEngine {
         return batch.hits
     }
 
-    fun dailySearchBatch(role: String, city: String, cloudToken: String = ""): CareerScanBatch {
-        val adapterOutcome = CareerSourceAdapters.collectPublicSources(circuitBreaker)
+    fun dailySearchBatch(
+        role: String,
+        city: String,
+        cloudToken: String = "",
+        context: Context? = null
+    ): CareerScanBatch {
+        val adapterOutcome = CareerSourceAdapters.collectPublicSources(circuitBreaker, context = context)
         adapterCache.put("official", adapterOutcome)
         val adapterSuccess = if (adapterOutcome.health.any { it.ok && it.itemCount > 0 }) 1 else 0
         val adapterHits = adapterOutcome.hits.filter(::isEligibleSearchResult)
@@ -1277,14 +1293,13 @@ object CareerSearchEngine {
         val preferredCities = city.split(',', ';')
             .map { it.trim() }
             .filter { it.length >= 3 && !it.contains("servis", true) && !it.contains("konaklama", true) }
-        val primaryCity = preferredCities.firstOrNull() ?: "Malatya"
+        val primaryCity = preferredCities.firstOrNull() ?: "Türkiye"
 
         val profileQueries = roleTerms.map { term ->
-            "$term $primaryCity Türkiye iş ilanı başvuru $year"
+            "$term $primaryCity iş ilanı başvuru $year"
         } + listOf(
             "$role $primaryCity personel işçi teknisyen iş ilanı $year",
-            "$role Malatya Battalgazi Yeşilyurt Elazığ Adıyaman iş ilanı $year",
-            "$role Türkiye geneli servis lojman konaklama iş ilanı $year"
+            "$role Türkiye geneli iş ilanı başvuru $year"
         )
         val kpssQueries = listOf(
             "site:osym.gov.tr KPSS-2026/2 tercih kılavuzu ortaöğretim P94 TABLO-1 kadro kontenjan nitelik kodu",
@@ -1301,16 +1316,14 @@ object CareerSearchEngine {
             "site:memurlar.net kamu personel alımı başvuru başladı son başvuru tarihi $year",
             "site:ilan.gov.tr personel alımı lise KPSS $year",
             "site:resmigazete.gov.tr atama personel alımı $year",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr 4/B personel alımı ön değerlendirme yedek sonuç kura $year"
+            "site:ilan.gov.tr OR site:kamuilan.sbb.gov.tr 4/B sözleşmeli personel alımı başvuru sınav kura $year"
         )
         val iskUrAndLocal = listOf(
             "site:esube.iskur.gov.tr $primaryCity açık iş elektrik teknisyen üretim depo işçi $year",
             "site:acikisharita.iskur.gov.tr $primaryCity açık iş ilanları elektrik üretim depo $year",
-            "site:malatyatso.org.tr İŞKUR iş ilanları Malatya Yeşilyurt Battalgazi $year",
-            "site:malorsa.org.tr Malatya Merkez 1 OSB personel alımı iş ilanı $year",
-            "site:malatya.bel.tr OR site:battalgazi.bel.tr OR site:yesilyurt.bel.tr personel işçi alımı $year",
+            "site:iskur.gov.tr açık iş ilanları personel işçi alımı $primaryCity $year",
+            "site:bel.tr belediye personel işçi alımı başvuru $primaryCity $year",
             "site:yerelyonetimler.csb.gov.tr belediye personel işçi alımı $year",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr İŞKUR Gençlik Programı kura sonuçları personel alımı $year",
             "site:icisleri.gov.tr OR site:csgb.gov.tr OR site:pgm.ktb.gov.tr OR site:ssb.gov.tr personel alım ilanı başvuru sınav sonuç yedek $year",
             "site:personeltemin.msb.gov.tr OR site:jandarma.gov.tr OR site:sg.gov.tr personel temin kura sınav sonuç duyuru $year"
         )
@@ -1321,7 +1334,7 @@ object CareerSearchEngine {
             "site:iskur.gov.tr kura çekimi işçi alımı kura tarihi sonuç listesi $year",
             "kamu işçi alımı noter kurası evrak kontrol kuraya katılacak aday listesi $year",
             "kamu personel alımı kura sonuçları asıl yedek aday sınav tarihi nihai sonuç $year",
-            "Malatya Elazığ Adıyaman kamu işçi alımı kura tarihi kura sonucu $year",
+            "$primaryCity kamu işçi alımı kura tarihi kura sonucu $year",
             "işçi alımı sözlü sınav tarihi sınav yeri sınav sonucu nihai liste $year"
         )
         val employerQueries = listOf(
@@ -1366,7 +1379,7 @@ object CareerSearchEngine {
         )
     }
 
-    fun dailySearch(role: String = "", city: String = "Malatya"): List<Net.Hit> {
+    fun dailySearch(role: String = "", city: String = "Türkiye"): List<Net.Hit> {
         val batch = dailySearchBatch(role, city)
         if (!batch.hasAnySuccessfulQuery) throw java.io.IOException("Günlük kaynak taramasında hiçbir arama sorgusu başarıyla tamamlanmadı.")
         return batch.hits
@@ -1582,6 +1595,7 @@ object CareerMonitorScheduler {
     private const val UNIQUE_LEGACY = "aries_daily_career_scan"
     private const val UNIQUE_MORNING = "aries_career_morning_scan"
     private const val UNIQUE_EVENING = "aries_career_evening_scan"
+    private const val UNIQUE_PERIODIC_6H = "aries_career_periodic_6h"
     private const val UNIQUE_MANUAL = "aries_career_manual_scan"
 
     private fun constraints(requireBatteryNotLow: Boolean = false) = androidx.work.Constraints.Builder()
@@ -1589,39 +1603,23 @@ object CareerMonitorScheduler {
         .setRequiresBatteryNotLow(requireBatteryNotLow)
         .build()
 
-    private fun nextDelay(hour: Int, minute: Int): Long {
-        val now = Calendar.getInstance()
-        val target = (now.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return (target.timeInMillis - now.timeInMillis).coerceAtLeast(0L)
-    }
-
-    private fun scheduleSlot(context: Context, uniqueName: String, label: String, hour: Int, minute: Int) {
-        val request = androidx.work.PeriodicWorkRequestBuilder<CareerDailyWorker>(24, TimeUnit.HOURS)
-            .setInitialDelay(nextDelay(hour, minute), TimeUnit.MILLISECONDS)
+    /** Runs every 6 hours (4x/day) under network + battery constraints. */
+    fun schedule(context: Context) {
+        val wm = androidx.work.WorkManager.getInstance(context.applicationContext)
+        wm.cancelUniqueWork(UNIQUE_LEGACY)
+        wm.cancelUniqueWork(UNIQUE_MORNING)
+        wm.cancelUniqueWork(UNIQUE_EVENING)
+        val request = androidx.work.PeriodicWorkRequestBuilder<CareerDailyWorker>(6, TimeUnit.HOURS)
             .setConstraints(constraints(requireBatteryNotLow = true))
             .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .setInputData(androidx.work.workDataOf("manual_run" to false, "scan_slot" to label))
-            .addTag(uniqueName)
+            .setInputData(androidx.work.workDataOf("manual_run" to false, "scan_slot" to "6 saatlik"))
+            .addTag(UNIQUE_PERIODIC_6H)
             .build()
-        androidx.work.WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            uniqueName,
+        wm.enqueueUniquePeriodicWork(
+            UNIQUE_PERIODIC_6H,
             androidx.work.ExistingPeriodicWorkPolicy.KEEP,
             request
         )
-    }
-
-    /** Two independent daily windows. WorkManager can defer them under Android battery management. */
-    fun schedule(context: Context) {
-        val wm = androidx.work.WorkManager.getInstance(context)
-        wm.cancelUniqueWork(UNIQUE_LEGACY)
-        scheduleSlot(context, UNIQUE_MORNING, "Sabah", 8, 30)
-        scheduleSlot(context, UNIQUE_EVENING, "Akşam", 20, 30)
     }
 
     /**
@@ -1684,10 +1682,11 @@ object CareerMonitorScheduler {
     }
 
     fun cancel(context: Context) {
-        val wm = androidx.work.WorkManager.getInstance(context)
+        val wm = androidx.work.WorkManager.getInstance(context.applicationContext)
         wm.cancelUniqueWork(UNIQUE_LEGACY)
         wm.cancelUniqueWork(UNIQUE_MORNING)
         wm.cancelUniqueWork(UNIQUE_EVENING)
+        wm.cancelUniqueWork(UNIQUE_PERIODIC_6H)
         // KPSS-2026/2 takvim hatırlatmaları, ilan taraması kapalı olsa bile korunur.
     }
 
@@ -1982,11 +1981,13 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                 "career_role",
                 "elektrik teknisyeni, pano montajı, bakım-onarım, üretim, depo, operatör, satış, beden işçisi"
             ).orEmpty()
-            val city = prefs.getString(
-                "career_place",
-                "Malatya, Battalgazi, Yeşilyurt, Elazığ, Adıyaman; servis/konaklama varsa Türkiye geneli"
-            ).orEmpty()
-            val batch = CareerSearchEngine.dailySearchBatch(role, city, SecureStore.read(applicationContext, "bulut"))
+            val city = prefs.getString("career_place", "Türkiye").orEmpty().ifBlank { "Türkiye" }
+            val batch = CareerSearchEngine.dailySearchBatch(
+                role = role,
+                city = city,
+                cloudToken = SecureStore.read(applicationContext, "bulut"),
+                context = applicationContext
+            )
             if (!batch.hasAnySuccessfulQuery) {
                 prefs.edit()
                     .putBoolean("career_monitor_is_running", false)

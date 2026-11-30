@@ -310,15 +310,24 @@ class NewsActivity : Activity() {
     private fun ensureFootballSchedule(force: Boolean = false) {
         val prefs = getSharedPreferences("j", MODE_PRIVATE)
         val team = FootballPreferences.getFavoriteTeam(prefs)
-        if (team.isBlank() || loadingFootball) return
-        if (!force && footballSchedule != null) return
+        if (team.isBlank()) return
+        val cached = FootballPreferences.readCache(prefs)
+        if (cached != null && (footballSchedule == null || !force)) {
+            footballSchedule = cached
+        }
+        if (loadingFootball) return
+        val isStale = cached == null ||
+            ConditionalHttpCache.isStaleOrMissing(cached.updatedAtMs)
+        if (!force && !isStale) return
         loadingFootball = true
         ioExecutor.execute {
             val res = FootballScheduleRepository.fetchSchedule(applicationContext, force = force)
             runOnUiThread {
                 loadingFootball = false
                 if (!isFinishing && !isDestroyed) {
-                    footballSchedule = res
+                    if (res.ok || footballSchedule == null) {
+                        footballSchedule = res
+                    }
                     if (activeTab == NewsTab.SPORTS) renderActiveTab()
                 }
             }
@@ -384,8 +393,13 @@ class NewsActivity : Activity() {
                         )
                     )
                 } else {
-                    body.addView(Ui.text(this, "Bu hafta takvimde maç görünmüyor (${sched.sourceName}).", 12f, Pal.MUTED))
+                    body.addView(Ui.text(this, "Takvimde yaklaşan maç görünmüyor (${sched.sourceName}).", 12f, Pal.MUTED))
                 }
+                val fixtureClock = ConditionalHttpCache.formatUpdatedClock(sched.fetchedAtMs)
+                body.addView(
+                    Ui.text(this, "${sched.sourceName} · Son güncelleme: $fixtureClock", 11f, Pal.MUTED)
+                        .apply { setPadding(0, dp(4), 0, 0) }
+                )
             }
         }
         return outer
@@ -405,13 +419,13 @@ class NewsActivity : Activity() {
         val allItems = state?.items.orEmpty()
         val items = filteredItemsForActiveTab()
 
-        val updatedLabel = NewsDateParser.formatTr(state?.updatedAtMs)
+        val updatedClock = ConditionalHttpCache.formatUpdatedClock(state?.updatedAtMs ?: 0L)
         statusLabel.text = when {
             isLoading && allItems.isEmpty() -> "RSS kaynakları kontrol ediliyor…"
             state != null && state.isStaleOrOffline && allItems.isNotEmpty() ->
-                "Çevrimdışı / önbellek · Son güncelleme: $updatedLabel"
+                "Önbellek · Son güncelleme: $updatedClock"
             allItems.isNotEmpty() ->
-                "${items.size} haber · Son güncelleme: $updatedLabel"
+                "${items.size} haber · Son güncelleme: $updatedClock"
             state?.errorMessage != null -> state.errorMessage
             else -> "Henüz haber verisi yok"
         }
@@ -548,7 +562,7 @@ class NewsActivity : Activity() {
             card2.addView(
                 Ui.text(
                     this,
-                    "Önbellek anında açılır ve arka planda 6 saatte bir yenilenir. İş ilanı kayıtları yalnızca İş ve Kariyer ekranında tutulur.",
+                    "Önbellek anında açılır; 3 saatten eskiyse arka planda sessizce güncellenir. WorkManager ayrıca 6 saatte bir (günde 4 kez) arka plan taraması yapar. İş ilanı kayıtları yalnızca İş ve Kariyer ekranında tutulur.",
                     12f,
                     Pal.MUTED
                 ).apply { setPadding(0, dp(4), 0, 0) }
