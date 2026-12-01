@@ -233,12 +233,69 @@ object CareerCityFilter {
         "Şırnak", "Bartın", "Ardahan", "Iğdır", "Yalova", "Karabük", "Kilis", "Osmaniye", "Düzce"
     )
 
+    val MALATYA_DISTRICTS = listOf(
+        "Tümü", "Battalgazi", "Yeşilyurt", "Akçadağ", "Arapgir", "Arguvan",
+        "Darende", "Doğanşehir", "Doğanyol", "Hekimhan", "Kale", "Kuluncak", "Pütürge", "Yazıhan"
+    )
+
     fun extractCityOrNull(title: String, snippet: String, url: String): String? {
         val haystack = normalizeCityToken("$title $snippet $url")
         return knownProvinces.firstOrNull { city ->
             val norm = normalizeCityToken(city)
             Regex("""(?<![a-z0-9])${Regex.escape(norm)}(?![a-z0-9])""").containsMatchIn(haystack)
         }
+    }
+
+    fun extractMalatyaDistrictOrNull(title: String, snippet: String, url: String): String? {
+        val haystack = normalizeCityToken("$title $snippet $url")
+        return MALATYA_DISTRICTS.drop(1).firstOrNull { district ->
+            val norm = normalizeCityToken(district)
+            Regex("""(?<![a-z0-9])${Regex.escape(norm)}(?![a-z0-9])""").containsMatchIn(haystack)
+        }
+    }
+}
+
+data class CareerAdvancedFilter(
+    val salaryOnly: Boolean = false,
+    val malatyaDistrict: String = "Tümü",
+    val workType: String = "Tümü",
+    val kpssType: String = "Tümü",
+    val sortByDeadlineFirst: Boolean = true
+) {
+    fun hasActiveFilters(): Boolean =
+        salaryOnly || malatyaDistrict != "Tümü" || workType != "Tümü" || kpssType != "Tümü" || !sortByDeadlineFirst
+
+    fun activeCount(): Int {
+        var c = 0
+        if (salaryOnly) c++
+        if (malatyaDistrict != "Tümü") c++
+        if (workType != "Tümü") c++
+        if (kpssType != "Tümü") c++
+        if (!sortByDeadlineFirst) c++
+        return c
+    }
+
+    fun matches(title: String, snippet: String, url: String): Boolean {
+        val facts = CareerListingIntelligence.analyze(title, snippet, url)
+        if (salaryOnly && facts.salaryText.isNullOrBlank()) return false
+        if (malatyaDistrict != "Tümü") {
+            val matchTarget = if (malatyaDistrict == "Malatya") "Malatya" else malatyaDistrict
+            if (!CareerCityFilter.matchesLocation(title, snippet, url, matchTarget)) return false
+        }
+        if (workType != "Tümü") {
+            val detected = facts.workTypeText.orEmpty()
+            if (!detected.equals(workType, ignoreCase = true)) return false
+        }
+        if (kpssType != "Tümü") {
+            val detectedKpss = facts.kpssScoreType.orEmpty()
+            if (!detectedKpss.equals(kpssType, ignoreCase = true)) return false
+        }
+        return true
+    }
+
+    companion object {
+        val WORK_TYPE_OPTIONS = listOf("Tümü", "Vardiyalı", "Tam zamanlı", "Uzaktan / Hibrit", "Sözleşmeli")
+        val KPSS_TYPE_OPTIONS = listOf("Tümü", "P94", "P93", "P3", "KPSS'siz")
     }
 }
 
@@ -250,7 +307,8 @@ sealed class CareerCardStructuredFields {
         val kpssRequirement: String,
         val applicationChannel: String,
         val deadlineText: String,
-        val quotaText: String = "--"
+        val quotaText: String = "--",
+        val salaryText: String = "--"
     ) : CareerCardStructuredFields()
 
     data class PrivateFields(
@@ -260,7 +318,8 @@ sealed class CareerCardStructuredFields {
         val location: String,
         val workType: String,
         val deadlineText: String,
-        val quotaText: String = "--"
+        val quotaText: String = "--",
+        val salaryText: String = "--"
     ) : CareerCardStructuredFields()
 }
 
@@ -314,20 +373,13 @@ object CareerCardFieldExtractor {
                 kpssRequirement = kpss,
                 applicationChannel = channel,
                 deadlineText = deadline.label,
-                quotaText = quota
+                quotaText = quota,
+                salaryText = facts.salaryText ?: "--"
             )
         } else {
             val company = sourceName ?: "--"
             val location = CareerCityFilter.extractCityOrNull(title, snippet, url) ?: "--"
-            val workType = when {
-                norm.contains("staj") -> "Staj"
-                norm.contains("vardiyali") -> "Vardiyalı"
-                norm.contains("uzaktan") || norm.contains("hibrit") -> "Uzaktan / Hibrit"
-                norm.contains("tam zamanli") -> "Tam zamanlı"
-                norm.contains("sozlesmeli") -> "Sözleşmeli"
-                norm.contains("gecici") -> "Geçici"
-                else -> "--"
-            }
+            val workType = facts.workTypeText ?: "--"
             return CareerCardStructuredFields.PrivateFields(
                 category = uiCategory,
                 company = company,
@@ -335,7 +387,8 @@ object CareerCardFieldExtractor {
                 location = location,
                 workType = workType,
                 deadlineText = deadline.label,
-                quotaText = quota
+                quotaText = quota,
+                salaryText = facts.salaryText ?: "--"
             )
         }
     }
@@ -433,8 +486,16 @@ object CareerListingSort {
         hits: List<Net.Hit>,
         role: String = "",
         city: String = "",
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        sortByDeadlineFirst: Boolean = true
     ): List<Net.Hit> {
+        if (!sortByDeadlineFirst) {
+            return hits.sortedWith(
+                compareByDescending<Net.Hit> { hit ->
+                    CareerEligibility.relevance(hit.title, hit.snippet, city.ifBlank { role })
+                }.thenBy { hit -> sourceRank(hit.url) }
+            )
+        }
         return hits.sortedWith(
             compareBy<Net.Hit>(
                 { hit ->
@@ -454,8 +515,16 @@ object CareerListingSort {
 
     fun sortActiveJson(
         items: List<JSONObject>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        sortByDeadlineFirst: Boolean = true
     ): List<JSONObject> {
+        if (!sortByDeadlineFirst) {
+            return items.sortedWith(
+                compareByDescending<JSONObject> { it.optInt("profileMatchScore", 0) }
+                    .thenBy { item -> sourceRank(item.optString("url")) }
+                    .thenByDescending { it.optLong("createdAt", 0L) }
+            )
+        }
         return items.sortedWith(
             compareBy<JSONObject>(
                 { item ->
