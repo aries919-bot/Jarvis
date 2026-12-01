@@ -159,4 +159,27 @@ class CareerContentClassifierTest {
         assertTrue(result.isJobListing)
     }
 
+    @Test
+    fun rejectsStaticInstitutionPagesAndTableSnippetsFromJobListings() {
+        val staticTitles = listOf(
+            "Sıkça Sorulan Sorular",
+            "Duyurular",
+            "Hakkımızda",
+            "Mevzuat",
+            "İletişim",
+            "Personel Durumu",
+            "Kariyer ve Staj",
+            "İşgücü İstemi Detayı"
+        )
+        staticTitles.forEach { title ->
+            val res = CareerContentClassifier.classify(
+                title = title,
+                snippet = "Kurum bilgi sayfası | personel alımı detayları",
+                url = "https://www.dsi.gov.tr/sayfa"
+            )
+            assertFalse("$title should not be JOB_LISTING", res.isJobListing)
+            assertEquals(CareerContentType.INSTITUTION_NOTICE, res.type)
+        }
+    }
+
 }

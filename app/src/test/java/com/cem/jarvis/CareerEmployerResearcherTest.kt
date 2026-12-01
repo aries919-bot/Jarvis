@@ -1,6 +1,7 @@
 package com.cem.jarvis
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -88,4 +89,55 @@ class CareerEmployerResearcherTest {
         )
     }
 
+    @Test
+    fun extractsEmployerFromJsonLdGraphArrayWithHtmlEntities() {
+        val html = """
+            <html><body>
+            <script type="application/ld+json">
+            {
+              "@context": "https://schema.org",
+              "@graph": [
+                { "@type": "WebSite", "name": "Kariyer" },
+                {
+                  "@type": ["JobPosting", "Thing"],
+                  "hiringOrganization": {
+                    "@type": "Organization",
+                    "name": "Anadolu &amp; Teknik A.Ş."
+                  }
+                }
+              ]
+            }
+            </script></body></html>
+        """.trimIndent()
+        assertEquals("Anadolu & Teknik A.Ş.", CareerEmployerResearcher.extractStructuredEmployer(html))
+    }
+
+    @Test
+    fun toPromptTextRedactsPiiAndSecretsBeforeCloudPrompt() {
+        val model = CareerEmployerResearch(
+            sourceUrl = "https://example.org/job/2",
+            finalUrl = "https://example.org/job/2",
+            sourceHost = "example.org",
+            httpStatus = 200,
+            pageTitle = "Aday 12345678950 için ilan",
+            pageDescription = "Başvuru: ik@example.org Tel: 0533 444 55 66 api_key=gizli123",
+            structuredEmployer = "Örnek A.Ş.",
+            employerName = "Örnek A.Ş.",
+            sourceAssessment = "Özel sektör",
+            employerAssessment = "Bulundu",
+            companySearchQuery = "Örnek A.Ş.",
+            companyResults = emptyList(),
+            registrySearchQuery = null,
+            registryResults = emptyList(),
+            limitations = "Yok"
+        )
+        val prompt = model.toPromptText()
+        assertFalse(prompt.contains("12345678950"))
+        assertFalse(prompt.contains("ik@example.org"))
+        assertFalse(prompt.contains("0533 444 55 66"))
+        assertFalse(prompt.contains("gizli123"))
+        assertTrue(prompt.contains("[TC]"))
+        assertTrue(prompt.contains("[EPOSTA]"))
+        assertTrue(prompt.contains("[TELEFON]"))
+    }
 }

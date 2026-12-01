@@ -54,7 +54,27 @@ object CareerContentClassifier {
     )
 
     fun classify(title: String, snippet: String, url: String): CareerContentClassification {
+        if (NewsFeedParser.isStaticInstitutionOrTable(title, snippet)) {
+            return CareerContentClassification(
+                CareerContentType.INSTITUTION_NOTICE,
+                "Kurum sayfası / statik menü",
+                "Sıkça sorulan sorular, duyurular, hakkımızda, mevzuat, iletişim veya tablo satırı iş ilanı değildir.",
+                "Yüksek"
+            )
+        }
+
         val text = normalize("$title $snippet")
+        val leadNormalized = normalize("$title ${NewsFeedParser.firstSentence(snippet)}")
+        val leadJobKeywords = listOf(
+            "alim", "alimi", "ilan", "ilani", "ilanlari", "kadro",
+            "basvuru", "basvurular", "basvurusu", "pozisyon",
+            "isci", "personel", "sinav", "memur", "teknisyen",
+            "tekniker", "muhendis", "sozlesmeli", "istihdam", "job", "vacancy"
+        )
+        val hasLeadJobKeyword = leadJobKeywords.any { kw ->
+            Regex("(?<![a-z0-9])${Regex.escape(kw)}(?![a-z0-9])").containsMatchIn(leadNormalized) ||
+                (kw.length >= 5 && kw in leadNormalized)
+        }
         val stage = CareerRecruitmentTracker.detectStage(title, snippet)
         val studentProgram = CareerSourceCatalog.isStudentProgram(title, snippet, url)
 
@@ -152,7 +172,7 @@ object CareerContentClassifier {
                     path.contains("istacikisilanlari")
             ) || host == "acikisharita.iskur.gov.tr"
 
-        if (explicitJobLanguage || directJobPage) {
+        if (hasLeadJobKeyword && (explicitJobLanguage || directJobPage)) {
             return CareerContentClassification(
                 CareerContentType.JOB_LISTING,
                 "İş ilanı adayı",
