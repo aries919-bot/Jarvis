@@ -26,8 +26,43 @@ data class CareerSourceHealth(
     val statusText: String,
     val checkedAtMs: Long,
     val verificationLevel: CareerVerificationLevel = CareerVerificationLevel.OFFICIAL_DIRECT,
-    val requiresOfficialBrowserOnly: Boolean = false
-)
+    val requiresOfficialBrowserOnly: Boolean = false,
+    val lastSuccessAtMs: Long = if (ok) checkedAtMs else 0L,
+    val lastErrorAtMs: Long = if (!ok) checkedAtMs else 0L,
+    val sourceType: String = inferSourceType(url, requiresOfficialBrowserOnly)
+) {
+    val openListingCount: Int get() = itemCount
+
+    fun isStale(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = 3L * 3600_000L): Boolean {
+        val ref = if (lastSuccessAtMs > 0L) lastSuccessAtMs else checkedAtMs
+        return ref <= 0L || (nowMs - ref) >= maxAgeMs
+    }
+
+    fun staleLabel(nowMs: Long = System.currentTimeMillis()): String {
+        val ref = if (lastSuccessAtMs > 0L) lastSuccessAtMs else checkedAtMs
+        return when {
+            ref <= 0L -> "Henüz taranmadı"
+            isStale(nowMs) -> "Eski veri (>3 sa)"
+            else -> "Güncel"
+        }
+    }
+
+    companion object {
+        fun inferSourceType(url: String, authOnly: Boolean = false): String {
+            val host = runCatching { URI(url).host.orEmpty().lowercase(Locale.ROOT) }.getOrDefault("")
+            return when {
+                authOnly || host.contains("kariyerkapisi") || host.contains("turkiye.gov.tr") -> "Kariyer Kapısı / e-Devlet"
+                host.contains("osym.gov.tr") -> "ÖSYM"
+                host.contains("iskur.gov.tr") -> "İŞKUR"
+                host.endsWith(".bel.tr") -> "Belediye"
+                host.contains("ilan.gov.tr") || host.contains("kamuilan.sbb.gov.tr") || host.endsWith(".gov.tr") -> "Resmî Kurum"
+                host.contains("memur365") || host.contains("memurlar.net") -> "Haber Keşif"
+                host.contains("kariyer.net") || host.contains("eleman.net") || host.contains("secretcv") -> "İlan Platformu"
+                else -> "İşveren / Portal"
+            }
+        }
+    }
+}
 
 /**
  * Per-provider circuit breaker: stops querying providers that return CAPTCHAs,
@@ -345,8 +380,27 @@ object CareerSourceHealthStore {
     const val KEY_TOTAL_COUNT = "career_last_scan_total_sources"
 
     fun save(prefs: SharedPreferences, items: List<CareerSourceHealth>) {
+        val previousById = read(prefs).associateBy { it.id }
+        val merged = items.map { item ->
+            val prev = previousById[item.id]
+            val mergedSuccess = when {
+                item.ok && item.lastSuccessAtMs > 0L -> item.lastSuccessAtMs
+                item.ok && item.checkedAtMs > 0L -> item.checkedAtMs
+                else -> maxOf(item.lastSuccessAtMs, prev?.lastSuccessAtMs ?: 0L)
+            }
+            val mergedError = when {
+                !item.ok && item.lastErrorAtMs > 0L -> item.lastErrorAtMs
+                !item.ok && item.checkedAtMs > 0L -> item.checkedAtMs
+                else -> maxOf(item.lastErrorAtMs, prev?.lastErrorAtMs ?: 0L)
+            }
+            item.copy(
+                lastSuccessAtMs = mergedSuccess,
+                lastErrorAtMs = mergedError,
+                sourceType = item.sourceType.ifBlank { CareerSourceHealth.inferSourceType(item.url, item.requiresOfficialBrowserOnly) }
+            )
+        }
         val arr = JSONArray()
-        items.forEach { item ->
+        merged.forEach { item ->
             arr.put(
                 JSONObject()
                     .put("id", item.id)
@@ -354,16 +408,20 @@ object CareerSourceHealthStore {
                     .put("url", item.url)
                     .put("ok", item.ok)
                     .put("itemCount", item.itemCount)
+                    .put("openListingCount", item.openListingCount)
                     .put("statusText", item.statusText)
                     .put("checkedAtMs", item.checkedAtMs)
+                    .put("lastSuccessAtMs", item.lastSuccessAtMs)
+                    .put("lastErrorAtMs", item.lastErrorAtMs)
+                    .put("sourceType", item.sourceType)
                     .put("verificationLevel", item.verificationLevel.name)
                     .put("requiresOfficialBrowserOnly", item.requiresOfficialBrowserOnly)
             )
         }
         prefs.edit()
             .putString(KEY_HEALTH_JSON, arr.toString())
-            .putInt(KEY_OK_COUNT, items.count { it.ok })
-            .putInt(KEY_TOTAL_COUNT, items.size)
+            .putInt(KEY_OK_COUNT, merged.count { it.ok })
+            .putInt(KEY_TOTAL_COUNT, merged.size)
             .apply()
     }
 
@@ -375,16 +433,23 @@ object CareerSourceHealthStore {
             val level = runCatching {
                 CareerVerificationLevel.valueOf(o.optString("verificationLevel", CareerVerificationLevel.OFFICIAL_DIRECT.name))
             }.getOrDefault(CareerVerificationLevel.OFFICIAL_DIRECT)
+            val ok = o.optBoolean("ok", false)
+            val checkedAt = o.optLong("checkedAtMs", 0L)
+            val url = o.optString("url")
+            val authOnly = o.optBoolean("requiresOfficialBrowserOnly", false)
             out += CareerSourceHealth(
                 id = o.optString("id"),
                 name = o.optString("name"),
-                url = o.optString("url"),
-                ok = o.optBoolean("ok", false),
-                itemCount = o.optInt("itemCount", 0),
+                url = url,
+                ok = ok,
+                itemCount = o.optInt("itemCount", o.optInt("openListingCount", 0)),
                 statusText = o.optString("statusText"),
-                checkedAtMs = o.optLong("checkedAtMs", 0L),
+                checkedAtMs = checkedAt,
                 verificationLevel = level,
-                requiresOfficialBrowserOnly = o.optBoolean("requiresOfficialBrowserOnly", false)
+                requiresOfficialBrowserOnly = authOnly,
+                lastSuccessAtMs = o.optLong("lastSuccessAtMs", if (ok) checkedAt else 0L),
+                lastErrorAtMs = o.optLong("lastErrorAtMs", if (!ok) checkedAt else 0L),
+                sourceType = o.optString("sourceType").ifBlank { CareerSourceHealth.inferSourceType(url, authOnly) }
             )
         }
         return out

@@ -396,6 +396,44 @@ object CareerSourceCatalog {
     }
 }
 
+enum class EligibilityVerdict(val label: String) {
+    ELIGIBLE("Uygun"),
+    PARTIAL("Kısmen uygun"),
+    NOT_ELIGIBLE("Uygun değil"),
+    UNVERIFIED("Doğrulanamadı")
+}
+
+enum class CriterionState(val label: String) {
+    MET("Karşılanıyor"),
+    PARTIAL("Doğrulanmalı"),
+    NOT_MET("Karşılanmıyor"),
+    UNKNOWN("Belirsiz")
+}
+
+data class EligibilityCriterionResult(
+    val key: String,
+    val label: String,
+    val state: CriterionState,
+    val detail: String
+)
+
+data class EligibilityProfile(
+    val educationLevel: String = "ortaogretim",
+    val isAssociateGraduated: Boolean = false,
+    val majorKeywords: Set<String> = emptySet(),
+    val kpssScoreType: String = "P94",
+    val kpssScore: Double? = null,
+    val licenses: Set<String> = emptySet(),
+    val certificates: Set<String> = emptySet(),
+    val confirmedQualificationCodes: Set<Int> = emptySet()
+)
+
+data class EligibilityReport(
+    val verdict: EligibilityVerdict,
+    val summary: String,
+    val criteria: List<EligibilityCriterionResult>
+)
+
 object CareerEligibility {
     const val QUALIFICATION_CODE_ELECTRIC_ELECTRONICS = 2023
     const val QUALIFICATION_CODE_RAIL_SYSTEMS = 2086
@@ -414,6 +452,330 @@ object CareerEligibility {
             "elektrik programi mezunu olmak"
         )
         return phrases.any(text::contains)
+    }
+
+    fun profileFromCvAndPrefs(
+        cvText: String,
+        prefs: android.content.SharedPreferences? = null
+    ): EligibilityProfile {
+        val cleaned = cvText.replace(Regex("""\[[^\]]+\]"""), " ")
+        val norm = normalize(cleaned)
+        val isAssocGrad = (prefs?.getBoolean("career_associate_graduated", false) == true) ||
+            listOf("on lisans mezunu", "onlisans mezunu", "myo mezunu").any(norm::contains)
+        val hasBachelorGrad = listOf("lisans mezunu", "fakulte mezunu", "muhendislik mezunu").any(norm::contains)
+        val eduLevel = when {
+            hasBachelorGrad -> "lisans"
+            isAssocGrad -> "onlisans"
+            else -> "ortaogretim"
+        }
+        val kpssType = when {
+            Regex("""\bp\s*3\b""").containsMatchIn(norm) && hasBachelorGrad -> "P3"
+            Regex("""\bp\s*93\b""").containsMatchIn(norm) && isAssocGrad -> "P93"
+            else -> "P94"
+        }
+        val scoreMatch = Regex("""(?:kpss\s*)?(?:p\s*94|p\s*93|p\s*3)\s*[:\-]?\s*(\d{2}(?:[.,]\d+)?)""")
+            .find(norm)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+            ?.takeIf { it in 40.0..100.0 }
+
+        val knownMajors = listOf(
+            "elektrik", "elektronik", "pano", "otomasyon", "bakim",
+            "mekanik", "makine", "bilgisayar", "endustri", "rayli sistem"
+        ).filter(norm::contains).toSet()
+
+        val licenses = buildSet {
+            Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""").findAll(norm)
+                .forEach { add(it.groupValues[1].uppercase(Locale.ROOT)) }
+            Regex("""(?:ehliyet|surucu belgesi)\s*[:\-]?\s*([abcde]|a1|a2|b1|be|ce|de)\b""").findAll(norm)
+                .forEach { add(it.groupValues[1].uppercase(Locale.ROOT)) }
+        }
+
+        val certificates = buildSet {
+            listOf("myk", "ustalik", "kalfalik", "ekat", "src", "psikoteknik", "hijyen", "forklift", "is guvenligi")
+                .forEach { cert -> if (norm.contains(cert)) add(cert) }
+        }
+
+        val confirmedCodes = if (eduLevel == "ortaogretim" || isAssocGrad || hasBachelorGrad) {
+            setOf(QUALIFICATION_CODE_ANY_HIGH_SCHOOL)
+        } else emptySet()
+
+        return EligibilityProfile(
+            educationLevel = eduLevel,
+            isAssociateGraduated = isAssocGrad,
+            majorKeywords = knownMajors,
+            kpssScoreType = kpssType,
+            kpssScore = scoreMatch,
+            licenses = licenses,
+            certificates = certificates,
+            confirmedQualificationCodes = confirmedCodes
+        )
+    }
+
+    fun evaluateDetailed(
+        title: String,
+        snippet: String,
+        url: String = "",
+        profile: EligibilityProfile = EligibilityProfile()
+    ): EligibilityReport {
+        val text = normalize("$title $snippet $url")
+
+        // 1. KPSS puanı / türü
+        val requiresKpss = text.contains("kpss")
+        val textNoPunct = text.replace(Regex("""['’\-]"""), " ").replace(Regex("""\s+"""), " ")
+        val noKpssExplicit = listOf(
+            "kpss siz", "kpsssiz", "kpss sarti aranmaz", "kpss sarti olmadan", "kpss puani aranmayacaktir", "kpss istenmez"
+        ).any(textNoPunct::contains)
+        val p3 = Regex("""\bp\s*3\b""").containsMatchIn(text)
+        val p93 = Regex("""\bp\s*93\b""").containsMatchIn(text)
+        val p94 = Regex("""\bp\s*94\b""").containsMatchIn(text)
+        val minScore = Regex(
+            """(?:en az|asgari|taban|en dusuk|min(?:imum)?)\s*(?:kpss\s*)?(?:p\s*(?:94|93|3)\s*)?(?:puan(?:i)?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*puan?"""
+        ).find(text)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+
+        val kpssCriterion = when {
+            noKpssExplicit -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.MET,
+                "KPSS şartı aranmıyor."
+            )
+            requiresKpss && (p3 || p93) && !p94 && profile.kpssScoreType == "P94" -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.NOT_MET,
+                "İlan ${if (p3) "P3" else "P93"} istiyor; mevcut profil puan türü (${profile.kpssScoreType}) uyuşmuyor."
+            )
+            requiresKpss && (p94 || p93 || p3) -> {
+                val reqType = when {
+                    p94 && profile.kpssScoreType == "P94" -> "P94"
+                    p93 && profile.kpssScoreType == "P93" -> "P93"
+                    p3 && profile.kpssScoreType == "P3" -> "P3"
+                    p94 -> "P94"
+                    p93 -> "P93"
+                    else -> "P3"
+                }
+                if (reqType != profile.kpssScoreType && profile.educationLevel == "ortaogretim") {
+                    EligibilityCriterionResult(
+                        "kpss", "KPSS Puanı / Türü", CriterionState.NOT_MET,
+                        "İlan $reqType puanı istiyor; profil ${profile.kpssScoreType}."
+                    )
+                } else if (minScore != null) {
+                    val userScore = profile.kpssScore
+                    when {
+                        userScore == null -> EligibilityCriterionResult(
+                            "kpss", "KPSS Puanı / Türü", CriterionState.PARTIAL,
+                            "İlan $reqType için en az $minScore puan istiyor; CV'deki KPSS puanın doğrulanmalı."
+                        )
+                        userScore >= minScore -> EligibilityCriterionResult(
+                            "kpss", "KPSS Puanı / Türü", CriterionState.MET,
+                            "$reqType puanın ($userScore) ilanın $minScore asgari puan şartını karşılıyor."
+                        )
+                        else -> EligibilityCriterionResult(
+                            "kpss", "KPSS Puanı / Türü", CriterionState.NOT_MET,
+                            "İlan $reqType en az $minScore puan istiyor; kayıtlı puan ($userScore) altında kalıyor."
+                        )
+                    }
+                } else {
+                    EligibilityCriterionResult(
+                        "kpss", "KPSS Puanı / Türü", CriterionState.MET,
+                        "İlan $reqType ile uyumlu görünüyor; kesin puan sıralamasını kılavuzda kontrol et."
+                    )
+                }
+            }
+            requiresKpss -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.PARTIAL,
+                "KPSS ifadesi geçiyor ancak puan türü ve alt sınır metinde net değil."
+            )
+            else -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.UNKNOWN,
+                "İlan metninde KPSS şartı belirtilmemiş."
+            )
+        }
+
+        // 2. Öğrenim düzeyi
+        val isStudentProg = CareerSourceCatalog.isStudentProgram(title, snippet, url)
+        val reqBachelor = !text.contains("on lisans") && !text.contains("onlisans") &&
+            (text.contains("lisans mezunu") || text.contains("lisans diplom") || text.contains("fakulte mezunu"))
+        val reqAssociate = hasExplicitAssociateRequirement(text) ||
+            (p93 && !p94 && text.contains("on lisans"))
+        val reqSecondary = text.contains("ortaogretim") || text.contains("orta ogretim") ||
+            text.contains("lise mezunu") || text.contains("lise ve dengi") || p94
+        val eduCriterion = when {
+            isStudentProg -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.PARTIAL,
+                "Öğrenci / staj programı; aktif öğrencilik şartını portalda doğrula."
+            )
+            reqBachelor && profile.educationLevel != "lisans" -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.NOT_MET,
+                "İlan lisans mezuniyeti gerektiriyor."
+            )
+            reqAssociate && !profile.isAssociateGraduated && profile.educationLevel != "lisans" -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.NOT_MET,
+                "İlan ön lisans mezuniyeti istiyor; ön lisans mezuniyeti henüz işaretli değil."
+            )
+            reqAssociate && profile.isAssociateGraduated -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.MET,
+                "Ön lisans öğrenim şartı karşılanıyor."
+            )
+            reqSecondary -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.MET,
+                "Ortaöğretim / lise düzeyi şartı profille uyumlu."
+            )
+            else -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.UNKNOWN,
+                "Öğrenim düzeyi özet metinde açıkça belirtilmemiş."
+            )
+        }
+
+        // 3. Mezuniyet / bölüm
+        val explicitNonElectricalMajors = listOf(
+            "hemsirelik", "ebelik", "tip fakultesi", "dis hekimligi", "veterinerlik",
+            "hukuk fakultesi", "eczacilik", "mimarlik", "muhasebe ve finans", "insaat muhendisligi"
+        ).filter(text::contains)
+        val technicalMajorsInListing = listOf(
+            "elektrik", "elektronik", "pano", "otomasyon", "bakim", "teknisyen", "tekniker"
+        ).filter(text::contains)
+        val matchedMajors = technicalMajorsInListing.filter { kw ->
+            kw in profile.majorKeywords || (kw in listOf("teknisyen", "tekniker") && "elektrik" in profile.majorKeywords)
+        }
+        val majorCriterion = when {
+            explicitNonElectricalMajors.isNotEmpty() && profile.majorKeywords.none { mk ->
+                explicitNonElectricalMajors.any { it.contains(mk) }
+            } -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.NOT_MET,
+                "İlan farklı bir bölüm (${explicitNonElectricalMajors.first()}) istiyor."
+            )
+            matchedMajors.isNotEmpty() -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.MET,
+                "Profil alanıyla (${matchedMajors.distinct().joinToString(", ")}) örtüşüyor."
+            )
+            technicalMajorsInListing.isNotEmpty() -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.PARTIAL,
+                "İlanda teknik/bölüm ifadesi var; diploma dalını tam metinle karşılaştır."
+            )
+            else -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.UNKNOWN,
+                "Özel mezuniyet veya bölüm adı ilanda belirtilmemiş."
+            )
+        }
+
+        // 4. Nitelik kodu
+        val hasCodeContext = listOf("nitelik kod", "ozel sart kod", "aranan nitelik kod").any(text::contains)
+        val codes = if (hasCodeContext) extractQualificationCodes(text) else emptySet()
+        val codeCriterion = when {
+            codes.isEmpty() -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.UNKNOWN,
+                "İlanda açık nitelik kodu (2001/2023/2086/3290) belirtilmemiş."
+            )
+            QUALIFICATION_CODE_ELECTRIC_ASSOCIATE in codes &&
+                !profile.isAssociateGraduated &&
+                QUALIFICATION_CODE_ELECTRIC_ASSOCIATE !in profile.confirmedQualificationCodes -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.NOT_MET,
+                "3290 kodu ön lisans Elektrik/Elektrik Teknolojisi mezuniyeti ister."
+            )
+            codes.all { it in profile.confirmedQualificationCodes } -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.MET,
+                "Belirtilen nitelik kodları (${codes.joinToString(", ")}) onaylı kodlarla uyumlu."
+            )
+            else -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.PARTIAL,
+                "Kodlar (${codes.joinToString(", ")}) ÖSYM kılavuzundaki dal şartıyla doğrulanmalı."
+            )
+        }
+
+        // 5. Ehliyet
+        val classMatches = Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""")
+            .findAll(text).map { it.groupValues[1].uppercase(Locale.ROOT) }.toSet()
+        val mentionsLicense = classMatches.isNotEmpty() || text.contains("ehliyet") || text.contains("surucu belgesi")
+        val licenseCriterion = when {
+            !mentionsLicense -> EligibilityCriterionResult(
+                "license", "Ehliyet", CriterionState.UNKNOWN,
+                "İlan özetinde ehliyet şartı belirtilmemiş."
+            )
+            classMatches.isNotEmpty() -> {
+                if (profile.licenses.isEmpty()) {
+                    EligibilityCriterionResult(
+                        "license", "Ehliyet", CriterionState.PARTIAL,
+                        "İlan ${classMatches.joinToString("/")} sınıfı ehliyet istiyor; CV'de ehliyet sınıfın kayıtlı değil."
+                    )
+                } else if (classMatches.any { it in profile.licenses }) {
+                    EligibilityCriterionResult(
+                        "license", "Ehliyet", CriterionState.MET,
+                        "İstenen ehliyet sınıfı (${classMatches.joinToString("/")}) profilinle uyumlu."
+                    )
+                } else {
+                    EligibilityCriterionResult(
+                        "license", "Ehliyet", CriterionState.NOT_MET,
+                        "İlan ${classMatches.joinToString("/")} sınıfı istiyor; profilde ${profile.licenses.joinToString(", ")} görünüyor."
+                    )
+                }
+            }
+            profile.licenses.isNotEmpty() -> EligibilityCriterionResult(
+                "license", "Ehliyet", CriterionState.MET,
+                "Sürücü belgesi şartı mevcut ehliyetinle (${profile.licenses.joinToString(", ")}) karşılanıyor."
+            )
+            else -> EligibilityCriterionResult(
+                "license", "Ehliyet", CriterionState.PARTIAL,
+                "İlanda ehliyet şartı geçiyor; CV'de ehliyet bilgin doğrulanmalı."
+            )
+        }
+
+        // 6. Sertifika
+        val certKeywordsInListing = listOf(
+            "myk", "ustalik", "kalfalik", "ekat", "src", "psikoteknik", "hijyen", "forklift", "is guvenligi"
+        ).filter(text::contains)
+        val mentionsGenericCert = text.contains("sertifika") || text.contains("mesleki yeterlilik")
+        val certCriterion = when {
+            certKeywordsInListing.isEmpty() && !mentionsGenericCert -> EligibilityCriterionResult(
+                "certificate", "Sertifika", CriterionState.UNKNOWN,
+                "İlan özetinde özel sertifika şartı belirtilmemiş."
+            )
+            certKeywordsInListing.isNotEmpty() -> {
+                val missing = certKeywordsInListing.filter { it !in profile.certificates }
+                if (missing.isEmpty()) {
+                    EligibilityCriterionResult(
+                        "certificate", "Sertifika", CriterionState.MET,
+                        "İstenen belgeler (${certKeywordsInListing.joinToString(", ")}) CV'de görünüyor."
+                    )
+                } else {
+                    EligibilityCriterionResult(
+                        "certificate", "Sertifika", CriterionState.PARTIAL,
+                        "İlan ${certKeywordsInListing.joinToString(", ").uppercase(Locale.ROOT)} belgesi/sertifikası istiyor; CV'de doğrulanmalı."
+                    )
+                }
+            }
+            profile.certificates.isNotEmpty() -> EligibilityCriterionResult(
+                "certificate", "Sertifika", CriterionState.PARTIAL,
+                "İlanda sertifika şartı geçiyor; istenen belgenin türünü tam metinde doğrula."
+            )
+            else -> EligibilityCriterionResult(
+                "certificate", "Sertifika", CriterionState.PARTIAL,
+                "İlanda sertifika / belge şartı geçiyor; CV'de kayıtlı sertifika bulunamadı."
+            )
+        }
+
+        val criteria = listOf(
+            kpssCriterion,
+            eduCriterion,
+            majorCriterion,
+            codeCriterion,
+            licenseCriterion,
+            certCriterion
+        )
+
+        val verdict = when {
+            criteria.any { it.state == CriterionState.NOT_MET } -> EligibilityVerdict.NOT_ELIGIBLE
+            criteria.any { it.state == CriterionState.PARTIAL } -> EligibilityVerdict.PARTIAL
+            criteria.count { it.state == CriterionState.MET } >= 2 -> EligibilityVerdict.ELIGIBLE
+            criteria.any { it.state == CriterionState.MET } -> EligibilityVerdict.PARTIAL
+            else -> EligibilityVerdict.UNVERIFIED
+        }
+
+        val metCount = criteria.count { it.state == CriterionState.MET }
+        val notMetCount = criteria.count { it.state == CriterionState.NOT_MET }
+        val partialCount = criteria.count { it.state == CriterionState.PARTIAL }
+        val summary = when (verdict) {
+            EligibilityVerdict.ELIGIBLE -> "Uygun · $metCount şart karşılanıyor, çelişen zorunlu şart görülmedi."
+            EligibilityVerdict.PARTIAL -> "Kısmen uygun · $metCount uyumlu, $partialCount şart kaynakta doğrulanmalı."
+            EligibilityVerdict.NOT_ELIGIBLE -> "Uygun değil · $notMetCount zorunlu şart profille uyuşmuyor."
+            EligibilityVerdict.UNVERIFIED -> "Doğrulanamadı · Özet metin kesin şart kontrolü için yeterli değil."
+        }
+        return EligibilityReport(verdict, summary, criteria)
     }
 
     fun assess(
@@ -1854,6 +2216,33 @@ object CareerMonitorScheduler {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(if (slot == "Akşam") 74024 else 74023, builder.build())
     }
+
+    fun notifyWatchedInstitutions(context: Context, matches: List<WatchedInstitutionHit>) {
+        if (matches.isEmpty()) return
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        val first = matches.first()
+        val open = ExternalLinks.createSafeViewIntent(first.hit.url)
+            ?: Intent(context, CareerActivity::class.java)
+        val pending = PendingIntent.getActivity(
+            context, 74026, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        )
+        val names = matches.map { it.institution.displayName }.distinct().joinToString(", ")
+        val lines = matches.take(4).joinToString("\n") { "• ${it.institution.displayName}: ${it.hit.title}" }
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID)
+            else @Suppress("DEPRECATION") Notification.Builder(context)
+        builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Aries · Takip edilen kurumdan yeni ilan ($names)")
+            .setContentText("${matches.size} yeni eşleşen ilan bulundu.")
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .setStyle(Notification.BigTextStyle().bigText("$lines\nAyrıntıları resmî sayfada kontrol et."))
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(74026, builder.build())
+    }
 }
 
 class CareerProcessReminderWorker(context: Context, params: androidx.work.WorkerParameters) :
@@ -2134,8 +2523,12 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                     else "")
                 .apply()
 
+            val watchedCompanyMatches = CareerCompanyWatchStore.matchingHits(prefs, fresh)
             if (!manualRun && freshJobForAlerts.isNotEmpty()) {
                 CareerMonitorScheduler.notifyNewJobs(applicationContext, freshJobForAlerts.size, freshJobForAlerts.first(), slot)
+            }
+            if (!manualRun && watchedCompanyMatches.isNotEmpty()) {
+                CareerMonitorScheduler.notifyWatchedInstitutions(applicationContext, watchedCompanyMatches)
             }
             if (!manualRun && actionableProcessEvents.isNotEmpty()) {
                 CareerMonitorScheduler.notifyProcessUpdates(applicationContext, actionableProcessEvents)

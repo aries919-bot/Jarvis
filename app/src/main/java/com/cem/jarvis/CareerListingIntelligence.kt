@@ -14,7 +14,10 @@ data class CareerListingFacts(
     val applicationStatus: String,
     val explicitDeadline: String?,
     val quotaText: String?,
-    val requirementSignals: List<String>
+    val requirementSignals: List<String>,
+    val salaryText: String? = null,
+    val workTypeText: String? = null,
+    val kpssScoreType: String? = null
 )
 
 object CareerListingIntelligence {
@@ -25,7 +28,8 @@ object CareerListingIntelligence {
         .trim()
 
     fun analyze(title: String, snippet: String, url: String, nowMillis: Long = System.currentTimeMillis()): CareerListingFacts {
-        val text = normalize("$title $snippet")
+        val rawCombined = "$title $snippet"
+        val text = normalize(rawCombined)
         val host = runCatching { URI(url).host.orEmpty().lowercase(Locale.ROOT).removePrefix("www.") }
             .getOrDefault("")
         val employerGroup = CareerSourceCatalog.recruitmentGroup(title, snippet, url)
@@ -92,6 +96,9 @@ object CareerListingIntelligence {
             else -> "Başvuru kanalı kaynakta doğrulanmalı"
         }
         val quotaText = extractQuota(text)
+        val salaryText = extractSalaryText(rawCombined)
+        val workTypeText = detectWorkType(rawCombined)
+        val kpssScoreType = detectKpssScoreType(rawCombined)
         val hasKpssP94 = Regex("""\bkpss[\s/-]*p[\s/-]*94\b""").containsMatchIn(text)
         val hasKpssP93 = Regex("""\bkpss[\s/-]*p[\s/-]*93\b""").containsMatchIn(text)
         val hasKpssP3 = Regex("""\bkpss[\s/-]*p[\s/-]*3\b""").containsMatchIn(text)
@@ -131,8 +138,66 @@ object CareerListingIntelligence {
             applicationStatus = applicationStatus,
             explicitDeadline = deadline,
             quotaText = quotaText,
-            requirementSignals = requirements.distinct()
+            requirementSignals = requirements.distinct(),
+            salaryText = salaryText,
+            workTypeText = workTypeText,
+            kpssScoreType = kpssScoreType
         )
+    }
+
+    /**
+     * Extracts salary text only when an explicit monetary figure or explicit wage phrase appears.
+     */
+    fun extractSalaryText(text: String): String? {
+        val norm = normalize(text)
+        val rangeMatch = Regex("""(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*[-–]\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(?:tl|₺|try)\b""")
+            .find(norm)
+        if (rangeMatch != null) {
+            return "${rangeMatch.groupValues[1]} - ${rangeMatch.groupValues[2]} TL"
+        }
+        val singleMatch = Regex("""(?:maas|ucret|brut|net|aylik|yevmiye)?\s*[:\-]?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(?:tl|₺|try)\b(?:\s*(?:brut|net|yevmiye)\b)?""")
+            .find(norm)
+        if (singleMatch != null) {
+            val rawNum = singleMatch.groupValues[1].replace(".", "").replace(",", "").toLongOrNull()
+            if (rawNum != null && rawNum in 500L..500_000L) {
+                val mod = when {
+                    singleMatch.value.contains("yevmiye") -> " (yevmiye)"
+                    singleMatch.value.contains("brut") -> " (brüt)"
+                    singleMatch.value.contains("net") -> " (net)"
+                    else -> ""
+                }
+                return "${singleMatch.groupValues[1]} TL$mod"
+            }
+        }
+        if (norm.contains("asgari ucret")) return "Asgari ücret (ilandaki detay kontrol edilmeli)"
+        return null
+    }
+
+    fun detectWorkType(text: String): String? {
+        val norm = normalize(text)
+        return when {
+            norm.contains("staj") -> "Staj"
+            norm.contains("vardiyali") || Regex("""\b[23]\s*vardiya\b""").containsMatchIn(norm) -> "Vardiyalı"
+            norm.contains("uzaktan") || norm.contains("home office") || norm.contains("remote") || norm.contains("hibrit") -> "Uzaktan / Hibrit"
+            norm.contains("yari zamanli") || norm.contains("part time") -> "Yarı zamanlı"
+            norm.contains("tam zamanli") || norm.contains("full time") -> "Tam zamanlı"
+            norm.contains("sozlesmeli") -> "Sözleşmeli"
+            norm.contains("gecici") -> "Geçici"
+            else -> null
+        }
+    }
+
+    fun detectKpssScoreType(text: String): String? {
+        val norm = normalize(text).replace(Regex("""['’\-]"""), " ").replace(Regex("""\s+"""), " ")
+        if (listOf("kpss siz", "kpsssiz", "kpss sarti aranmaz", "kpss sarti olmadan", "kpss puani aranmayacaktir", "kpss istenmez").any(norm::contains)) {
+            return "KPSS'siz"
+        }
+        return when {
+            Regex("""\bp\s*94\b""").containsMatchIn(norm) -> "P94"
+            Regex("""\bp\s*93\b""").containsMatchIn(norm) -> "P93"
+            Regex("""\bp\s*3\b""").containsMatchIn(norm) -> "P3"
+            else -> null
+        }
     }
 
     /**
