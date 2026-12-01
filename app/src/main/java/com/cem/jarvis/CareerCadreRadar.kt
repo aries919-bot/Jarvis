@@ -22,18 +22,17 @@ data class Kpss2026_2GuideTables(
 object CareerCadreRadar {
     const val P94_GUIDE_PREF_KEY = "career_kpss_2026_2_p94_guide_url"
     const val P93_GUIDE_PREF_KEY = "career_kpss_2026_2_p93_guide_url"
-    const val PREFERENCE_WINDOW = "17–24 Aralık 2026"
-    const val PREFERENCE_STATUS = "Tercih tarihleri ÖSYM takviminde yayımlandı; KPSS-2026/2 kadro ve kontenjan tablosu ayrıca bekleniyor."
+    const val PREFERENCE_STATUS = "Tercih tarihleri için resmî ÖSYM sınav takvimini kontrol et; kadro ve kontenjan kılavuzda yayımlanır."
     const val OFFICIAL_CALENDAR_URL = "https://www.osym.gov.tr/Sayfa/SinavTakvimi"
+    const val OFFICIAL_ANNOUNCEMENTS_URL = "https://www.osym.gov.tr/Duyurular/Index"
+    const val FALLBACK_DATE_MESSAGE = "Tarih bulunamadı, ÖSYM'de kontrol et"
+    const val NO_INVENTED_SCORE_NOTE = "Taban puanlar geçmiş dönem yerleştirmelerine göre her kılavuzda yeniden oluşur; uygulama puan veya sıralama tahmini üretmez."
     const val KPSS_2026_1_MIDDLE_TABLE_URL = "https://dokuman.osym.gov.tr/pdfdokuman/2026/KPSS/TERCIH1/tablo1_t1d03072026.pdf"
     const val KPSS_2026_1_ASSOCIATE_TABLE_URL = "https://dokuman.osym.gov.tr/pdfdokuman/2026/KPSS/TERCIH1/tablo2_t1d03062026.pdf"
     const val KPSS_2026_1_MIDDLE_QUALIFICATIONS_URL = "https://dokuman.osym.gov.tr/pdfdokuman/2026/KPSS/TERCIH1/ortaogretim-nitelik_t1d03072026.pdf"
-    const val KPSS_2026_1_ASSOCIATE_QUALIFICATIONS_URL = "https://dokuman.osym.gov.tr/pdfdokuman/2026/KPSS/TERCIH1/onlisans-nitelik_t1d03072026.pdf"
+    const val KPSS_2026_1_ASSOCIATE_QUALIFICATIONS_URL = "https://dokuman.osym.gov.tr/pdfdokuman/2026/KPSS/TERCIH1/onlisans-nitelik_t1d03062026.pdf"
     const val ADALET_2026_NOTICE_URL = "https://pgm.adalet.gov.tr/Home/SayfaDetay/2026sozlesmelitasra"
     const val ADALET_UNIVERSITY_INTERNSHIP_URL = "https://edb.adalet.gov.tr/SayfaDetay/ulusal-staj-programi20112026014736"
-    const val ADALET_UNIVERSITY_INTERNSHIP_YEAR = 2026
-    const val ADALET_UNIVERSITY_INTERNSHIP_DAY = 14
-    const val ADALET_UNIVERSITY_INTERNSHIP_DEADLINE = "14.12.2026"
     const val ISKUR_URL = "https://esube.iskur.gov.tr/"
     const val P94_ELECTRIC_ELECTRONICS_CODE = 2023
     const val P93_ELECTRIC_PROGRAM_CODE = 3290
@@ -93,9 +92,8 @@ object CareerCadreRadar {
         "Özel sektör" to "İşverenin kendi kariyer sayfası ve iş ilanı platformlarından doğrulanır."
     )
 
-    const val P94_ELAZIG_TECHNICIAN_2026_1_LOWEST = 76.91127
     const val P94_ELAZIG_TECHNICIAN_NOTE =
-        "KPSS-2026/1 geçmiş tablosunda Elazığ TCDD Taşımacılık teknisyen kadrosunun yerleştirme puanı 76,91127 idi. Bu geçmiş dönem verisidir; KPSS-2026/2 için taban puan tahmini değildir."
+        "Geçmiş dönem yerleştirmelerindeki en düşük/en yüksek puanlar yalnızca resmî ÖSYM sayısal bilgilerinde yayımlanır; yeni dönem için taban puan tahmini değildir."
 
     fun associateTrackLabel(isAssociateDegreeGraduate: Boolean): String =
         if (isAssociateDegreeGraduate) {

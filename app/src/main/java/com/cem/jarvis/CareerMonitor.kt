@@ -366,6 +366,20 @@ object CareerSourceCatalog {
     }
 
     fun isLikelyJobResult(title: String, snippet: String): Boolean {
+        if (NewsFeedParser.isStaticInstitutionOrTable(title, snippet)) return false
+        val leadNorm = CareerCategoryMapper.normalizeTurkish("$title ${NewsFeedParser.firstSentence(snippet)}")
+        val leadIndicators = listOf(
+            "personel", "isci", "alim", "alimi", "ilan", "ilani", "ilanlari",
+            "kadro", "basvuru", "pozisyon", "sinav", "memur", "teknisyen",
+            "tekniker", "muhendis", "kura", "noter", "evrak", "nihai liste",
+            "yerlestirme", "staj", "stajyer", "genclik programi", "isgucu uyum",
+            "sozlesmeli", "job", "vacancy"
+        )
+        val hasLeadWord = leadIndicators.any { term ->
+            Regex("(?<![a-z0-9])${Regex.escape(term)}(?![a-z0-9])").containsMatchIn(leadNorm) ||
+                (term.length >= 5 && term in leadNorm)
+        }
+        if (!hasLeadWord) return false
         val text = (title + " " + snippet).lowercase(Locale("tr", "TR"))
         val indicators = listOf(
             "personel al", "işçi al", "is ilan", "iş ilan", "ilanı", "ilanlari", "ilanları",
@@ -381,6 +395,44 @@ object CareerSourceCatalog {
         return indicators.any(text::contains)
     }
 }
+
+enum class EligibilityVerdict(val label: String) {
+    ELIGIBLE("Uygun"),
+    PARTIAL("Kısmen uygun"),
+    NOT_ELIGIBLE("Uygun değil"),
+    UNVERIFIED("Doğrulanamadı")
+}
+
+enum class CriterionState(val label: String) {
+    MET("Karşılanıyor"),
+    PARTIAL("Doğrulanmalı"),
+    NOT_MET("Karşılanmıyor"),
+    UNKNOWN("Belirsiz")
+}
+
+data class EligibilityCriterionResult(
+    val key: String,
+    val label: String,
+    val state: CriterionState,
+    val detail: String
+)
+
+data class EligibilityProfile(
+    val educationLevel: String = "ortaogretim",
+    val isAssociateGraduated: Boolean = false,
+    val majorKeywords: Set<String> = emptySet(),
+    val kpssScoreType: String = "P94",
+    val kpssScore: Double? = null,
+    val licenses: Set<String> = emptySet(),
+    val certificates: Set<String> = emptySet(),
+    val confirmedQualificationCodes: Set<Int> = emptySet()
+)
+
+data class EligibilityReport(
+    val verdict: EligibilityVerdict,
+    val summary: String,
+    val criteria: List<EligibilityCriterionResult>
+)
 
 object CareerEligibility {
     const val QUALIFICATION_CODE_ELECTRIC_ELECTRONICS = 2023
@@ -400,6 +452,330 @@ object CareerEligibility {
             "elektrik programi mezunu olmak"
         )
         return phrases.any(text::contains)
+    }
+
+    fun profileFromCvAndPrefs(
+        cvText: String,
+        prefs: android.content.SharedPreferences? = null
+    ): EligibilityProfile {
+        val cleaned = cvText.replace(Regex("""\[[^\]]+\]"""), " ")
+        val norm = normalize(cleaned)
+        val isAssocGrad = (prefs?.getBoolean("career_associate_graduated", false) == true) ||
+            listOf("on lisans mezunu", "onlisans mezunu", "myo mezunu").any(norm::contains)
+        val hasBachelorGrad = listOf("lisans mezunu", "fakulte mezunu", "muhendislik mezunu").any(norm::contains)
+        val eduLevel = when {
+            hasBachelorGrad -> "lisans"
+            isAssocGrad -> "onlisans"
+            else -> "ortaogretim"
+        }
+        val kpssType = when {
+            Regex("""\bp\s*3\b""").containsMatchIn(norm) && hasBachelorGrad -> "P3"
+            Regex("""\bp\s*93\b""").containsMatchIn(norm) && isAssocGrad -> "P93"
+            else -> "P94"
+        }
+        val scoreMatch = Regex("""(?:kpss\s*)?(?:p\s*94|p\s*93|p\s*3)\s*[:\-]?\s*(\d{2}(?:[.,]\d+)?)""")
+            .find(norm)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+            ?.takeIf { it in 40.0..100.0 }
+
+        val knownMajors = listOf(
+            "elektrik", "elektronik", "pano", "otomasyon", "bakim",
+            "mekanik", "makine", "bilgisayar", "endustri", "rayli sistem"
+        ).filter(norm::contains).toSet()
+
+        val licenses = buildSet {
+            Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""").findAll(norm)
+                .forEach { add(it.groupValues[1].uppercase(Locale.ROOT)) }
+            Regex("""(?:ehliyet|surucu belgesi)\s*[:\-]?\s*([abcde]|a1|a2|b1|be|ce|de)\b""").findAll(norm)
+                .forEach { add(it.groupValues[1].uppercase(Locale.ROOT)) }
+        }
+
+        val certificates = buildSet {
+            listOf("myk", "ustalik", "kalfalik", "ekat", "src", "psikoteknik", "hijyen", "forklift", "is guvenligi")
+                .forEach { cert -> if (norm.contains(cert)) add(cert) }
+        }
+
+        val confirmedCodes = if (eduLevel == "ortaogretim" || isAssocGrad || hasBachelorGrad) {
+            setOf(QUALIFICATION_CODE_ANY_HIGH_SCHOOL)
+        } else emptySet()
+
+        return EligibilityProfile(
+            educationLevel = eduLevel,
+            isAssociateGraduated = isAssocGrad,
+            majorKeywords = knownMajors,
+            kpssScoreType = kpssType,
+            kpssScore = scoreMatch,
+            licenses = licenses,
+            certificates = certificates,
+            confirmedQualificationCodes = confirmedCodes
+        )
+    }
+
+    fun evaluateDetailed(
+        title: String,
+        snippet: String,
+        url: String = "",
+        profile: EligibilityProfile = EligibilityProfile()
+    ): EligibilityReport {
+        val text = normalize("$title $snippet $url")
+
+        // 1. KPSS puanı / türü
+        val requiresKpss = text.contains("kpss")
+        val textNoPunct = text.replace(Regex("""['’\-]"""), " ").replace(Regex("""\s+"""), " ")
+        val noKpssExplicit = listOf(
+            "kpss siz", "kpsssiz", "kpss sarti aranmaz", "kpss sarti olmadan", "kpss puani aranmayacaktir", "kpss istenmez"
+        ).any(textNoPunct::contains)
+        val p3 = Regex("""\bp\s*3\b""").containsMatchIn(text)
+        val p93 = Regex("""\bp\s*93\b""").containsMatchIn(text)
+        val p94 = Regex("""\bp\s*94\b""").containsMatchIn(text)
+        val minScore = Regex(
+            """(?:en az|asgari|taban|en dusuk|min(?:imum)?)\s*(?:kpss\s*)?(?:p\s*(?:94|93|3)\s*)?(?:puan(?:i)?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*puan?"""
+        ).find(text)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+
+        val kpssCriterion = when {
+            noKpssExplicit -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.MET,
+                "KPSS şartı aranmıyor."
+            )
+            requiresKpss && (p3 || p93) && !p94 && profile.kpssScoreType == "P94" -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.NOT_MET,
+                "İlan ${if (p3) "P3" else "P93"} istiyor; mevcut profil puan türü (${profile.kpssScoreType}) uyuşmuyor."
+            )
+            requiresKpss && (p94 || p93 || p3) -> {
+                val reqType = when {
+                    p94 && profile.kpssScoreType == "P94" -> "P94"
+                    p93 && profile.kpssScoreType == "P93" -> "P93"
+                    p3 && profile.kpssScoreType == "P3" -> "P3"
+                    p94 -> "P94"
+                    p93 -> "P93"
+                    else -> "P3"
+                }
+                if (reqType != profile.kpssScoreType && profile.educationLevel == "ortaogretim") {
+                    EligibilityCriterionResult(
+                        "kpss", "KPSS Puanı / Türü", CriterionState.NOT_MET,
+                        "İlan $reqType puanı istiyor; profil ${profile.kpssScoreType}."
+                    )
+                } else if (minScore != null) {
+                    val userScore = profile.kpssScore
+                    when {
+                        userScore == null -> EligibilityCriterionResult(
+                            "kpss", "KPSS Puanı / Türü", CriterionState.PARTIAL,
+                            "İlan $reqType için en az $minScore puan istiyor; CV'deki KPSS puanın doğrulanmalı."
+                        )
+                        userScore >= minScore -> EligibilityCriterionResult(
+                            "kpss", "KPSS Puanı / Türü", CriterionState.MET,
+                            "$reqType puanın ($userScore) ilanın $minScore asgari puan şartını karşılıyor."
+                        )
+                        else -> EligibilityCriterionResult(
+                            "kpss", "KPSS Puanı / Türü", CriterionState.NOT_MET,
+                            "İlan $reqType en az $minScore puan istiyor; kayıtlı puan ($userScore) altında kalıyor."
+                        )
+                    }
+                } else {
+                    EligibilityCriterionResult(
+                        "kpss", "KPSS Puanı / Türü", CriterionState.MET,
+                        "İlan $reqType ile uyumlu görünüyor; kesin puan sıralamasını kılavuzda kontrol et."
+                    )
+                }
+            }
+            requiresKpss -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.PARTIAL,
+                "KPSS ifadesi geçiyor ancak puan türü ve alt sınır metinde net değil."
+            )
+            else -> EligibilityCriterionResult(
+                "kpss", "KPSS Puanı / Türü", CriterionState.UNKNOWN,
+                "İlan metninde KPSS şartı belirtilmemiş."
+            )
+        }
+
+        // 2. Öğrenim düzeyi
+        val isStudentProg = CareerSourceCatalog.isStudentProgram(title, snippet, url)
+        val reqBachelor = !text.contains("on lisans") && !text.contains("onlisans") &&
+            (text.contains("lisans mezunu") || text.contains("lisans diplom") || text.contains("fakulte mezunu"))
+        val reqAssociate = hasExplicitAssociateRequirement(text) ||
+            (p93 && !p94 && text.contains("on lisans"))
+        val reqSecondary = text.contains("ortaogretim") || text.contains("orta ogretim") ||
+            text.contains("lise mezunu") || text.contains("lise ve dengi") || p94
+        val eduCriterion = when {
+            isStudentProg -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.PARTIAL,
+                "Öğrenci / staj programı; aktif öğrencilik şartını portalda doğrula."
+            )
+            reqBachelor && profile.educationLevel != "lisans" -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.NOT_MET,
+                "İlan lisans mezuniyeti gerektiriyor."
+            )
+            reqAssociate && !profile.isAssociateGraduated && profile.educationLevel != "lisans" -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.NOT_MET,
+                "İlan ön lisans mezuniyeti istiyor; ön lisans mezuniyeti henüz işaretli değil."
+            )
+            reqAssociate && profile.isAssociateGraduated -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.MET,
+                "Ön lisans öğrenim şartı karşılanıyor."
+            )
+            reqSecondary -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.MET,
+                "Ortaöğretim / lise düzeyi şartı profille uyumlu."
+            )
+            else -> EligibilityCriterionResult(
+                "education", "Öğrenim Düzeyi", CriterionState.UNKNOWN,
+                "Öğrenim düzeyi özet metinde açıkça belirtilmemiş."
+            )
+        }
+
+        // 3. Mezuniyet / bölüm
+        val explicitNonElectricalMajors = listOf(
+            "hemsirelik", "ebelik", "tip fakultesi", "dis hekimligi", "veterinerlik",
+            "hukuk fakultesi", "eczacilik", "mimarlik", "muhasebe ve finans", "insaat muhendisligi"
+        ).filter(text::contains)
+        val technicalMajorsInListing = listOf(
+            "elektrik", "elektronik", "pano", "otomasyon", "bakim", "teknisyen", "tekniker"
+        ).filter(text::contains)
+        val matchedMajors = technicalMajorsInListing.filter { kw ->
+            kw in profile.majorKeywords || (kw in listOf("teknisyen", "tekniker") && "elektrik" in profile.majorKeywords)
+        }
+        val majorCriterion = when {
+            explicitNonElectricalMajors.isNotEmpty() && profile.majorKeywords.none { mk ->
+                explicitNonElectricalMajors.any { it.contains(mk) }
+            } -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.NOT_MET,
+                "İlan farklı bir bölüm (${explicitNonElectricalMajors.first()}) istiyor."
+            )
+            matchedMajors.isNotEmpty() -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.MET,
+                "Profil alanıyla (${matchedMajors.distinct().joinToString(", ")}) örtüşüyor."
+            )
+            technicalMajorsInListing.isNotEmpty() -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.PARTIAL,
+                "İlanda teknik/bölüm ifadesi var; diploma dalını tam metinle karşılaştır."
+            )
+            else -> EligibilityCriterionResult(
+                "major", "Mezuniyet / Bölüm", CriterionState.UNKNOWN,
+                "Özel mezuniyet veya bölüm adı ilanda belirtilmemiş."
+            )
+        }
+
+        // 4. Nitelik kodu
+        val hasCodeContext = listOf("nitelik kod", "ozel sart kod", "aranan nitelik kod").any(text::contains)
+        val codes = if (hasCodeContext) extractQualificationCodes(text) else emptySet()
+        val codeCriterion = when {
+            codes.isEmpty() -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.UNKNOWN,
+                "İlanda açık nitelik kodu (2001/2023/2086/3290) belirtilmemiş."
+            )
+            QUALIFICATION_CODE_ELECTRIC_ASSOCIATE in codes &&
+                !profile.isAssociateGraduated &&
+                QUALIFICATION_CODE_ELECTRIC_ASSOCIATE !in profile.confirmedQualificationCodes -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.NOT_MET,
+                "3290 kodu ön lisans Elektrik/Elektrik Teknolojisi mezuniyeti ister."
+            )
+            codes.all { it in profile.confirmedQualificationCodes } -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.MET,
+                "Belirtilen nitelik kodları (${codes.joinToString(", ")}) onaylı kodlarla uyumlu."
+            )
+            else -> EligibilityCriterionResult(
+                "qualification_code", "Nitelik Kodu", CriterionState.PARTIAL,
+                "Kodlar (${codes.joinToString(", ")}) ÖSYM kılavuzundaki dal şartıyla doğrulanmalı."
+            )
+        }
+
+        // 5. Ehliyet
+        val classMatches = Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""")
+            .findAll(text).map { it.groupValues[1].uppercase(Locale.ROOT) }.toSet()
+        val mentionsLicense = classMatches.isNotEmpty() || text.contains("ehliyet") || text.contains("surucu belgesi")
+        val licenseCriterion = when {
+            !mentionsLicense -> EligibilityCriterionResult(
+                "license", "Ehliyet", CriterionState.UNKNOWN,
+                "İlan özetinde ehliyet şartı belirtilmemiş."
+            )
+            classMatches.isNotEmpty() -> {
+                if (profile.licenses.isEmpty()) {
+                    EligibilityCriterionResult(
+                        "license", "Ehliyet", CriterionState.PARTIAL,
+                        "İlan ${classMatches.joinToString("/")} sınıfı ehliyet istiyor; CV'de ehliyet sınıfın kayıtlı değil."
+                    )
+                } else if (classMatches.any { it in profile.licenses }) {
+                    EligibilityCriterionResult(
+                        "license", "Ehliyet", CriterionState.MET,
+                        "İstenen ehliyet sınıfı (${classMatches.joinToString("/")}) profilinle uyumlu."
+                    )
+                } else {
+                    EligibilityCriterionResult(
+                        "license", "Ehliyet", CriterionState.NOT_MET,
+                        "İlan ${classMatches.joinToString("/")} sınıfı istiyor; profilde ${profile.licenses.joinToString(", ")} görünüyor."
+                    )
+                }
+            }
+            profile.licenses.isNotEmpty() -> EligibilityCriterionResult(
+                "license", "Ehliyet", CriterionState.MET,
+                "Sürücü belgesi şartı mevcut ehliyetinle (${profile.licenses.joinToString(", ")}) karşılanıyor."
+            )
+            else -> EligibilityCriterionResult(
+                "license", "Ehliyet", CriterionState.PARTIAL,
+                "İlanda ehliyet şartı geçiyor; CV'de ehliyet bilgin doğrulanmalı."
+            )
+        }
+
+        // 6. Sertifika
+        val certKeywordsInListing = listOf(
+            "myk", "ustalik", "kalfalik", "ekat", "src", "psikoteknik", "hijyen", "forklift", "is guvenligi"
+        ).filter(text::contains)
+        val mentionsGenericCert = text.contains("sertifika") || text.contains("mesleki yeterlilik")
+        val certCriterion = when {
+            certKeywordsInListing.isEmpty() && !mentionsGenericCert -> EligibilityCriterionResult(
+                "certificate", "Sertifika", CriterionState.UNKNOWN,
+                "İlan özetinde özel sertifika şartı belirtilmemiş."
+            )
+            certKeywordsInListing.isNotEmpty() -> {
+                val missing = certKeywordsInListing.filter { it !in profile.certificates }
+                if (missing.isEmpty()) {
+                    EligibilityCriterionResult(
+                        "certificate", "Sertifika", CriterionState.MET,
+                        "İstenen belgeler (${certKeywordsInListing.joinToString(", ")}) CV'de görünüyor."
+                    )
+                } else {
+                    EligibilityCriterionResult(
+                        "certificate", "Sertifika", CriterionState.PARTIAL,
+                        "İlan ${certKeywordsInListing.joinToString(", ").uppercase(Locale.ROOT)} belgesi/sertifikası istiyor; CV'de doğrulanmalı."
+                    )
+                }
+            }
+            profile.certificates.isNotEmpty() -> EligibilityCriterionResult(
+                "certificate", "Sertifika", CriterionState.PARTIAL,
+                "İlanda sertifika şartı geçiyor; istenen belgenin türünü tam metinde doğrula."
+            )
+            else -> EligibilityCriterionResult(
+                "certificate", "Sertifika", CriterionState.PARTIAL,
+                "İlanda sertifika / belge şartı geçiyor; CV'de kayıtlı sertifika bulunamadı."
+            )
+        }
+
+        val criteria = listOf(
+            kpssCriterion,
+            eduCriterion,
+            majorCriterion,
+            codeCriterion,
+            licenseCriterion,
+            certCriterion
+        )
+
+        val verdict = when {
+            criteria.any { it.state == CriterionState.NOT_MET } -> EligibilityVerdict.NOT_ELIGIBLE
+            criteria.any { it.state == CriterionState.PARTIAL } -> EligibilityVerdict.PARTIAL
+            criteria.count { it.state == CriterionState.MET } >= 2 -> EligibilityVerdict.ELIGIBLE
+            criteria.any { it.state == CriterionState.MET } -> EligibilityVerdict.PARTIAL
+            else -> EligibilityVerdict.UNVERIFIED
+        }
+
+        val metCount = criteria.count { it.state == CriterionState.MET }
+        val notMetCount = criteria.count { it.state == CriterionState.NOT_MET }
+        val partialCount = criteria.count { it.state == CriterionState.PARTIAL }
+        val summary = when (verdict) {
+            EligibilityVerdict.ELIGIBLE -> "Uygun · $metCount şart karşılanıyor, çelişen zorunlu şart görülmedi."
+            EligibilityVerdict.PARTIAL -> "Kısmen uygun · $metCount uyumlu, $partialCount şart kaynakta doğrulanmalı."
+            EligibilityVerdict.NOT_ELIGIBLE -> "Uygun değil · $notMetCount zorunlu şart profille uyuşmuyor."
+            EligibilityVerdict.UNVERIFIED -> "Doğrulanamadı · Özet metin kesin şart kontrolü için yeterli değil."
+        }
+        return EligibilityReport(verdict, summary, criteria)
     }
 
     fun assess(
@@ -710,7 +1086,8 @@ data class CareerScanBatch(
     val successfulQueries: Int,
     val failedQueries: Int,
     val totalQueries: Int,
-    val errorMessages: List<String> = emptyList()
+    val errorMessages: List<String> = emptyList(),
+    val sourceHealth: List<CareerSourceHealth> = emptyList()
 ) {
     val hasAnySuccessfulQuery: Boolean get() = successfulQueries > 0
 }
@@ -721,7 +1098,7 @@ object CareerSearchEngine {
     private fun queryList(category: Int, role: String, city: String): List<String> {
         val year = Calendar.getInstance().get(Calendar.YEAR)
         val r = role.ifBlank { "elektrik teknisyeni pano montaj bakım üretim depo operatör satış işçi personel" }
-        val c = city.ifBlank { "Malatya Türkiye" }
+        val c = city.ifBlank { "Türkiye" }
         val publicKpss = listOf(
             "site:osym.gov.tr KPSS-$year/2 ortaöğretim P94 merkezi yerleştirme tercih kılavuzu",
             "site:osym.gov.tr KPSS ortaöğretim P94 $year/2 nitelik kodu 2023 2001",
@@ -730,7 +1107,7 @@ object CareerSearchEngine {
             "site:isealimkariyerkapisi.cbiko.gov.tr lise ortaöğretim personel alımı KPSS $year $c",
             "site:ilan.gov.tr personel alımı lise ortaöğretim KPSS $year $c",
             "site:resmigazete.gov.tr personel alımı atama ortaöğretim KPSS $year $c",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr 4/B sözleşmeli personel alımı KPSS ortaöğretim $year",
+            "site:ilan.gov.tr OR site:kamuilan.sbb.gov.tr 4/B sözleşmeli personel alımı KPSS ortaöğretim $year",
             "site:icisleri.gov.tr OR site:personeltemin.msb.gov.tr OR site:jandarma.gov.tr OR site:sg.gov.tr personel temin memur işçi sınav kura sonuç $year",
             "site:personeltemin.jandarma.gov.tr uzman erbaş astsubay personel alımı başvuru son tarih $year",
             "site:memur365.com/kamu-personel-alimi kamu personel alımı başvuru tarihi şartlar son tarih $year",
@@ -741,18 +1118,14 @@ object CareerSearchEngine {
             "site:esube.iskur.gov.tr açık iş ilanı $r $c $year",
             "site:acikisharita.iskur.gov.tr $c elektrik teknisyen işçi açık iş $year",
             "site:yerelyonetimler.csb.gov.tr belediye işçi personel alımı $year $c",
-            "site:malatya.bel.tr personel alımı iş ilanı $year",
-            "site:battalgazi.bel.tr personel işçi alımı $year",
-            "site:yesilyurt.bel.tr personel işçi alımı $year",
+            "site:bel.tr belediye personel işçi alımı başvuru $year $c",
+            "site:iskur.gov.tr sürekli işçi personel alımı başvuru $year $c",
             "site:gov.tr personel alımı KPSS ortaöğretim lise P94 $year",
             "site:gov.tr sürekli işçi alımı İŞKUR kura noter kurası $year",
             "site:gov.tr sözleşmeli personel alım ilanı son başvuru $year",
             "site:gov.tr elektrik teknisyeni tekniker bakım onarım personel alımı $year",
             "site:gov.tr kura sonuçları asıl yedek sınav mülakat personel $year",
             "site:bel.tr belediye şirketi personel işçi alımı başvuru $year $c",
-            "site:malatyatso.org.tr İŞKUR açık iş ilanları $year",
-            "site:malorsa.org.tr personel alım ilanı Malatya OSB $year",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr İŞKUR kura personel işçi alımı sonuçları $year",
             "site:icisleri.gov.tr OR site:jandarma.gov.tr OR site:sg.gov.tr sözleşmeli destek personeli işçi alımı başvuru kura sonuç $year",
             "site:personeltemin.msb.gov.tr uzman erbaş teknik sınıf personel temin başvuru sonuç $year",
             "site:memur365.com/kamu-personel-alimi kamu personel alımı başvuru tarihi şartlar son tarih $year",
@@ -795,7 +1168,7 @@ object CareerSearchEngine {
             "site:guc.iskur.gov.tr \"Geleceğim Meslekte\" meslek yüksekokulu MYO son sınıf danışmanlık işveren $year",
             "site:ulusalstajprogrami.iskur.gov.tr OR site:staj.iskur.gov.tr OR site:stajportali.iskur.gov.tr üniversite öğrencisi lise ve üniversite Ulusal Staj Programı teknik staj $year",
             "site:esube.iskur.gov.tr/Istihdam/IstNeetIupArama.aspx NEET İşgücü Uyum Programı İUP ilçe başvuru $year",
-            "elektrik öğrencisi zorunlu staj Malatya Elazığ Adıyaman üniversite kurum işyeri başvurusu $year"
+            "elektrik öğrencisi zorunlu staj $c üniversite kurum işyeri başvurusu $year"
         )
         val postAssociate = listOf(
             "elektrik teknikeri ön lisans mezunu KPSS P93 personel alımı $year",
@@ -808,7 +1181,7 @@ object CareerSearchEngine {
             "site:kgm.gov.tr noter kurası işçi alımı kura sonuçları $year",
             "site:ant.gov.tr personel alımı noter kurası asıl yedek sonuç $year",
             "site:iskur.gov.tr kura ile işçi alımı başvuru kura sonuçları $year",
-            "noter kurası işçi alımı elektrikçi teknisyen Malatya Elazığ Adıyaman $year",
+            "noter kurası işçi alımı elektrikçi teknisyen $c $year",
             "kamu işçi alımı evrak kontrol kuraya katılacaklar kura sonucu $year",
             "kamu personel alımı kura tarihi saat asıl yedek liste sonuçları $year",
             "işçi alımı sınav yeri sınav tarihi mülakat sonucu nihai liste $year"
@@ -982,15 +1355,61 @@ object CareerSearchEngine {
     internal fun containsUsableJobResult(hits: Collection<Net.Hit>): Boolean =
         hits.any(::isEligibleSearchResult)
 
+    private val circuitBreaker = ProviderCircuitBreaker()
+    private val queryCache = CareerSearchCache<CareerScanBatch>(ttlMs = 30L * 60_000L, maxEntries = 48)
+    private val adapterCache = CareerSearchCache<CareerSourceAdapters.AdapterOutcome>(ttlMs = 30L * 60_000L, maxEntries = 4)
+
+    internal fun providerFallbackChainOrder(): List<String> =
+        listOf("official_adapters", "bulut", "duckduckgo", "bing", "brave")
+
+    internal fun clearCachesForTests() {
+        queryCache.clear()
+        adapterCache.clear()
+        circuitBreaker.reset()
+        CareerHitProvenance.clear()
+    }
+
+    private fun isChallengeOrRateLimitError(error: Exception): Boolean {
+        val msg = error.message.orEmpty().lowercase(Locale.ROOT)
+        return msg.contains("güvenlik kontrol") ||
+            msg.contains("captcha") ||
+            msg.contains("429") ||
+            msg.contains("403") ||
+            msg.contains("security challenge") ||
+            msg.contains("unusual traffic")
+    }
+
+    private fun tagProvenance(hits: Collection<Net.Hit>, fromSearchFallback: Boolean) {
+        hits.forEach { hit ->
+            val trustedOfficial = CareerSourceCatalog.isTrustedUrl(hit.url) &&
+                !CareerSourceCatalog.isSecondary(hit.url) &&
+                !CareerSourceCatalog.isNewsDiscoverySource(hit.url)
+            val level = when {
+                trustedOfficial && !fromSearchFallback -> CareerVerificationLevel.OFFICIAL_DIRECT
+                trustedOfficial -> CareerVerificationLevel.TRUSTED_INDEXED
+                else -> CareerVerificationLevel.SEARCH_UNVERIFIED
+            }
+            CareerHitProvenance.record(hit.title, hit.url, level)
+        }
+    }
+
+    private fun fetchAdaptersCached(context: Context? = null): CareerSourceAdapters.AdapterOutcome {
+        adapterCache.get("official")?.let { return it }
+        val outcome = CareerSourceAdapters.collectPublicSources(circuitBreaker, context = context)
+        adapterCache.put("official", outcome)
+        return outcome
+    }
+
     private fun collect(
         queries: List<String>,
         timeoutSeconds: Long,
-        city: String = "Malatya",
+        city: String = "Türkiye",
         initialHits: Collection<Net.Hit> = emptyList(),
         initialErrors: List<String> = emptyList(),
         initialSuccessfulQueries: Int = 0,
         initialFailedQueries: Int = 0,
-        initialTotalQueries: Int = 0
+        initialTotalQueries: Int = 0,
+        sourceHealth: List<CareerSourceHealth> = emptyList()
     ): CareerScanBatch {
         if (queries.isEmpty()) {
             val filtered = deduplicateHits(initialHits.filter(::isEligibleSearchResult))
@@ -1000,10 +1419,12 @@ object CareerSearchEngine {
                 successfulQueries = initialSuccessfulQueries,
                 failedQueries = initialFailedQueries,
                 totalQueries = initialTotalQueries,
-                errorMessages = initialErrors
+                errorMessages = initialErrors,
+                sourceHealth = sourceHealth
             )
         }
-        val executor = Executors.newFixedThreadPool(minOf(4, queries.size))
+        // Bounded concurrency (max 2 workers) to avoid flooding search endpoints.
+        val executor = Executors.newFixedThreadPool(minOf(2, queries.size))
         return try {
             val futures = executor.invokeAll(
                 queries.mapIndexed { queryIndex, query ->
@@ -1012,13 +1433,21 @@ object CareerSearchEngine {
                         val errors = ArrayList<String>()
                         var providerResponses = 0
 
-                        fun attempt(provider: String, search: () -> List<Net.Hit>) {
+                        fun attempt(providerId: String, providerLabel: String, host: String, search: () -> List<Net.Hit>) {
+                            if (!circuitBreaker.canAttempt(providerId)) {
+                                val reason = circuitBreaker.reasonOf(providerId).ifBlank { "devre kesici beklemede" }
+                                errors += "$providerLabel: $reason"
+                                return
+                            }
                             try {
+                                HostRateLimiter.acquire(host, 900L)
                                 val results = search()
                                 if (results.isEmpty()) {
-                                    errors += "$provider: sonuçlar okunamadı veya boş yanıt döndü"
+                                    errors += "$providerLabel: sonuçlar okunamadı veya boş yanıt döndü"
                                 } else {
+                                    circuitBreaker.recordSuccess(providerId)
                                     providerResponses++
+                                    tagProvenance(results, fromSearchFallback = true)
                                     results.forEach { hit ->
                                         val key = fingerprint(hit.title, hit.url)
                                         if (key !in found) found[key] = hit
@@ -1026,22 +1455,33 @@ object CareerSearchEngine {
                                 }
                             } catch (error: Exception) {
                                 val detail = error.message?.take(180).orEmpty().ifBlank { error.javaClass.simpleName }
-                                errors += provider + ": " + detail
+                                circuitBreaker.recordFailure(
+                                    providerId,
+                                    detail,
+                                    isSecurityChallengeOrRateLimit = isChallengeOrRateLimitError(error)
+                                )
+                                errors += "$providerLabel: $detail"
                             }
                         }
 
-                        attempt("DuckDuckGo", { Net.webSearch(query, 8) })
+                        // Provider chain: DuckDuckGo -> Bing -> Brave (Google News RSS robots.txt kisiti nedeniyle kaldirildi)
                         var hasUsableJobResult = containsUsableJobResult(found.values)
                         if (!hasUsableJobResult) {
-                            attempt("Bing", { Net.webSearchBing(query, 8) })
+                            attempt("duckduckgo", "DuckDuckGo", "html.duckduckgo.com") {
+                                Net.webSearch(query, 8)
+                            }
                             hasUsableJobResult = containsUsableJobResult(found.values)
                         }
                         if (!hasUsableJobResult) {
-                            attempt("Google Haberler RSS", { Net.webSearchGoogleNews(query, 4) })
+                            attempt("bing", "Bing", "www.bing.com") {
+                                Net.webSearchBing(query, 8)
+                            }
                             hasUsableJobResult = containsUsableJobResult(found.values)
                         }
                         if (!hasUsableJobResult) {
-                            attempt("Brave", { Net.webSearchBrave(query, 6) })
+                            attempt("brave", "Brave", "search.brave.com") {
+                                Net.webSearchBrave(query, 6)
+                            }
                         }
 
                         QueryOutcome(
@@ -1087,45 +1527,76 @@ object CareerSearchEngine {
                 successfulQueries = successful,
                 failedQueries = failed,
                 totalQueries = queries.size + initialTotalQueries,
-                errorMessages = errors.distinct().take(12)
+                errorMessages = errors.distinct().take(12),
+                sourceHealth = sourceHealth
             )
         } finally {
             executor.shutdownNow()
         }
     }
 
-    /** Manuel aramada önce yetkili Aries Bulut araması denenir; HTML araması yedek olarak kalır. */
+    /** Manuel aramada resmi kaynak adaptörleri + Aries Bulut (/kariyer-ara) + Google News RSS + HTML yedek zinciri uygulanır. */
     fun searchBatch(
         category: Int,
         role: String,
         city: String,
-        cloudToken: String = ""
+        cloudToken: String = "",
+        context: Context? = null
     ): CareerScanBatch {
+        val cacheKey = "search:$category|${role.lowercase(Locale.ROOT).trim()}|${city.lowercase(Locale.ROOT).trim()}"
+        queryCache.get(cacheKey)?.let { return it }
+
+        val adapterOutcome = fetchAdaptersCached(context)
+        val adapterSuccess = if (adapterOutcome.health.any { it.ok && it.itemCount > 0 }) 1 else 0
+        val adapterHits = adapterOutcome.hits.filter(::isEligibleSearchResult)
+
         var cloud: CareerScanBatch? = null
         var cloudErrors = emptyList<String>()
-        if (cloudToken.isNotBlank()) {
+        if (cloudToken.isNotBlank() && circuitBreaker.canAttempt("bulut")) {
             try {
                 cloud = Ai.kariyerAra(cloudToken, role, city, category, false)
+                circuitBreaker.recordSuccess("bulut")
+                tagProvenance(cloud.hits, fromSearchFallback = false)
             } catch (error: Exception) {
-                cloudErrors = listOf("Aries Bulut kariyer araması: " +
-                    (error.message?.take(160) ?: error.javaClass.simpleName))
+                val msg = error.message?.take(160) ?: error.javaClass.simpleName
+                circuitBreaker.recordFailure("bulut", msg, isSecurityChallengeOrRateLimit = isChallengeOrRateLimitError(error))
+                cloudErrors = listOf("Aries Bulut kariyer araması: $msg")
             }
         }
         val cloudHits = cloud?.hits.orEmpty().filter(::isEligibleSearchResult)
+        val combinedInitial = deduplicateHits(adapterHits + cloudHits)
+        val initialSuccess = adapterSuccess + (cloud?.successfulQueries ?: 0)
+        val initialTotal = (if (adapterOutcome.health.isNotEmpty()) 1 else 0) + (cloud?.totalQueries ?: 0)
+        val extraErrors = adapterOutcome.errors + cloudErrors + (cloud?.errorMessages.orEmpty())
+
         if (cloudHits.size >= 5) {
-            return cloud!!.copy(hits = deduplicateHits(cloudHits).take(60))
+            val batch = CareerScanBatch(
+                hits = combinedInitial.take(60),
+                successfulQueries = initialSuccess.coerceAtLeast(1),
+                failedQueries = cloud?.failedQueries ?: 0,
+                totalQueries = initialTotal.coerceAtLeast(1),
+                errorMessages = extraErrors.distinct().take(12),
+                sourceHealth = adapterOutcome.health
+            )
+            queryCache.put(cacheKey, batch)
+            return batch
         }
-        val extraErrors = cloudErrors + (cloud?.errorMessages.orEmpty())
-        return collect(
-            queryList(category, role, city).take(12),
+
+        val result = collect(
+            queryList(category, role, city).take(10),
             90,
             city,
-            cloudHits,
+            combinedInitial,
             extraErrors,
-            cloud?.successfulQueries ?: 0,
+            initialSuccess,
             cloud?.failedQueries ?: 0,
-            cloud?.totalQueries ?: 0
+            initialTotal,
+            adapterOutcome.health
         )
+        if (result.hasAnySuccessfulQuery) {
+            queryCache.put(cacheKey, result)
+        }
+        return result
     }
 
     fun search(category: Int, role: String, city: String): List<Net.Hit> {
@@ -1137,20 +1608,45 @@ object CareerSearchEngine {
         return batch.hits
     }
 
-    fun dailySearchBatch(role: String, city: String, cloudToken: String = ""): CareerScanBatch {
+    fun dailySearchBatch(
+        role: String,
+        city: String,
+        cloudToken: String = "",
+        context: Context? = null
+    ): CareerScanBatch {
+        val adapterOutcome = CareerSourceAdapters.collectPublicSources(circuitBreaker, context = context)
+        adapterCache.put("official", adapterOutcome)
+        val adapterSuccess = if (adapterOutcome.health.any { it.ok && it.itemCount > 0 }) 1 else 0
+        val adapterHits = adapterOutcome.hits.filter(::isEligibleSearchResult)
+
         var cloud: CareerScanBatch? = null
         var cloudErrors = emptyList<String>()
-        if (cloudToken.isNotBlank()) {
+        if (cloudToken.isNotBlank() && circuitBreaker.canAttempt("bulut")) {
             try {
                 cloud = Ai.kariyerAra(cloudToken, role, city, 0, true)
+                circuitBreaker.recordSuccess("bulut")
+                tagProvenance(cloud.hits, fromSearchFallback = false)
             } catch (error: Exception) {
-                cloudErrors = listOf("Aries Bulut kariyer taraması: " +
-                    (error.message?.take(160) ?: error.javaClass.simpleName))
+                val msg = error.message?.take(160) ?: error.javaClass.simpleName
+                circuitBreaker.recordFailure("bulut", msg, isSecurityChallengeOrRateLimit = isChallengeOrRateLimitError(error))
+                cloudErrors = listOf("Aries Bulut kariyer taraması: $msg")
             }
         }
         val cloudHits = cloud?.hits.orEmpty().filter(::isEligibleSearchResult)
+        val combinedInitial = deduplicateHits(adapterHits + cloudHits)
+        val initialSuccess = adapterSuccess + (cloud?.successfulQueries ?: 0)
+        val initialTotal = (if (adapterOutcome.health.isNotEmpty()) 1 else 0) + (cloud?.totalQueries ?: 0)
+        val extraErrors = adapterOutcome.errors + cloudErrors + (cloud?.errorMessages.orEmpty())
+
         if (cloudHits.size >= 5) {
-            return cloud!!.copy(hits = deduplicateHits(cloudHits))
+            return CareerScanBatch(
+                hits = combinedInitial,
+                successfulQueries = initialSuccess.coerceAtLeast(1),
+                failedQueries = cloud?.failedQueries ?: 0,
+                totalQueries = initialTotal.coerceAtLeast(1),
+                errorMessages = extraErrors.distinct().take(12),
+                sourceHealth = adapterOutcome.health
+            )
         }
 
         val year = Calendar.getInstance().get(Calendar.YEAR)
@@ -1159,14 +1655,13 @@ object CareerSearchEngine {
         val preferredCities = city.split(',', ';')
             .map { it.trim() }
             .filter { it.length >= 3 && !it.contains("servis", true) && !it.contains("konaklama", true) }
-        val primaryCity = preferredCities.firstOrNull() ?: "Malatya"
+        val primaryCity = preferredCities.firstOrNull() ?: "Türkiye"
 
         val profileQueries = roleTerms.map { term ->
-            "$term $primaryCity Türkiye iş ilanı başvuru $year"
+            "$term $primaryCity iş ilanı başvuru $year"
         } + listOf(
             "$role $primaryCity personel işçi teknisyen iş ilanı $year",
-            "$role Malatya Battalgazi Yeşilyurt Elazığ Adıyaman iş ilanı $year",
-            "$role Türkiye geneli servis lojman konaklama iş ilanı $year"
+            "$role Türkiye geneli iş ilanı başvuru $year"
         )
         val kpssQueries = listOf(
             "site:osym.gov.tr KPSS-2026/2 tercih kılavuzu ortaöğretim P94 TABLO-1 kadro kontenjan nitelik kodu",
@@ -1183,16 +1678,14 @@ object CareerSearchEngine {
             "site:memurlar.net kamu personel alımı başvuru başladı son başvuru tarihi $year",
             "site:ilan.gov.tr personel alımı lise KPSS $year",
             "site:resmigazete.gov.tr atama personel alımı $year",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr 4/B personel alımı ön değerlendirme yedek sonuç kura $year"
+            "site:ilan.gov.tr OR site:kamuilan.sbb.gov.tr 4/B sözleşmeli personel alımı başvuru sınav kura $year"
         )
         val iskUrAndLocal = listOf(
             "site:esube.iskur.gov.tr $primaryCity açık iş elektrik teknisyen üretim depo işçi $year",
             "site:acikisharita.iskur.gov.tr $primaryCity açık iş ilanları elektrik üretim depo $year",
-            "site:malatyatso.org.tr İŞKUR iş ilanları Malatya Yeşilyurt Battalgazi $year",
-            "site:malorsa.org.tr Malatya Merkez 1 OSB personel alımı iş ilanı $year",
-            "site:malatya.bel.tr OR site:battalgazi.bel.tr OR site:yesilyurt.bel.tr personel işçi alımı $year",
+            "site:iskur.gov.tr açık iş ilanları personel işçi alımı $primaryCity $year",
+            "site:bel.tr belediye personel işçi alımı başvuru $primaryCity $year",
             "site:yerelyonetimler.csb.gov.tr belediye personel işçi alımı $year",
-            "site:personel.ozal.edu.tr OR site:inonu.edu.tr/personeldb OR site:personeldb.firat.edu.tr OR site:pdb.adiyaman.edu.tr İŞKUR Gençlik Programı kura sonuçları personel alımı $year",
             "site:icisleri.gov.tr OR site:csgb.gov.tr OR site:pgm.ktb.gov.tr OR site:ssb.gov.tr personel alım ilanı başvuru sınav sonuç yedek $year",
             "site:personeltemin.msb.gov.tr OR site:jandarma.gov.tr OR site:sg.gov.tr personel temin kura sınav sonuç duyuru $year"
         )
@@ -1203,7 +1696,7 @@ object CareerSearchEngine {
             "site:iskur.gov.tr kura çekimi işçi alımı kura tarihi sonuç listesi $year",
             "kamu işçi alımı noter kurası evrak kontrol kuraya katılacak aday listesi $year",
             "kamu personel alımı kura sonuçları asıl yedek aday sınav tarihi nihai sonuç $year",
-            "Malatya Elazığ Adıyaman kamu işçi alımı kura tarihi kura sonucu $year",
+            "$primaryCity kamu işçi alımı kura tarihi kura sonucu $year",
             "işçi alımı sözlü sınav tarihi sınav yeri sınav sonucu nihai liste $year"
         )
         val employerQueries = listOf(
@@ -1239,15 +1732,16 @@ object CareerSearchEngine {
             (profileQueries + kpssQueries + iskUrAndLocal + kuraQueries + employerQueries + platformQueries).distinct(),
             240,
             city,
-            cloudHits,
-            cloudErrors + cloud?.errorMessages.orEmpty(),
-            cloud?.successfulQueries ?: 0,
+            combinedInitial,
+            extraErrors,
+            initialSuccess,
             cloud?.failedQueries ?: 0,
-            cloud?.totalQueries ?: 0
+            initialTotal,
+            adapterOutcome.health
         )
     }
 
-    fun dailySearch(role: String = "", city: String = "Malatya"): List<Net.Hit> {
+    fun dailySearch(role: String = "", city: String = "Türkiye"): List<Net.Hit> {
         val batch = dailySearchBatch(role, city)
         if (!batch.hasAnySuccessfulQuery) throw java.io.IOException("Günlük kaynak taramasında hiçbir arama sorgusu başarıyla tamamlanmadı.")
         return batch.hits
@@ -1386,7 +1880,16 @@ object CareerRecruitmentTracker {
         prefs: android.content.SharedPreferences,
         hits: List<Net.Hit>
     ): List<CareerProcessEvent> {
-        val seen = prefs.getStringSet("career_process_seen", emptySet()).orEmpty().toMutableSet()
+        val orderedSeen = LinkedHashSet<String>()
+        val oldOrder = runCatching {
+            JSONArray(prefs.getString("career_process_seen_order", "[]"))
+        }.getOrDefault(JSONArray())
+        for (i in 0 until oldOrder.length()) {
+            val id = oldOrder.optString(i)
+            if (id.isNotBlank()) orderedSeen.add(id)
+        }
+        prefs.getStringSet("career_process_seen", emptySet()).orEmpty().forEach { orderedSeen.add(it) }
+
         val events = read(prefs).toMutableList()
         val added = ArrayList<CareerProcessEvent>()
         val now = System.currentTimeMillis()
@@ -1406,7 +1909,7 @@ object CareerRecruitmentTracker {
                 val id = java.security.MessageDigest.getInstance("SHA-256")
                     .digest(rawId.toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it) }
-                if (!seen.add(id)) return@stageLoop
+                if (!orderedSeen.add(id)) return@stageLoop
                 val event = CareerProcessEvent(
                     id = id,
                     title = hit.title,
@@ -1422,7 +1925,11 @@ object CareerRecruitmentTracker {
             }
         }
 
-        while (seen.size > 800) seen.remove(seen.firstOrNull() ?: break)
+        while (orderedSeen.size > 800) {
+            val oldest = orderedSeen.firstOrNull() ?: break
+            orderedSeen.remove(oldest)
+        }
+        val orderJson = JSONArray().apply { orderedSeen.forEach { put(it) } }
         val stored = JSONArray()
         events.distinctBy { it.id }.take(120).forEach { event ->
             stored.put(
@@ -1438,7 +1945,8 @@ object CareerRecruitmentTracker {
             )
         }
         prefs.edit()
-            .putStringSet("career_process_seen", seen)
+            .putStringSet("career_process_seen", orderedSeen.toSet())
+            .putString("career_process_seen_order", orderJson.toString())
             .putString("career_process_events", stored.toString())
             .apply()
         return added
@@ -1449,138 +1957,68 @@ object CareerMonitorScheduler {
     private const val UNIQUE_LEGACY = "aries_daily_career_scan"
     private const val UNIQUE_MORNING = "aries_career_morning_scan"
     private const val UNIQUE_EVENING = "aries_career_evening_scan"
+    private const val UNIQUE_PERIODIC_6H = "aries_career_periodic_6h"
     private const val UNIQUE_MANUAL = "aries_career_manual_scan"
-    private const val KPSS_2026_2_START_REMINDER = "aries_kpss_2026_2_start"
-    private const val KPSS_2026_2_END_REMINDER = "aries_kpss_2026_2_end"
 
-    private fun constraints() = androidx.work.Constraints.Builder()
+    private fun constraints(requireBatteryNotLow: Boolean = false) = androidx.work.Constraints.Builder()
         .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+        .setRequiresBatteryNotLow(requireBatteryNotLow)
         .build()
 
-    private fun nextDelay(hour: Int, minute: Int): Long {
-        val now = Calendar.getInstance()
-        val target = (now.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return (target.timeInMillis - now.timeInMillis).coerceAtLeast(0L)
-    }
-
-    private fun scheduleSlot(context: Context, uniqueName: String, label: String, hour: Int, minute: Int) {
-        val request = androidx.work.PeriodicWorkRequestBuilder<CareerDailyWorker>(24, TimeUnit.HOURS)
-            .setInitialDelay(nextDelay(hour, minute), TimeUnit.MILLISECONDS)
-            .setConstraints(constraints())
+    /** Runs every 6 hours (4x/day) under network + battery constraints. */
+    fun schedule(context: Context) {
+        val wm = androidx.work.WorkManager.getInstance(context.applicationContext)
+        wm.cancelUniqueWork(UNIQUE_LEGACY)
+        wm.cancelUniqueWork(UNIQUE_MORNING)
+        wm.cancelUniqueWork(UNIQUE_EVENING)
+        val request = androidx.work.PeriodicWorkRequestBuilder<CareerDailyWorker>(6, TimeUnit.HOURS)
+            .setConstraints(constraints(requireBatteryNotLow = true))
             .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .setInputData(androidx.work.workDataOf("manual_run" to false, "scan_slot" to label))
-            .addTag(uniqueName)
+            .setInputData(androidx.work.workDataOf("manual_run" to false, "scan_slot" to "6 saatlik"))
+            .addTag(UNIQUE_PERIODIC_6H)
             .build()
-        androidx.work.WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            uniqueName,
+        wm.enqueueUniquePeriodicWork(
+            UNIQUE_PERIODIC_6H,
             androidx.work.ExistingPeriodicWorkPolicy.KEEP,
             request
         )
     }
 
-    /** Two independent daily windows. WorkManager can defer them under Android battery management. */
-    fun schedule(context: Context) {
-        val wm = androidx.work.WorkManager.getInstance(context)
-        wm.cancelUniqueWork(UNIQUE_LEGACY)
-        scheduleSlot(context, UNIQUE_MORNING, "Sabah", 8, 30)
-        scheduleSlot(context, UNIQUE_EVENING, "Akşam", 20, 30)
-        schedulePreferenceReminders(context)
-    }
-
     /**
-     * KPSS tercih dönemi hatırlatması günlük ilan taramasından bağımsızdır.
-     * Kullanıcı günlük taramayı kapatsa da tercih tarihini kaçırmamak için saklanır.
+     * Sabit/uydurma tarih kullanılmaz; yalnızca kullanıcının KPSS takip listesine eklediği
+     * ve geçerli gelecek tarihi (eventAtMs > now) bulunan kayıtlar için hatırlatıcı kurulur.
      */
     fun schedulePreferenceReminders(context: Context) {
-        scheduleKpss2026_2PreferenceReminders(context)
-        scheduleAdaletUniversityInternshipReminder(context)
-    }
-
-    /**
-     * ÖSYM 2026 takviminde yayımlanan 17–24 Aralık tercih aralığı için iki hatırlatma kurar.
-     * Takvimde saat verilmediği için bildirim saatini resmî saatmiş gibi sunmaz.
-     */
-    private fun scheduleKpss2026_2PreferenceReminders(context: Context) {
-        val startAt = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 17, 9, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val endAt = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 24, 9, 0, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        fun scheduleDay(title: String, stage: String, eventAt: Long, prefix: String) {
-            val event = CareerProcessEvent(
-                id = prefix,
-                title = title,
-                url = CareerCadreRadar.OFFICIAL_CALENDAR_URL,
-                snippet = CareerCadreRadar.PREFERENCE_STATUS,
-                stage = stage,
-                detectedAt = System.currentTimeMillis(),
-                eventAt = eventAt,
-                hasExplicitTime = false
-            )
-            enqueueProcessReminder(context, event, prefix + "-day", eventAt - TimeUnit.DAYS.toMillis(1))
-            enqueueProcessReminder(context, event, prefix + "-dayof", eventAt)
-        }
-
-        scheduleDay(
-            "KPSS-2026/2 tercihleri başlıyor",
-            "KPSS-2026/2 TERCİH DÖNEMİ BAŞLANGICI",
-            startAt,
-            KPSS_2026_2_START_REMINDER
-        )
-        scheduleDay(
-            "KPSS-2026/2 son tercih günü",
-            "KPSS-2026/2 TERCİH DÖNEMİ SON GÜNÜ",
-            endAt,
-            KPSS_2026_2_END_REMINDER
-        )
-    }
-
-    /**
-     * Adalet Eğitim Dairesi duyurusundaki üniversite staj kayıt son günü (14.12.2026).
-     * Kurum bir kapanış saati belirtmedi; 09.00 yalnızca uygulamanın hatırlatma saatidir.
-     */
-    private fun scheduleAdaletUniversityInternshipReminder(context: Context) {
-        val eventAt = Calendar.getInstance().apply {
-            set(
-                CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_YEAR,
-                Calendar.DECEMBER,
-                CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_DAY,
-                9, 0, 0
-            )
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val event = CareerProcessEvent(
-            id = "aries-ada-university-internship-2026",
-            title = "Adalet Bakanlığı Ulusal Staj Programı · son kayıt günü",
-            url = CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_URL,
-            snippet = "Üniversite öğrencileri için kayıt son günü 14.12.2026 olarak duyuruldu. İlanda kapanış saati belirtilmiyor; başvuruyu resmî sayfada kontrol et.",
-            stage = "ULUSAL STAJ PROGRAMI · SON KAYIT GÜNÜ",
-            detectedAt = System.currentTimeMillis(),
-            eventAt = eventAt,
-            hasExplicitTime = false
-        )
-        enqueueProcessReminder(
-            context,
-            event,
+        val wm = androidx.work.WorkManager.getInstance(context)
+        listOf(
+            "aries_kpss_2026_2_start-day",
+            "aries_kpss_2026_2_start-dayof",
+            "aries_kpss_2026_2_end-day",
+            "aries_kpss_2026_2_end-dayof",
             "aries-ada-university-internship-2026-day",
-            eventAt - TimeUnit.DAYS.toMillis(1)
-        )
-        enqueueProcessReminder(
-            context,
-            event,
-            "aries-ada-university-internship-2026-dayof",
-            eventAt
-        )
+            "aries-ada-university-internship-2026-dayof"
+        ).forEach { wm.cancelUniqueWork(it) }
+
+        val prefs = context.getSharedPreferences("j", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        KpssWatchlistStore.read(prefs).forEach { item ->
+            val eventMs = item.eventAtMs
+            if (item.hasReminder && eventMs != null && eventMs > now) {
+                scheduleProcessReminders(
+                    context,
+                    CareerProcessEvent(
+                        id = item.id,
+                        title = item.title,
+                        url = item.url,
+                        snippet = "KPSS takip listesi hatırlatıcısı",
+                        stage = "KPSS TAKİP",
+                        detectedAt = now,
+                        eventAt = eventMs,
+                        hasExplicitTime = false
+                    )
+                )
+            }
+        }
     }
 
     fun scheduleIfEnabled(context: Context) {
@@ -1606,10 +2044,11 @@ object CareerMonitorScheduler {
     }
 
     fun cancel(context: Context) {
-        val wm = androidx.work.WorkManager.getInstance(context)
+        val wm = androidx.work.WorkManager.getInstance(context.applicationContext)
         wm.cancelUniqueWork(UNIQUE_LEGACY)
         wm.cancelUniqueWork(UNIQUE_MORNING)
         wm.cancelUniqueWork(UNIQUE_EVENING)
+        wm.cancelUniqueWork(UNIQUE_PERIODIC_6H)
         // KPSS-2026/2 takvim hatırlatmaları, ilan taraması kapalı olsa bile korunur.
     }
 
@@ -1651,7 +2090,8 @@ object CareerMonitorScheduler {
         context: Context,
         event: CareerProcessEvent,
         uniqueName: String,
-        reminderAt: Long
+        reminderAt: Long,
+        policy: androidx.work.ExistingWorkPolicy = androidx.work.ExistingWorkPolicy.REPLACE
     ) {
         val delay = reminderAt - System.currentTimeMillis()
         if (delay <= 0L) return
@@ -1670,7 +2110,7 @@ object CareerMonitorScheduler {
             .build()
         androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
             uniqueName,
-            androidx.work.ExistingWorkPolicy.REPLACE,
+            policy,
             request
         )
     }
@@ -1723,7 +2163,8 @@ object CareerMonitorScheduler {
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) return
         val first = events.first()
-        val open = Intent(Intent.ACTION_VIEW, Uri.parse(first.url))
+        val open = ExternalLinks.createSafeViewIntent(first.url)
+            ?: Intent(context, CareerActivity::class.java)
         val requestCode = (first.id.hashCode() and 0x7fffffff).coerceAtLeast(1)
         val pending = PendingIntent.getActivity(
             context, requestCode, open,
@@ -1731,7 +2172,7 @@ object CareerMonitorScheduler {
         )
         val details = events.take(4).joinToString("\n") { "• " + it.stage + ": " + it.title }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID)
-            else Notification.Builder(context)
+            else @Suppress("DEPRECATION") Notification.Builder(context)
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries: kura / işe alım süreci güncellendi")
             .setContentText(events.size.toString() + " yeni aşama duyurusu bulundu.")
@@ -1762,7 +2203,7 @@ object CareerMonitorScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID)
-            else Notification.Builder(context)
+            else @Suppress("DEPRECATION") Notification.Builder(context)
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries: $slot taramasında yeni ilan bağlantıları")
             .setContentText("$count yeni iş ilanı adayı bulundu. Başvurunun açık olduğunu kaynakta doğrula.")
@@ -1774,6 +2215,33 @@ object CareerMonitorScheduler {
             ))
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(if (slot == "Akşam") 74024 else 74023, builder.build())
+    }
+
+    fun notifyWatchedInstitutions(context: Context, matches: List<WatchedInstitutionHit>) {
+        if (matches.isEmpty()) return
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        val first = matches.first()
+        val open = ExternalLinks.createSafeViewIntent(first.hit.url)
+            ?: Intent(context, CareerActivity::class.java)
+        val pending = PendingIntent.getActivity(
+            context, 74026, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        )
+        val names = matches.map { it.institution.displayName }.distinct().joinToString(", ")
+        val lines = matches.take(4).joinToString("\n") { "• ${it.institution.displayName}: ${it.hit.title}" }
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID)
+            else @Suppress("DEPRECATION") Notification.Builder(context)
+        builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Aries · Takip edilen kurumdan yeni ilan ($names)")
+            .setContentText("${matches.size} yeni eşleşen ilan bulundu.")
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .setStyle(Notification.BigTextStyle().bigText("$lines\nAyrıntıları resmî sayfada kontrol et."))
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(74026, builder.build())
     }
 }
 
@@ -1807,14 +2275,15 @@ class CareerProcessReminderWorker(context: Context, params: androidx.work.Worker
             else -> "Yarın için takip hatırlatması: " + time +
                 if (hasExplicitTime) "" else " · Duyuruda saat belirtilmemiş."
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val intent = ExternalLinks.createSafeViewIntent(url)
+            ?: Intent(applicationContext, CareerActivity::class.java)
         val requestCode = (url.hashCode() and 0x7fffffff).coerceAtLeast(1)
         val pending = PendingIntent.getActivity(
             applicationContext, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(applicationContext, CareerMonitorScheduler.CHANNEL_ID)
-            else Notification.Builder(applicationContext)
+            else @Suppress("DEPRECATION") Notification.Builder(applicationContext)
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries · " + stage)
             .setContentText(message)
@@ -1845,7 +2314,8 @@ class CareerApplicationFollowUpWorker(context: Context, params: androidx.work.Wo
 
         val date = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR"))
             .format(java.util.Date(reminderAt))
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val intent = ExternalLinks.createSafeViewIntent(url)
+            ?: Intent(applicationContext, CareerActivity::class.java)
         val requestCode = (url.hashCode() and 0x7fffffff).coerceAtLeast(1)
         val pending = PendingIntent.getActivity(
             applicationContext, requestCode, intent,
@@ -1856,7 +2326,7 @@ class CareerApplicationFollowUpWorker(context: Context, params: androidx.work.Wo
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(applicationContext, CareerMonitorScheduler.CHANNEL_ID)
         } else {
-            Notification.Builder(applicationContext)
+            @Suppress("DEPRECATION") Notification.Builder(applicationContext)
         }
         builder.setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Aries · Başvuru takip hatırlatması")
@@ -1872,6 +2342,14 @@ class CareerApplicationFollowUpWorker(context: Context, params: androidx.work.Wo
 
 class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters) :
     androidx.work.Worker(context, params) {
+
+    override fun onStopped() {
+        applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("career_monitor_is_running", false)
+            .apply()
+        super.onStopped()
+    }
 
     override fun doWork(): androidx.work.ListenableWorker.Result {
         val prefs = applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
@@ -1892,11 +2370,13 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                 "career_role",
                 "elektrik teknisyeni, pano montajı, bakım-onarım, üretim, depo, operatör, satış, beden işçisi"
             ).orEmpty()
-            val city = prefs.getString(
-                "career_place",
-                "Malatya, Battalgazi, Yeşilyurt, Elazığ, Adıyaman; servis/konaklama varsa Türkiye geneli"
-            ).orEmpty()
-            val batch = CareerSearchEngine.dailySearchBatch(role, city, SecureStore.read(applicationContext, "bulut"))
+            val city = prefs.getString("career_place", "Türkiye").orEmpty().ifBlank { "Türkiye" }
+            val batch = CareerSearchEngine.dailySearchBatch(
+                role = role,
+                city = city,
+                cloudToken = SecureStore.read(applicationContext, "bulut"),
+                context = applicationContext
+            )
             if (!batch.hasAnySuccessfulQuery) {
                 prefs.edit()
                     .putBoolean("career_monitor_is_running", false)
@@ -1905,7 +2385,9 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                             batch.errorMessages.take(4).joinToString(" | ") +
                             " İnternet/arama servisi kontrol edilip yeniden denenecek.")
                     .apply()
-                return androidx.work.ListenableWorker.Result.retry()
+                val shouldFail = isStopped || (manualRun && runAttemptCount >= 1) || runAttemptCount >= 3
+                return if (shouldFail) androidx.work.ListenableWorker.Result.failure()
+                else androidx.work.ListenableWorker.Result.retry()
             }
 
             val hits = batch.hits
@@ -1958,6 +2440,7 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                 } else {
                     "Kariyer/duyuru kaynağı · açık ilan olduğu doğrulanmadı"
                 }
+                val verification = CareerHitProvenance.levelFor(hit.title, hit.url)
                 json.put(
                     JSONObject()
                         .put("title", hit.title)
@@ -1966,6 +2449,8 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                         .put("source", CareerSourceCatalog.sourceName(hit.url))
                         .put("category", category)
                         .put("isSecondary", CareerSourceCatalog.isSecondary(hit.url))
+                        .put("verificationLevel", verification.name)
+                        .put("verificationLabel", verification.badgeLabel)
                         .put("eligibility", eligibility)
                         .put("listingStatus", listingStatus)
                         .put("profileMatchScore", score)
@@ -1975,6 +2460,19 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                         .put("fingerprint", CareerSearchEngine.fingerprint(hit.title, hit.url))
                         .put("lastSeenAt", System.currentTimeMillis())
                 )
+            }
+
+            if (batch.sourceHealth.isNotEmpty()) {
+                CareerSourceHealthStore.save(prefs, batch.sourceHealth)
+                batch.sourceHealth.forEach { sh ->
+                    if (sh.ok) {
+                        AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", sh.name, 200, sh.itemCount, sh.statusText)
+                    } else {
+                        AppDiagnostics.recordError(applicationContext, "İş ve Kariyer", sh.name, null, sh.statusText)
+                    }
+                }
+            } else {
+                AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", "Günlük Tarama", 200, hits.size, "Tarama tamamlandı")
             }
 
             val partialWarning = if (batch.failedQueries > 0) {
@@ -2025,20 +2523,33 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                     else "")
                 .apply()
 
+            val watchedCompanyMatches = CareerCompanyWatchStore.matchingHits(prefs, fresh)
             if (!manualRun && freshJobForAlerts.isNotEmpty()) {
                 CareerMonitorScheduler.notifyNewJobs(applicationContext, freshJobForAlerts.size, freshJobForAlerts.first(), slot)
+            }
+            if (!manualRun && watchedCompanyMatches.isNotEmpty()) {
+                CareerMonitorScheduler.notifyWatchedInstitutions(applicationContext, watchedCompanyMatches)
             }
             if (!manualRun && actionableProcessEvents.isNotEmpty()) {
                 CareerMonitorScheduler.notifyProcessUpdates(applicationContext, actionableProcessEvents)
             }
             androidx.work.ListenableWorker.Result.success()
         } catch (e: Exception) {
+            AppDiagnostics.recordError(
+                applicationContext,
+                "İş ve Kariyer",
+                "Günlük Tarama",
+                null,
+                e.message ?: "Tarama tamamlanamadı"
+            )
             prefs.edit()
                 .putBoolean("career_monitor_is_running", false)
                 .putString("career_monitor_last_error",
                     "Tarama tamamlanamadı: ${e.message ?: "bağlantı veya kaynak hatası"}")
                 .apply()
-            androidx.work.ListenableWorker.Result.retry()
+            val shouldFail = isStopped || (manualRun && runAttemptCount >= 1) || runAttemptCount >= 3
+            if (shouldFail) androidx.work.ListenableWorker.Result.failure()
+            else androidx.work.ListenableWorker.Result.retry()
         }
     }
 }
