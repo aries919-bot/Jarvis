@@ -83,8 +83,12 @@ object CareerCategoryMapper {
         return FALLBACK_CATEGORY
     }
 
-    internal fun normalizeTurkish(value: String): String =
-        value.lowercase(Locale("tr", "TR"))
+    private const val MAX_NORM_CHARS = 20_000
+    private val whitespaceRegex = Regex("\\s+")
+
+    internal fun normalizeTurkish(value: String): String {
+        val bounded = if (value.length > MAX_NORM_CHARS) value.take(MAX_NORM_CHARS) else value
+        return bounded.lowercase(Locale("tr", "TR"))
             .replace('ı', 'i')
             .replace('ş', 's')
             .replace('ğ', 'g')
@@ -94,8 +98,9 @@ object CareerCategoryMapper {
             .replace('â', 'a')
             .replace('î', 'i')
             .replace('û', 'u')
-            .replace(Regex("\\s+"), " ")
+            .replace(whitespaceRegex, " ")
             .trim()
+    }
 }
 
 object CareerDateRules {
@@ -179,10 +184,14 @@ object CareerDateRules {
 }
 
 object CareerCityFilter {
+    private const val MAX_CITY_CHARS = 20_000
     private val trLocale = Locale("tr", "TR")
+    private val nonAlnumRegex = Regex("[^a-z0-9 ]")
+    private val whitespaceRegex = Regex("\\s+")
 
-    fun normalizeCityToken(raw: String): String =
-        raw.trim()
+    fun normalizeCityToken(raw: String): String {
+        val bounded = if (raw.length > MAX_CITY_CHARS) raw.take(MAX_CITY_CHARS) else raw
+        return bounded.trim()
             .lowercase(trLocale)
             .replace('ı', 'i')
             .replace('ş', 's')
@@ -193,9 +202,10 @@ object CareerCityFilter {
             .replace('â', 'a')
             .replace('î', 'i')
             .replace('û', 'u')
-            .replace(Regex("[^a-z0-9 ]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(nonAlnumRegex, " ")
+            .replace(whitespaceRegex, " ")
             .trim()
+    }
 
     fun isAllTurkey(selectedLocation: String): Boolean {
         val norm = normalizeCityToken(selectedLocation)
@@ -238,20 +248,28 @@ object CareerCityFilter {
         "Darende", "Doğanşehir", "Doğanyol", "Hekimhan", "Kale", "Kuluncak", "Pütürge", "Yazıhan"
     )
 
+    private val provinceMatchers: List<Pair<String, Regex>> by lazy {
+        knownProvinces.map { city ->
+            val norm = normalizeCityToken(city)
+            city to Regex("""(?<![a-z0-9])${Regex.escape(norm)}(?![a-z0-9])""")
+        }
+    }
+
+    private val districtMatchers: List<Pair<String, Regex>> by lazy {
+        MALATYA_DISTRICTS.drop(1).map { district ->
+            val norm = normalizeCityToken(district)
+            district to Regex("""(?<![a-z0-9])${Regex.escape(norm)}(?![a-z0-9])""")
+        }
+    }
+
     fun extractCityOrNull(title: String, snippet: String, url: String): String? {
         val haystack = normalizeCityToken("$title $snippet $url")
-        return knownProvinces.firstOrNull { city ->
-            val norm = normalizeCityToken(city)
-            Regex("""(?<![a-z0-9])${Regex.escape(norm)}(?![a-z0-9])""").containsMatchIn(haystack)
-        }
+        return provinceMatchers.firstOrNull { (_, regex) -> regex.containsMatchIn(haystack) }?.first
     }
 
     fun extractMalatyaDistrictOrNull(title: String, snippet: String, url: String): String? {
         val haystack = normalizeCityToken("$title $snippet $url")
-        return MALATYA_DISTRICTS.drop(1).firstOrNull { district ->
-            val norm = normalizeCityToken(district)
-            Regex("""(?<![a-z0-9])${Regex.escape(norm)}(?![a-z0-9])""").containsMatchIn(haystack)
-        }
+        return districtMatchers.firstOrNull { (_, regex) -> regex.containsMatchIn(haystack) }?.first
     }
 }
 

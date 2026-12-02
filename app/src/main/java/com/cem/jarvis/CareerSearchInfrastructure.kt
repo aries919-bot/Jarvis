@@ -591,47 +591,57 @@ object CareerListingDetailStore {
     private const val PREF_KEY = "career_listing_details_v1"
     private const val MAX_ENTRIES = 160
     private val memory = ConcurrentHashMap<String, CareerParsedListingMetadata>()
+    private val loadLock = Any()
+    @Volatile private var diskLoaded = false
 
     private fun keyOf(url: String): String = url.substringBefore("#").trim().trimEnd('/').lowercase(Locale.ROOT)
+
+    fun prewarm(prefs: SharedPreferences?) {
+        if (prefs == null || diskLoaded) return
+        synchronized(loadLock) {
+            if (diskLoaded) return
+            val loaded = loadMap(prefs)
+            loaded.forEach { (key, value) -> memory.putIfAbsent(key, value) }
+            diskLoaded = true
+        }
+    }
 
     fun put(prefs: SharedPreferences?, meta: CareerParsedListingMetadata) {
         val k = keyOf(meta.url)
         if (k.isBlank()) return
+        prewarm(prefs)
         memory[k] = meta
         if (prefs != null) {
-            val all = loadMap(prefs)
-            all[k] = meta
-            saveMap(prefs, all)
+            saveMap(prefs, LinkedHashMap(memory))
         }
     }
 
     fun putAll(prefs: SharedPreferences?, items: List<CareerParsedListingMetadata>) {
         if (items.isEmpty()) return
+        prewarm(prefs)
         items.forEach { meta ->
             val k = keyOf(meta.url)
             if (k.isNotBlank()) memory[k] = meta
         }
         if (prefs != null) {
-            val all = loadMap(prefs)
-            items.forEach { meta ->
-                val k = keyOf(meta.url)
-                if (k.isNotBlank()) all[k] = meta
-            }
-            saveMap(prefs, all)
+            saveMap(prefs, LinkedHashMap(memory))
         }
     }
 
     fun get(prefs: SharedPreferences?, url: String): CareerParsedListingMetadata? {
         val k = keyOf(url)
+        if (k.isBlank()) return null
         memory[k]?.let { return it }
-        if (prefs == null) return null
-        val loaded = loadMap(prefs)
-        loaded.forEach { (key, value) -> memory.putIfAbsent(key, value) }
-        return loaded[k]
+        if (prefs == null || diskLoaded) return null
+        prewarm(prefs)
+        return memory[k]
     }
 
     fun clearMemoryForTests() {
-        memory.clear()
+        synchronized(loadLock) {
+            memory.clear()
+            diskLoaded = false
+        }
     }
 
     private fun loadMap(prefs: SharedPreferences): LinkedHashMap<String, CareerParsedListingMetadata> {

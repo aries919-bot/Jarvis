@@ -22,12 +22,20 @@ data class CareerContentClassification(
 }
 
 object CareerContentClassifier {
-    private fun normalize(value: String): String = value.lowercase(Locale("tr", "TR"))
-        .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
-        .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
-        .replace(Regex("[^a-z0-9/._-]"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private const val MAX_CLASSIFY_CHARS = 20_000
+    private val nonAlnumRegex = Regex("[^a-z0-9/._-]")
+    private val whitespaceRegex = Regex("\\s+")
+    private val directJobPageRegex = Regex("""/(?:ilan|ilan-detay|job|jobs|position|vacancy|is-ilani|is-ilanlari)(?:/|$)""")
+
+    private fun normalize(value: String): String {
+        val bounded = if (value.length > MAX_CLASSIFY_CHARS) value.substring(0, MAX_CLASSIFY_CHARS) else value
+        return bounded.lowercase(Locale("tr", "TR"))
+            .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
+            .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+            .replace(nonAlnumRegex, " ")
+            .replace(whitespaceRegex, " ")
+            .trim()
+    }
 
     private val processPhrases = listOf(
         "noter kurasi", "kura cekimi", "kura cekilisi", "kura sonucu",
@@ -40,8 +48,11 @@ object CareerContentClassifier {
         "sonuc listesi", "aday listesi", "sinava girmeye hak kazanan"
     )
 
-    private val vacancyPattern = Regex(
-        """\b(?:personel|surekli isci|isci|memur|teknisyen|tekniker|muhendis|usta|operator|sofor|guvenlik gorevlisi|destek personeli|uzman erbas|astsubay|subay)\b.{0,55}\b(?:alim|alimi|ilan|ilani|istihdam|alinacak|acik pozisyon)\b|\b(?:alim|alimi|alinacak|istihdam)\b.{0,55}\b(?:personel|surekli isci|isci|memur|teknisyen|tekniker|muhendis|usta|operator|sofor|uzman erbas|astsubay|subay)\b"""
+    private val vacancyPatternForward = Regex(
+        """\b(?:personel|surekli isci|isci|memur|teknisyen|tekniker|muhendis|usta|operator|sofor|guvenlik gorevlisi|destek personeli|uzman erbas|astsubay|subay)\b[^.]{0,55}\b(?:alim|alimi|ilan|ilani|istihdam|alinacak|acik pozisyon)\b"""
+    )
+    private val vacancyPatternBackward = Regex(
+        """\b(?:alim|alimi|alinacak|istihdam)\b[^.]{0,55}\b(?:personel|surekli isci|isci|memur|teknisyen|tekniker|muhendis|usta|operator|sofor|uzman erbas|astsubay|subay)\b"""
     )
 
     private val vacancyTerms = listOf(
@@ -53,8 +64,20 @@ object CareerContentClassifier {
         "ise alim duyurusu", "isveren personel ariyor"
     )
 
+    private val leadJobKeywords = listOf(
+        "alim", "alimi", "ilan", "ilani", "ilanlari", "kadro",
+        "basvuru", "basvurular", "basvurusu", "pozisyon",
+        "isci", "personel", "sinav", "memur", "teknisyen",
+        "tekniker", "muhendis", "sozlesmeli", "istihdam", "job", "vacancy"
+    )
+    private val leadJobKeywordMatchers = leadJobKeywords.map { kw ->
+        kw to Regex("(?<![a-z0-9])${Regex.escape(kw)}(?![a-z0-9])")
+    }
+
     fun classify(title: String, snippet: String, url: String): CareerContentClassification {
-        if (NewsFeedParser.isStaticInstitutionOrTable(title, snippet)) {
+        val boundedTitle = if (title.length > 500) title.substring(0, 500) else title
+        val boundedSnippet = if (snippet.length > 19_500) snippet.substring(0, 19_500) else snippet
+        if (NewsFeedParser.isStaticInstitutionOrTable(boundedTitle, boundedSnippet)) {
             return CareerContentClassification(
                 CareerContentType.INSTITUTION_NOTICE,
                 "Kurum sayfası / statik menü",
@@ -63,20 +86,13 @@ object CareerContentClassifier {
             )
         }
 
-        val text = normalize("$title $snippet")
-        val leadNormalized = normalize("$title ${NewsFeedParser.firstSentence(snippet)}")
-        val leadJobKeywords = listOf(
-            "alim", "alimi", "ilan", "ilani", "ilanlari", "kadro",
-            "basvuru", "basvurular", "basvurusu", "pozisyon",
-            "isci", "personel", "sinav", "memur", "teknisyen",
-            "tekniker", "muhendis", "sozlesmeli", "istihdam", "job", "vacancy"
-        )
-        val hasLeadJobKeyword = leadJobKeywords.any { kw ->
-            Regex("(?<![a-z0-9])${Regex.escape(kw)}(?![a-z0-9])").containsMatchIn(leadNormalized) ||
-                (kw.length >= 5 && kw in leadNormalized)
+        val text = normalize("$boundedTitle $boundedSnippet")
+        val leadNormalized = normalize("$boundedTitle ${NewsFeedParser.firstSentence(boundedSnippet)}")
+        val hasLeadJobKeyword = leadJobKeywordMatchers.any { (kw, rx) ->
+            rx.containsMatchIn(leadNormalized) || (kw.length >= 5 && kw in leadNormalized)
         }
-        val stage = CareerRecruitmentTracker.detectStage(title, snippet)
-        val studentProgram = CareerSourceCatalog.isStudentProgram(title, snippet, url)
+        val stage = CareerRecruitmentTracker.detectStage(boundedTitle, boundedSnippet)
+        val studentProgram = CareerSourceCatalog.isStudentProgram(boundedTitle, boundedSnippet, url)
 
         if (studentProgram) {
             return CareerContentClassification(
@@ -105,7 +121,7 @@ object CareerContentClassifier {
             "basvuru kabul ediliyor", "basvuru kabul edilmektedir",
             "basvurular kabul edilmektedir", "basvuru yapilabilir"
         )
-        val rawNoticeText = CareerListingParser.noticeText(title, snippet)
+        val rawNoticeText = CareerListingParser.noticeText(boundedTitle, boundedSnippet)
         val hasApplicationEvidence = CareerListingParser.deadlineDate(rawNoticeText) != null ||
             confirmedApplicationPhrases.any(text::contains)
         if (unconfirmedFuturePhrases.any(text::contains) && !hasApplicationEvidence &&
@@ -133,9 +149,6 @@ object CareerContentClassifier {
             )
         }
 
-        // News publishers are useful discovery sources, but even a story that repeats
-        // application language is not the employer's original vacancy or application page.
-        // Keep it in News & Announcements and let searches find the primary source separately.
         if (CareerSourceCatalog.isNewsDiscoverySource(url)) {
             return CareerContentClassification(
                 CareerContentType.NEWS,
@@ -145,9 +158,9 @@ object CareerContentClassifier {
             )
         }
 
-        // Generic application-opening language alone is not proof of a job vacancy:
-        // event, course, grant and student programme registrations use the same wording.
-        val explicitJobLanguage = vacancyPattern.containsMatchIn(text) ||
+        val hasVacancyPattern = vacancyPatternForward.containsMatchIn(text) ||
+            vacancyPatternBackward.containsMatchIn(text)
+        val explicitJobLanguage = hasVacancyPattern ||
             vacancyTerms.any(text::contains) ||
             listOf(
                 "personel alim ilan", "isci alim ilan", "memur alim ilan",
@@ -158,15 +171,14 @@ object CareerContentClassifier {
         val parsedUri = runCatching { URI(url) }.getOrNull()
         val path = parsedUri?.path.orEmpty().lowercase(Locale.ROOT)
         val host = parsedUri?.host.orEmpty().lowercase(Locale.ROOT).removePrefix("www.")
-        val normalizedTitle = normalize(title)
+        val normalizedTitle = normalize(boundedTitle)
         val roleInTitle = listOf(
             "elektrik", "teknisyen", "tekniker", "muhendis",
             "operator", "bakim", "uretim", "sofor", "depo",
             "personel", "isci", "guvenlik", "destek", "saha", "teknik"
         ).any(normalizedTitle::contains)
         val directJobPage = (
-            Regex("""/(?:ilan|ilan-detay|job|jobs|position|vacancy|is-ilani|is-ilanlari)(?:/|$)""")
-                .containsMatchIn(path) && roleInTitle
+            directJobPageRegex.containsMatchIn(path) && roleInTitle
             ) || (
                 host == "esube.iskur.gov.tr" &&
                     path.contains("istacikisilanlari")
@@ -177,7 +189,7 @@ object CareerContentClassifier {
                 CareerContentType.JOB_LISTING,
                 "İş ilanı adayı",
                 "İşveren alımı, açık pozisyon veya doğrudan iş ilanı sayfası ifadesi bulundu. Başvurunun halen açık olduğu ayrıca kaynak sayfasından doğrulanmalıdır.",
-                if (directJobPage || vacancyPattern.containsMatchIn(text)) "Yüksek" else "Orta"
+                if (directJobPage || hasVacancyPattern) "Yüksek" else "Orta"
             )
         }
 

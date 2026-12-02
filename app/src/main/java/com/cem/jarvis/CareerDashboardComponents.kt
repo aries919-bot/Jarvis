@@ -80,8 +80,15 @@ data class CareerUrgentSummary(
 )
 
 object CareerDashboardEngine {
+    private const val MAX_EXTRACT_CHARS = 20_000
     private val trLocale = Locale("tr", "TR")
     private val istanbulTz: TimeZone = TimeZone.getTimeZone("Europe/Istanbul")
+    private val whitespaceRegex = Regex("\\s+")
+    private val startDateLabelRegex = Regex(
+        """(?:başvuru\s+başlangı[çc]|basvuru\s+baslangic|başlama\s+tarihi|baslama\s+tarihi)\s*[:\-]?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val startDateRangeRegex = Regex("""(\d{1,2}[./-]\d{1,2}[./-]\d{4})\s*[-–]\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})""")
 
     private val shortDayNames = mapOf(
         Calendar.MONDAY to "Pzt",
@@ -136,13 +143,10 @@ object CareerDashboardEngine {
     }
 
     fun extractStartDateText(title: String, snippet: String): String? {
-        val combined = "$title $snippet"
-        val m = Regex(
-            """(?:başvuru\s+başlangı[çc]|basvuru\s+baslangic|başlama\s+tarihi|baslama\s+tarihi)\s*[:\-]?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})""",
-            RegexOption.IGNORE_CASE
-        ).find(combined)
+        val combined = "$title $snippet".let { if (it.length > MAX_EXTRACT_CHARS) it.take(MAX_EXTRACT_CHARS) else it }
+        val m = startDateLabelRegex.find(combined)
         if (m != null) return m.groupValues[1].replace('/', '.').replace('-', '.')
-        val range = Regex("""(\d{1,2}[./-]\d{1,2}[./-]\d{4})\s*[-–]\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})""").find(combined)
+        val range = startDateRangeRegex.find(combined)
         return range?.groupValues?.getOrNull(1)?.replace('/', '.')?.replace('-', '.')
     }
 
@@ -151,6 +155,7 @@ object CareerDashboardEngine {
         searchHits: List<Net.Hit>,
         nowMillis: Long = System.currentTimeMillis()
     ): List<CareerRichListing> {
+        CareerListingDetailStore.prewarm(prefs)
         val merged = ArrayList<Triple<Net.Hit, Long, Int>>()
         searchHits.forEach { hit ->
             val t = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
@@ -361,7 +366,7 @@ object CareerDashboardEngine {
     }
 
     fun institutionMonogram(name: String): String {
-        val words = name.trim().split(Regex("\\s+")).filter { it.length >= 2 }
+        val words = name.trim().split(whitespaceRegex).filter { it.length >= 2 }
         return when {
             words.size >= 2 -> "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
             words.size == 1 -> words[0].take(2).uppercase(trLocale)

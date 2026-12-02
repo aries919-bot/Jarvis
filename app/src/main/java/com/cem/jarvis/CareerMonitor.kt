@@ -435,14 +435,37 @@ data class EligibilityReport(
 )
 
 object CareerEligibility {
+    private const val MAX_ELIGIBILITY_CHARS = 20_000
     const val QUALIFICATION_CODE_ELECTRIC_ELECTRONICS = 2023
     const val QUALIFICATION_CODE_RAIL_SYSTEMS = 2086
     const val QUALIFICATION_CODE_ANY_HIGH_SCHOOL = 2001
     const val QUALIFICATION_CODE_ELECTRIC_ASSOCIATE = 3290
 
-    private fun normalize(value: String): String = value.lowercase(Locale("tr", "TR"))
-        .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
-        .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+    private val bracketPlaceholderRegex = Regex("""\[[^\]]+\]""")
+    private val p3Regex = Regex("""\bp\s*3\b""")
+    private val p93Regex = Regex("""\bp\s*93\b""")
+    private val p94Regex = Regex("""\bp\s*94\b""")
+    private val scoreCvRegex = Regex("""(?:kpss\s*)?(?:p\s*94|p\s*93|p\s*3)\s*[:\-]?\s*(\d{2}(?:[.,]\d+)?)""")
+    private val deptSplitRegex = Regex("""[\s,;/\-]+""")
+    private val licenseClassRegex = Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""")
+    private val licensePrefixRegex = Regex("""(?:ehliyet|surucu belgesi)\s*[:\-]?\s*([abcde]|a1|a2|b1|be|ce|de)\b""")
+    private val apostropheHyphenRegex = Regex("""['’\-]""")
+    private val whitespaceRegex = Regex("""\s+""")
+    private val minScoreRegex = Regex(
+        """(?:en az|asgari|taban|en dusuk|min(?:imum)?)\s*(?:kpss\s*)?(?:p\s*(?:94|93|3)\s*)?(?:puan(?:i)?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*puan?"""
+    )
+    private val minP94ScoreRegex = Regex(
+        """(?:en az|asgari|taban|en dusuk|min(?:imum)?)\s*(?:kpss\s*)?(?:p\s*94\s*)?(?:puan(?:i)?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*puan?"""
+    )
+    private val qualCodeRegex = Regex("""(?<!\d)(2001|2023|2086|3290)(?!\d)""")
+    private val nonAlnumSpaceRegex = Regex("""[^a-z0-9 ]""")
+
+    private fun normalize(value: String): String {
+        val bounded = if (value.length > MAX_ELIGIBILITY_CHARS) value.take(MAX_ELIGIBILITY_CHARS) else value
+        return bounded.lowercase(Locale("tr", "TR"))
+            .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
+            .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+    }
 
     private fun hasExplicitAssociateRequirement(text: String): Boolean {
         val phrases = listOf(
@@ -458,7 +481,8 @@ object CareerEligibility {
         cvText: String,
         prefs: android.content.SharedPreferences? = null
     ): EligibilityProfile {
-        val cleaned = cvText.replace(Regex("""\[[^\]]+\]"""), " ")
+        val boundedCv = if (cvText.length > MAX_ELIGIBILITY_CHARS) cvText.take(MAX_ELIGIBILITY_CHARS) else cvText
+        val cleaned = boundedCv.replace(bracketPlaceholderRegex, " ")
         val norm = normalize(cleaned)
         val prefEdu = prefs?.getString(CareerDashboardEngine.PREF_PROFILE_EDUCATION, "").orEmpty().trim()
         val prefDept = prefs?.getString(CareerDashboardEngine.PREF_PROFILE_DEPARTMENT, "").orEmpty().trim()
@@ -479,11 +503,11 @@ object CareerEligibility {
             else -> "ortaogretim"
         }
         val kpssType = when {
-            eduLevel == "lisans" || (Regex("""\bp\s*3\b""").containsMatchIn(norm) && hasBachelorGrad) -> "P3"
-            eduLevel == "onlisans" || (Regex("""\bp\s*93\b""").containsMatchIn(norm) && isAssocGrad) -> "P93"
+            eduLevel == "lisans" || (p3Regex.containsMatchIn(norm) && hasBachelorGrad) -> "P3"
+            eduLevel == "onlisans" || (p93Regex.containsMatchIn(norm) && isAssocGrad) -> "P93"
             else -> "P94"
         }
-        val scoreMatch = prefScore ?: Regex("""(?:kpss\s*)?(?:p\s*94|p\s*93|p\s*3)\s*[:\-]?\s*(\d{2}(?:[.,]\d+)?)""")
+        val scoreMatch = prefScore ?: scoreCvRegex
             .find(norm)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
             ?.takeIf { it in 40.0..100.0 }
 
@@ -493,7 +517,7 @@ object CareerEligibility {
                 "mekanik", "makine", "bilgisayar", "endustri", "rayli sistem"
             ).filter(norm::contains).forEach(::add)
             if (prefDept.isNotBlank()) {
-                normalize(prefDept).split(Regex("""[\s,;/\-]+"""))
+                normalize(prefDept).split(deptSplitRegex)
                     .map { it.trim() }
                     .filter { it.length >= 3 }
                     .forEach(::add)
@@ -501,9 +525,9 @@ object CareerEligibility {
         }
 
         val licenses = buildSet {
-            Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""").findAll(norm)
+            licenseClassRegex.findAll(norm)
                 .forEach { add(it.groupValues[1].uppercase(Locale.ROOT)) }
-            Regex("""(?:ehliyet|surucu belgesi)\s*[:\-]?\s*([abcde]|a1|a2|b1|be|ce|de)\b""").findAll(norm)
+            licensePrefixRegex.findAll(norm)
                 .forEach { add(it.groupValues[1].uppercase(Locale.ROOT)) }
         }
 
@@ -538,16 +562,14 @@ object CareerEligibility {
 
         // 1. KPSS puanı / türü
         val requiresKpss = text.contains("kpss")
-        val textNoPunct = text.replace(Regex("""['’\-]"""), " ").replace(Regex("""\s+"""), " ")
+        val textNoPunct = text.replace(apostropheHyphenRegex, " ").replace(whitespaceRegex, " ")
         val noKpssExplicit = listOf(
             "kpss siz", "kpsssiz", "kpss sarti aranmaz", "kpss sarti olmadan", "kpss puani aranmayacaktir", "kpss istenmez"
         ).any(textNoPunct::contains)
-        val p3 = Regex("""\bp\s*3\b""").containsMatchIn(text)
-        val p93 = Regex("""\bp\s*93\b""").containsMatchIn(text)
-        val p94 = Regex("""\bp\s*94\b""").containsMatchIn(text)
-        val minScore = Regex(
-            """(?:en az|asgari|taban|en dusuk|min(?:imum)?)\s*(?:kpss\s*)?(?:p\s*(?:94|93|3)\s*)?(?:puan(?:i)?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*puan?"""
-        ).find(text)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+        val p3 = p3Regex.containsMatchIn(text)
+        val p93 = p93Regex.containsMatchIn(text)
+        val p94 = p94Regex.containsMatchIn(text)
+        val minScore = minScoreRegex.find(text)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
 
         val kpssCriterion = when {
             noKpssExplicit -> EligibilityCriterionResult(
@@ -697,7 +719,7 @@ object CareerEligibility {
         }
 
         // 5. Ehliyet
-        val classMatches = Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""")
+        val classMatches = licenseClassRegex
             .findAll(text).map { it.groupValues[1].uppercase(Locale.ROOT) }.toSet()
         val mentionsLicense = classMatches.isNotEmpty() || text.contains("ehliyet") || text.contains("surucu belgesi")
         val licenseCriterion = when {
@@ -812,9 +834,9 @@ object CareerEligibility {
             ?.let { assessQualificationCodes(it, isAssociateDegreeGraduate) }
 
         val requiresKpss = text.contains("kpss")
-        val p3 = Regex("\\bp\\s*3\\b").containsMatchIn(text)
-        val p93 = Regex("\\bp\\s*93\\b").containsMatchIn(text)
-        val p94 = Regex("\\bp\\s*94\\b").containsMatchIn(text)
+        val p3 = p3Regex.containsMatchIn(text)
+        val p93 = p93Regex.containsMatchIn(text)
+        val p94 = p94Regex.containsMatchIn(text)
         if (requiresKpss && (p3 || p93) && !p94) {
             return "PUAN TÜRÜ UYUŞMUYOR · İlan P3/P93 istiyor; ortaöğretim P94 puanın bu puan türlerinin yerine geçmez."
         }
@@ -832,9 +854,7 @@ object CareerEligibility {
         }
 
         if (requiresKpss) {
-            val minScore = Regex(
-                "(?:en az|asgari|taban|en dusuk|min(?:imum)?)\\s*(?:kpss\\s*)?(?:p\\s*94\\s*)?(?:puan(?:i)?\\s*)?(\\d{2,3}(?:[.,]\\d+)?)\\s*puan?"
-            ).find(text)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+            val minScore = minP94ScoreRegex.find(text)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
             if (p94 || text.contains("ortaogretim") || text.contains("orta ogretim")) {
                 val base = if (minScore == null) {
                     "P94 İLE TERCİH DEĞERLENDİRMESİ · İlan ortaöğretim KPSS/P94 ifadesi içeriyor. Kullanıcı puanı uygulamada doğrulanmadığı için puan sıralaması veya yerleşme ihtimali hesaplanmadı; nitelik kodları ve diğer şartlar ayrıca kontrol edilmeli."
@@ -884,11 +904,11 @@ object CareerEligibility {
     }
 
     fun extractQualificationCodes(text: String): Set<Int> =
-        Regex("(?<!\\d)(2001|2023|2086|3290)(?!\\d)").findAll(text).map { it.value.toInt() }.toSet()
+        qualCodeRegex.findAll(text).map { it.value.toInt() }.toSet()
 
     fun normalizeForFingerprint(value: String): String = normalize(value)
-        .replace(Regex("[^a-z0-9 ]"), " ")
-        .replace(Regex("\\s+"), " ")
+        .replace(nonAlnumSpaceRegex, " ")
+        .replace(whitespaceRegex, " ")
         .trim()
 
     fun profileMatchScore(title: String, snippet: String, role: String, city: String, eligibility: String): Int {
@@ -968,15 +988,25 @@ object CareerListingParser {
         "pozisyon kapandi", "son basvuru tarihi gecti"
     )
 
-    fun noticeText(title: String, snippet: String): String =
-        listOf(title.trim(), snippet.trim()).filter { it.isNotBlank() }.joinToString(" ")
+    private const val MAX_NOTICE_CHARS = 20_000
+    private val nonAlnumSpaceRegex = Regex("[^a-z0-9 ]")
+    private val whitespaceRegex = Regex("\\s+")
+    private val deadlineTimeRegex = Regex("""^\s*(?:[,;:–—-]\s*)?(?:saat\s*)?(\d{1,2})[:.](\d{2})""", RegexOption.IGNORE_CASE)
 
-    private fun normalizeStatusText(value: String): String = value.lowercase(Locale("tr", "TR"))
-        .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
-        .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
-        .replace(Regex("[^a-z0-9 ]"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    fun noticeText(title: String, snippet: String): String {
+        val joined = listOf(title.trim(), snippet.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        return if (joined.length > MAX_NOTICE_CHARS) joined.take(MAX_NOTICE_CHARS) else joined
+    }
+
+    private fun normalizeStatusText(value: String): String {
+        val bounded = if (value.length > MAX_NOTICE_CHARS) value.take(MAX_NOTICE_CHARS) else value
+        return bounded.lowercase(Locale("tr", "TR"))
+            .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
+            .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+            .replace(nonAlnumSpaceRegex, " ")
+            .replace(whitespaceRegex, " ")
+            .trim()
+    }
 
     private fun parseDate(raw: String): String? {
         val normalized = raw.replace('/', '.').replace('-', '.').trim()
@@ -1008,8 +1038,7 @@ object CareerListingParser {
         val match = deadlinePattern.find(text) ?: return null
         val tailStart = match.range.last + 1
         val tail = text.substring(tailStart, minOf(text.length, tailStart + 48))
-        val timeMatch = Regex("""^\s*(?:[,;:–—-]\s*)?(?:saat\s*)?(\d{1,2})[:.](\d{2})""", RegexOption.IGNORE_CASE)
-            .find(tail) ?: return null
+        val timeMatch = deadlineTimeRegex.find(tail) ?: return null
         val hour = timeMatch.groupValues[1].toIntOrNull() ?: return null
         val minute = timeMatch.groupValues[2].toIntOrNull() ?: return null
         if (hour !in 0..23 || minute !in 0..59) return null

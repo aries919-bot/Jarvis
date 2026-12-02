@@ -21,9 +21,11 @@ data class CareerListingFacts(
 )
 
 object CareerTextCleaner {
+    private const val MAX_TEXT_CHARS = 20_000
+    private val urlExtractRegex = Regex("""https?://\S+""")
+    // Doğrusal karmaşıklık: iç içe niceleyici yok (katastrofik geri izleme önlenir).
     private val ocrCodeDumpRegex = Regex(
-        """(?:\b[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}[-_]?[0-9]{5,}\b(?:\s*[-–,/]\s*)?){2,}|""" +
-            """\b(?:[A-Za-z]{1,4}\d{5,}|\d{5,}[A-Za-z]{1,4}|[Ss]p\d{5,}|[Bb]\d{6,})\b"""
+        """\b(?:[A-Za-zÇĞİÖŞÜçğıöşü]{1,4}[-_]?\d{5,}|\d{5,}[A-Za-z]{1,4}|[Ss]p\d{5,}|[Bb]\d{6,})\b"""
     )
     private val junkSymbolsRegex = Regex("""[#*_~=|]{3,}|-{4,}|_{3,}""")
     private val camelBoundaryRegex = Regex("""([a-zçğıöşü])([A-ZÇĞİÖŞÜ])""")
@@ -31,16 +33,21 @@ object CareerTextCleaner {
     private val digitLetterBoundaryRegex = Regex("""(\d{2,})([a-zçğıöşüA-ZÇĞİÖŞÜ]{3,})""")
     private val punctuationSpaceRegex = Regex("""([,;])([A-Za-zÇĞİÖŞÜçğıöşü])""")
     private val colonSpaceRegex = Regex("""([A-Za-zÇĞİÖŞÜçğıöşü]):([A-Za-zÇĞİÖŞÜçğıöşü0-9])""")
+    private val multiSepRegex = Regex("""[-–·|](?:\s+[-–·|])+""")
+    private val trimEdgeSepRegex = Regex("""^[\s\-–·|,;:]+|[\s\-–·|,;:]+$""")
+    private val multiSpaceRegex = Regex("""\s+""")
+    private val sepPartsRegex = Regex("""\s+[—\-|·]\s+""")
 
     fun cleanText(raw: String): String {
         if (raw.isBlank()) return ""
-        var text = raw
+        val bounded = if (raw.length > MAX_TEXT_CHARS) raw.substring(0, MAX_TEXT_CHARS) else raw
+        var text = bounded
             .replace('\u00A0', ' ')
             .replace('\r', ' ')
             .replace('\n', ' ')
         // Protect URLs while cleaning spacing/code tokens
         val urls = ArrayList<String>()
-        text = Regex("""https?://\S+""").replace(text) { match ->
+        text = urlExtractRegex.replace(text) { match ->
             val idx = urls.size
             urls += match.value
             " __URL_${idx}__ "
@@ -52,11 +59,9 @@ object CareerTextCleaner {
         text = digitLetterBoundaryRegex.replace(text, "$1 $2")
         text = punctuationSpaceRegex.replace(text, "$1 $2")
         text = colonSpaceRegex.replace(text, "$1: $2")
-        // Collapse repeated separators left after stripping OCR tokens
-        text = text.replace(Regex("""(?:\s*[-–·|]\s*){2,}"""), " · ")
-            .replace(Regex("""^[\s\-–·|,;:]+|[\s\-–·|,;:]+$"""), "")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
+        text = multiSepRegex.replace(text, " · ")
+        text = trimEdgeSepRegex.replace(text, "")
+        text = multiSpaceRegex.replace(text, " ").trim()
         urls.forEachIndexed { idx, url ->
             text = text.replace("__URL_${idx}__", url)
         }
@@ -64,7 +69,7 @@ object CareerTextCleaner {
     }
 
     fun cleanTitle(raw: String): String {
-        val cleaned = cleanText(raw)
+        val cleaned = cleanText(if (raw.length > 1000) raw.substring(0, 1000) else raw)
         if (cleaned.isBlank()) return ""
         // Remove exact half duplication: "X Duyurusu X Duyurusu" or "X - X"
         val words = cleaned.split(" ").filter { it.isNotBlank() }
@@ -76,7 +81,7 @@ object CareerTextCleaner {
                 return firstHalf
             }
         }
-        val sepParts = cleaned.split(Regex("""\s+[—\-|·]\s+""")).map { it.trim() }.filter { it.isNotBlank() }
+        val sepParts = cleaned.split(sepPartsRegex).map { it.trim() }.filter { it.isNotBlank() }
         if (sepParts.size >= 2) {
             val distinctParts = ArrayList<String>()
             sepParts.forEach { part ->
@@ -117,11 +122,36 @@ object CareerTextCleaner {
 }
 
 object CareerListingIntelligence {
-    private fun normalize(value: String): String = value.lowercase(Locale("tr", "TR"))
-        .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
-        .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
-        .replace(Regex("""\s+"""), " ")
-        .trim()
+    private const val MAX_ANALYZE_CHARS = 20_000
+    private val whitespaceRegex = Regex("""\s+""")
+    private val kpssP94Regex = Regex("""\bkpss[\s/-]*p[\s/-]*94\b""")
+    private val kpssP93Regex = Regex("""\bkpss[\s/-]*p[\s/-]*93\b""")
+    private val kpssP3Regex = Regex("""\bkpss[\s/-]*p[\s/-]*3\b""")
+    private val code2023Regex = Regex("""(?<!\d)2023(?!\d)""")
+    private val code3290Regex = Regex("""(?<!\d)3290(?!\d)""")
+    private val code2001Regex = Regex("""(?<!\d)2001(?!\d)""")
+    private val code2086Regex = Regex("""(?<!\d)2086(?!\d)""")
+    private val salaryRangeRegex = Regex("""(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*[-–]\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(?:tl|₺|try)\b""")
+    private val salarySingleRegex = Regex("""(?:maas|ucret|brut|net|aylik|yevmiye)?\s*[:\-]?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(?:tl|₺|try)\b(?:\s*(?:brut|net|yevmiye)\b)?""")
+    private val vardiyaRegex = Regex("""\b[23]\s*vardiya\b""")
+    private val apostropheHyphenRegex = Regex("""['’\-]""")
+    private val p94WordRegex = Regex("""\bp\s*94\b""")
+    private val p93WordRegex = Regex("""\bp\s*93\b""")
+    private val p3WordRegex = Regex("""\bp\s*3\b""")
+    private val quotaPatterns = listOf(
+        Regex("""toplam\s+(\d[\d.]*)\s*(?:(?:surekli|daimi|sozlesmeli|kadrolu|gecici|mevsimlik)\s+)?(?:kişi|kisi|kişilik|kisilik|personel|işçi|isci|kontenjan|pozisyon|kadro|memur|teknisyen|tekniker)\b"""),
+        Regex("""(\d[\d.]*)\s*(?:kişilik|kisilik|kişi|kisi)\s*(?:kadro|personel|alım|alim|kontenjan|pozisyon)?\b"""),
+        Regex("""(\d[\d.]*)\s*(?:(?:surekli|daimi|sozlesmeli|kadrolu|gecici|mevsimlik)\s+)?(?:personel|işçi|isci|kontenjan|pozisyon|kadro|memur|teknisyen|tekniker)\b""")
+    )
+
+    private fun normalize(value: String): String {
+        val bounded = if (value.length > MAX_ANALYZE_CHARS) value.substring(0, MAX_ANALYZE_CHARS) else value
+        return bounded.lowercase(Locale("tr", "TR"))
+            .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
+            .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+            .replace(whitespaceRegex, " ")
+            .trim()
+    }
 
     fun analyze(title: String, snippet: String, url: String, nowMillis: Long = System.currentTimeMillis()): CareerListingFacts {
         val rawCombined = "$title $snippet"
@@ -195,9 +225,9 @@ object CareerListingIntelligence {
         val salaryText = extractSalaryText(rawCombined)
         val workTypeText = detectWorkType(rawCombined)
         val kpssScoreType = detectKpssScoreType(rawCombined)
-        val hasKpssP94 = Regex("""\bkpss[\s/-]*p[\s/-]*94\b""").containsMatchIn(text)
-        val hasKpssP93 = Regex("""\bkpss[\s/-]*p[\s/-]*93\b""").containsMatchIn(text)
-        val hasKpssP3 = Regex("""\bkpss[\s/-]*p[\s/-]*3\b""").containsMatchIn(text)
+        val hasKpssP94 = kpssP94Regex.containsMatchIn(text)
+        val hasKpssP93 = kpssP93Regex.containsMatchIn(text)
+        val hasKpssP3 = kpssP3Regex.containsMatchIn(text)
         val hasAssociateEducation = text.contains("on lisans") || text.contains("onlisans")
         val hasBachelorEducation = !hasAssociateEducation &&
             (text.contains("lisans mezun") || text.contains("lisans diplom"))
@@ -212,16 +242,16 @@ object CareerListingIntelligence {
             if (!hasKpssP93 && hasAssociateEducation) add("Öğrenim şartı: ön lisans · KPSS puan türü ayrıca belirtilmeli")
             if (!hasKpssP3 && hasBachelorEducation) add("Öğrenim şartı: lisans · KPSS puan türü ayrıca belirtilmeli")
             if (text.contains("elektrik") || text.contains("elektrik elektronik")) add("Elektrik alanı/programı ifadesi · diploma kodu ayrıca kontrol edilmeli")
-            if (Regex("""(?<!\d)2023(?!\d)""").containsMatchIn(text)) {
+            if (code2023Regex.containsMatchIn(text)) {
                 add("Nitelik kodu 2023 ifadesi · ortaöğretim elektrik-elektronik alan/ dal şartını ÖSYM tablosundan doğrula")
             }
-            if (Regex("""(?<!\d)3290(?!\d)""").containsMatchIn(text)) {
+            if (code3290Regex.containsMatchIn(text)) {
                 add("Nitelik kodu 3290 ifadesi · elektrik / elektrik teknolojisi ön lisans mezuniyeti ve tercih koşullarını doğrula")
             }
-            if (Regex("""(?<!\d)2001(?!\d)""").containsMatchIn(text)) {
+            if (code2001Regex.containsMatchIn(text)) {
                 add("Nitelik kodu 2001 ifadesi · ortaöğretim mezuniyet şartını resmî tabloda doğrula")
             }
-            if (Regex("""(?<!\d)2086(?!\d)""").containsMatchIn(text)) {
+            if (code2086Regex.containsMatchIn(text)) {
                 add("Nitelik kodu 2086 ifadesi · raylı sistem alan/ program koşulunu resmî tabloda doğrula")
             }
             if (text.contains("engelli")) add("Engelli aday şartı ifadesi · yalnızca ilgili ilan koşulları için")
@@ -246,13 +276,11 @@ object CareerListingIntelligence {
      */
     fun extractSalaryText(text: String): String? {
         val norm = normalize(text)
-        val rangeMatch = Regex("""(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*[-–]\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(?:tl|₺|try)\b""")
-            .find(norm)
+        val rangeMatch = salaryRangeRegex.find(norm)
         if (rangeMatch != null) {
             return "${rangeMatch.groupValues[1]} - ${rangeMatch.groupValues[2]} TL"
         }
-        val singleMatch = Regex("""(?:maas|ucret|brut|net|aylik|yevmiye)?\s*[:\-]?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\s*(?:tl|₺|try)\b(?:\s*(?:brut|net|yevmiye)\b)?""")
-            .find(norm)
+        val singleMatch = salarySingleRegex.find(norm)
         if (singleMatch != null) {
             val rawNum = singleMatch.groupValues[1].replace(".", "").replace(",", "").toLongOrNull()
             if (rawNum != null && rawNum in 500L..500_000L) {
@@ -273,7 +301,7 @@ object CareerListingIntelligence {
         val norm = normalize(text)
         return when {
             norm.contains("staj") -> "Staj"
-            norm.contains("vardiyali") || Regex("""\b[23]\s*vardiya\b""").containsMatchIn(norm) -> "Vardiyalı"
+            norm.contains("vardiyali") || vardiyaRegex.containsMatchIn(norm) -> "Vardiyalı"
             norm.contains("uzaktan") || norm.contains("home office") || norm.contains("remote") || norm.contains("hibrit") -> "Uzaktan / Hibrit"
             norm.contains("yari zamanli") || norm.contains("part time") -> "Yarı zamanlı"
             norm.contains("tam zamanli") || norm.contains("full time") -> "Tam zamanlı"
@@ -284,14 +312,14 @@ object CareerListingIntelligence {
     }
 
     fun detectKpssScoreType(text: String): String? {
-        val norm = normalize(text).replace(Regex("""['’\-]"""), " ").replace(Regex("""\s+"""), " ")
+        val norm = apostropheHyphenRegex.replace(normalize(text), " ").replace(whitespaceRegex, " ")
         if (listOf("kpss siz", "kpsssiz", "kpss sarti aranmaz", "kpss sarti olmadan", "kpss puani aranmayacaktir", "kpss istenmez").any(norm::contains)) {
             return "KPSS'siz"
         }
         return when {
-            Regex("""\bp\s*94\b""").containsMatchIn(norm) -> "P94"
-            Regex("""\bp\s*93\b""").containsMatchIn(norm) -> "P93"
-            Regex("""\bp\s*3\b""").containsMatchIn(norm) -> "P3"
+            p94WordRegex.containsMatchIn(norm) -> "P94"
+            p93WordRegex.containsMatchIn(norm) -> "P93"
+            p3WordRegex.containsMatchIn(norm) -> "P3"
             else -> null
         }
     }
@@ -302,13 +330,7 @@ object CareerListingIntelligence {
      */
     fun extractQuota(text: String): String? {
         val normalized = normalize(text)
-        val mod = """(?:(?:surekli|daimi|sozlesmeli|kadrolu|gecici|mevsimlik)\s+)?"""
-        val patterns = listOf(
-            Regex("""toplam\s+(\d[\d.]*)\s*${mod}(?:kişi|kisi|kişilik|kisilik|personel|işçi|isci|kontenjan|pozisyon|kadro|memur|teknisyen|tekniker)\b"""),
-            Regex("""(\d[\d.]*)\s*(?:kişilik|kisilik|kişi|kisi)\s*(?:kadro|personel|alım|alim|kontenjan|pozisyon)?\b"""),
-            Regex("""(\d[\d.]*)\s*${mod}(?:personel|işçi|isci|kontenjan|pozisyon|kadro|memur|teknisyen|tekniker)\b""")
-        )
-        val raw = patterns.asSequence().mapNotNull { it.find(normalized)?.groupValues?.getOrNull(1) }.firstOrNull()
+        val raw = quotaPatterns.asSequence().mapNotNull { it.find(normalized)?.groupValues?.getOrNull(1) }.firstOrNull()
             ?: return null
         val digits = raw.filter(Char::isDigit)
         val count = digits.toLongOrNull() ?: return null
