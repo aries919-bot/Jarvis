@@ -1203,6 +1203,8 @@ object CareerSourceAdapters {
         ).any(lower::contains)
     }
 
+    private fun failIfSbbFake404(body: String) { if (body.length < 5000 && body.contains("Aradığınız sayfa bulunamadı")) throw IOException("SBB 404 sayfasi") }
+    private fun sbbAwareHeaders(url: String): Map<String, String> = if (url.contains("kamuilan.sbb.gov.tr")) mapOf("Accept-Language" to "tr-TR,tr;q=0.9", "Referer" to "https://kamuilan.sbb.gov.tr/") else mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
     private fun fetchUrlBody(
         url: String,
         cacheKey: String,
@@ -1216,18 +1218,18 @@ object CareerSourceAdapters {
                 url = url,
                 connectTimeoutMs = 6000,
                 readTimeoutMs = 9000,
-                extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+                extraHeaders = sbbAwareHeaders(url)
             )
             if (res.code != 304 && res.code !in 200..299) {
                 throw IOException("HTTP ${res.code}")
             }
-            res.body
+            res.body.also { failIfSbbFake404(it) }
         } else {
             val conn = Net.openSafeHttpsConnection(
                 initialUrl = url,
                 connectTimeoutMs = 6000,
                 readTimeoutMs = 9000,
-                extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+                extraHeaders = sbbAwareHeaders(url)
             )
             try {
                 val code = conn.responseCode
@@ -1235,7 +1237,7 @@ object CareerSourceAdapters {
                     runCatching { conn.errorStream?.close() }
                     throw IOException("HTTP $code")
                 }
-                conn.inputStream.use { Net.readLimitedText(it, maxBytes) }
+                conn.inputStream.use { Net.readLimitedText(it, maxBytes) }.also { failIfSbbFake404(it) }
             } finally {
                 conn.disconnect()
             }
