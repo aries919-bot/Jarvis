@@ -29,6 +29,7 @@ object CareerTextCleaner {
     )
     private val junkSymbolsRegex = Regex("""[#*_~=|]{3,}|-{4,}|_{3,}""")
     private val camelBoundaryRegex = Regex("""([a-zçğıöşü])([A-ZÇĞİÖŞÜ])""")
+    private val strayLowerRegex = Regex("""(?<=[A-ZÇĞİÖŞÜ])([üöçşğı])(?=[A-ZÇĞİÖŞÜ])""")
     private val letterDigitBoundaryRegex = Regex("""(?<!\b[Pp])(?<!\b[AaBbCcDdEe])([a-zçğıöşüA-ZÇĞİÖŞÜ]{3,})(\d{2,})""")
     private val digitLetterBoundaryRegex = Regex("""(\d{2,})([a-zçğıöşüA-ZÇĞİÖŞÜ]{3,})""")
     private val punctuationSpaceRegex = Regex("""([,;])([A-Za-zÇĞİÖŞÜçğıöşü])""")
@@ -54,6 +55,7 @@ object CareerTextCleaner {
         }
         text = ocrCodeDumpRegex.replace(text, " ")
         text = junkSymbolsRegex.replace(text, " ")
+        text = strayLowerRegex.replace(text) { it.value.uppercase(Locale("tr", "TR")) }
         text = camelBoundaryRegex.replace(text, "$1 $2")
         text = letterDigitBoundaryRegex.replace(text, "$1 $2")
         text = digitLetterBoundaryRegex.replace(text, "$1 $2")

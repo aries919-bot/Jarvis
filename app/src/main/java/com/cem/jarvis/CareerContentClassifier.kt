@@ -184,6 +184,15 @@ object CareerContentClassifier {
                     path.contains("istacikisilanlari")
             ) || host == "acikisharita.iskur.gov.tr"
 
+        val isSbbDetail = host == "kamuilan.sbb.gov.tr" && path.contains("ilandetay")
+        if (isSbbDetail) {
+            return CareerContentClassification(
+                CareerContentType.JOB_LISTING,
+                "Resmî ilan · Kamu İlan Sistemi",
+                "Resmî Kamu İlan Sistemi ilan detay sayfası.",
+                "Yüksek"
+            )
+        }
         if (hasLeadJobKeyword && (explicitJobLanguage || directJobPage)) {
             return CareerContentClassification(
                 CareerContentType.JOB_LISTING,
