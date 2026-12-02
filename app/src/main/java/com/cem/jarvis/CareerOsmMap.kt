@@ -167,6 +167,8 @@ object CareerOsmMapEngine {
                 let cLon = $centerLon;
                 const tiles = {};
                 const tileSize = 256;
+                let tileLoadedCount = 0;
+                let tileFailedCount = 0;
 
                 function lon2x(lon, z) { return (lon + 180) / 360 * Math.pow(2, z) * tileSize; }
                 function lat2y(lat, z) {
@@ -192,8 +194,20 @@ object CareerOsmMapEngine {
                   if (!tiles[key]) {
                     const img = new Image();
                     img.crossOrigin = 'anonymous';
-                    img.onload = () => draw();
-                    img.onerror = () => { img.failed = true; };
+                    img.onload = () => {
+                      tileLoadedCount++;
+                      if (tileLoadedCount === 1 && info.textContent.indexOf('çevrimdışı') !== -1) {
+                        info.textContent = 'Pim seçerek o konumda ara';
+                      }
+                      draw();
+                    };
+                    img.onerror = () => {
+                      img.failed = true;
+                      tileFailedCount++;
+                      if (tileLoadedCount === 0 && tileFailedCount >= 4) {
+                        info.textContent = 'Harita karoları çevrimdışı · Konum pimleri aktif';
+                      }
+                    };
                     img.src = 'https://tile.openstreetmap.org/' + key + '.png';
                     tiles[key] = img;
                   }

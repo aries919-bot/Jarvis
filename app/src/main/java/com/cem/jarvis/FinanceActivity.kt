@@ -495,7 +495,7 @@ class FinanceActivity : Activity() {
             infoCard.addView(Ui.text(this, "VERİ KAYNAKLARI VE DOĞRULUK", 11f, Pal.ACCENT_TEXT, true))
             infoCard.addView(Ui.text(
                 this,
-                "Yatırım tavsiyesi değildir. Döviz kurları birincil olarak TCMB XML akışından (yedek olarak currency-api-tr), altın göstergeleri currency-api-tr (Truncgil) akışından, hisseler ise Ayarlar > API Anahtarları bölümündeki Finnhub API anahtarıyla alınır. İşlem öncesi banka, kuyumcu veya aracı kurum ekranından doğrula.",
+                "Yatırım tavsiyesi değildir. Döviz kurları birincil olarak TCMB XML akışından (yedek olarak Truncgil v4 ve Frankfurter), altın göstergeleri Truncgil v4 akışından, BIST 100 ve BIST hisseleri Yahoo Finance (15 dk gecikmeli, anahtarsız), küresel hisseler ise Ayarlar > API Anahtarları bölümündeki Finnhub API anahtarıyla alınır. İşlem öncesi banka, kuyumcu veya aracı kurum ekranından doğrula.",
                 12f, Pal.TEXT
             ).apply { setPadding(0, dp(4), 0, 0) })
             infoCard.addView(Ui.text(
@@ -779,39 +779,118 @@ class FinanceActivity : Activity() {
     private fun showBistChartSheet(data: BistStockData) {
         val codeShort = data.quote.symbol.removeSuffix(".IS")
         val unitSuffix = if (data.quote.symbol == "XU100.IS") " puan" else " ₺"
-        UiEffects.showBottomSheet(this, "$codeShort · 1 Aylık Grafik") { body, dlg ->
+        data class RangeSpec(
+            val label: String,
+            val desc: String,
+            val interval: String,
+            val range: String,
+            val showTime: Boolean
+        )
+        val ranges = listOf(
+            RangeSpec("5G", "5 günlük", "1h", "5d", true),
+            RangeSpec("1A", "1 aylık", "1d", "1mo", false),
+            RangeSpec("3A", "3 aylık", "1d", "3mo", false),
+            RangeSpec("1Y", "1 yıllık", "1wk", "1y", false)
+        )
+        UiEffects.showBottomSheet(this, "$codeShort · Fiyat Grafiği") { body, dlg ->
+            var selectedIdx = 1
+            var activeSeries = data.series1M
+            var sheetAlive = true
+            var chartReqSeq = 0
+            val cache = mutableMapOf(1 to data.series1M)
+            dlg.setOnDismissListener { sheetAlive = false }
+
             val headerCard = panel()
             headerCard.addView(Ui.text(this, data.name, 14f, Pal.MUTED))
+
+            val filterHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val readout = Ui.text(
                 this,
-                "Son: ${formatPriceOrDash(data.quote.current)}$unitSuffix · Dokunup sürükleyerek gün incele",
+                "Son: ${formatPriceOrDash(data.quote.current)}$unitSuffix · Dokunup sürükleyerek incele",
                 14f,
                 Pal.TEXT,
                 true
             )
-            headerCard.addView(readout, margins(top = 4, bottom = 8))
-
+            val statsRangeLine = Ui.text(this, "", 12f, Pal.MUTED)
             val chartView = BistChartView(this).apply {
-                setSeries(data.series1M)
+                this.unitSuffix = unitSuffix
+                setSeries(data.series1M, unitSuffix = unitSuffix, showTimeInAxis = false)
                 val pointDateFmt = SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR"))
+                val pointDateTimeFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR"))
                 onPointSelected = { pt ->
                     readout.text = if (pt == null) {
                         "Son: ${formatPriceOrDash(data.quote.current)}$unitSuffix"
                     } else {
-                        "${pointDateFmt.format(Date(pt.timestampSeconds * 1000L))} · ${formatPriceOrDash(pt.close)}$unitSuffix"
+                        val fmt = if (ranges[selectedIdx].showTime) pointDateTimeFmt else pointDateFmt
+                        "${fmt.format(Date(pt.timestampSeconds * 1000L))} · ${formatPriceOrDash(pt.close)}$unitSuffix"
                     }
                 }
             }
+
+            fun updateRangeStats(series: List<FinanceChartPoint>, desc: String) {
+                val minClose = series.minOfOrNull { it.close }
+                val maxClose = series.maxOfOrNull { it.close }
+                statsRangeLine.text = "$desc en düşük / yüksek: ${minClose?.let { formatPriceOrDash(it) } ?: "--"} / ${maxClose?.let { formatPriceOrDash(it) } ?: "--"}$unitSuffix"
+            }
+
+            fun applySeries(idx: Int, series: List<FinanceChartPoint>) {
+                selectedIdx = idx
+                activeSeries = series
+                chartView.setSeries(series, unitSuffix = unitSuffix, showTimeInAxis = ranges[idx].showTime)
+                readout.text = "Son: ${formatPriceOrDash(data.quote.current)}$unitSuffix · Dokunup sürükleyerek incele"
+                updateRangeStats(series, ranges[idx].desc)
+            }
+
+            fun renderRangeChips() {
+                filterHost.removeAllViews()
+                filterHost.addView(
+                    CareerUiComponents.segmentedControl(this, ranges.map { it.label }, selectedIdx) { next ->
+                        if (next == selectedIdx) return@segmentedControl
+                        selectedIdx = next
+                        renderRangeChips()
+                        val cached = cache[next]
+                        if (cached != null) {
+                            applySeries(next, cached)
+                            return@segmentedControl
+                        }
+                        val spec = ranges[next]
+                        val reqId = ++chartReqSeq
+                        readout.text = "${spec.desc} grafik yükleniyor…"
+                        ioExecutor.execute {
+                            val res = runCatching {
+                                FinanceData.fetchYahooChart(data.quote.symbol, interval = spec.interval, range = spec.range)
+                            }
+                            runOnUiThread {
+                                if (!sheetAlive || isFinishing || isDestroyed || reqId != chartReqSeq) return@runOnUiThread
+                                res.onSuccess { fetched ->
+                                    cache[next] = fetched.series1M
+                                    if (selectedIdx == next) {
+                                        applySeries(next, fetched.series1M)
+                                    }
+                                }.onFailure {
+                                    if (selectedIdx == next) {
+                                        readout.text = "${spec.desc} grafik alınamadı · önceki seri gösteriliyor"
+                                        chartView.setSeries(activeSeries, unitSuffix = unitSuffix, showTimeInAxis = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+
+            renderRangeChips()
+            headerCard.addView(filterHost, margins(top = 6, bottom = 6))
+            headerCard.addView(readout, margins(top = 2, bottom = 8))
             headerCard.addView(chartView, LinearLayout.LayoutParams(-1, dp(190)))
             body.addView(headerCard, margins(bottom = 10))
 
             val stats = panel()
-            val minClose = data.series1M.minOfOrNull { it.close }
-            val maxClose = data.series1M.maxOfOrNull { it.close }
             val pctText = data.quote.changePercent?.let { "%+.2f%%".format(Locale.US, it) } ?: "--"
             stats.addView(Ui.text(this, "Günlük değişim: $pctText", 13f, Pal.TEXT, true))
             stats.addView(Ui.text(this, "Önceki kapanış: ${data.quote.previousClose?.let { formatPriceOrDash(it) + unitSuffix } ?: "--"}", 12f, Pal.MUTED), margins(top = 4))
-            stats.addView(Ui.text(this, "1 ay en düşük / yüksek: ${minClose?.let { formatPriceOrDash(it) } ?: "--"} / ${maxClose?.let { formatPriceOrDash(it) } ?: "--"}$unitSuffix", 12f, Pal.MUTED), margins(top = 4))
+            updateRangeStats(data.series1M, ranges[1].desc)
+            stats.addView(statsRangeLine, margins(top = 4))
             stats.addView(Ui.text(this, "Kaynak: Yahoo Finance (15 dk gecikmeli) · ${quoteTimeLabel(data.quote.timestampSeconds, false)}", 11f, Pal.MUTED), margins(top = 6))
             body.addView(stats, margins(bottom = 10))
 
@@ -1458,6 +1537,15 @@ class FinanceAlertWorker(context: Context, params: WorkerParameters) : Worker(co
             changed = true
         }
         if (changed) prefs.edit().putString("finance_alerts", alerts.toString()).apply()
+        if (anyNetworkFailure) {
+            AppDiagnostics.recordError(
+                applicationContext,
+                "Piyasa",
+                "FinanceAlertWorker",
+                null,
+                "Fiyat alarmı arka plan kontrolünde ağ hatası"
+            )
+        }
         return if (!changed && anyNetworkFailure && runAttemptCount < 3) Result.retry() else Result.success()
     }
 }

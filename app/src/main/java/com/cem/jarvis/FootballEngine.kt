@@ -846,14 +846,25 @@ class FootballMatchWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        val prefs = applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
-        val team = FootballPreferences.getFavoriteTeam(prefs)
-        if (team.isBlank()) return Result.success()
+        return try {
+            val prefs = applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
+            val team = FootballPreferences.getFavoriteTeam(prefs)
+            if (team.isBlank()) return Result.success()
 
-        val result = FootballScheduleRepository.fetchSchedule(applicationContext, force = true)
-        if (result.ok && result.matches.isNotEmpty()) {
-            FootballMatchScheduler.notifyIfMatchToday(applicationContext, team, result.matches)
+            val result = FootballScheduleRepository.fetchSchedule(applicationContext, force = true)
+            if (result.ok && result.matches.isNotEmpty()) {
+                FootballMatchScheduler.notifyIfMatchToday(applicationContext, team, result.matches)
+            }
+            Result.success()
+        } catch (e: Exception) {
+            AppDiagnostics.recordError(
+                applicationContext,
+                "Futbol",
+                "FootballMatchWorker",
+                null,
+                e.message ?: "Maç programı arka plan senkronizasyon hatası"
+            )
+            if (runAttemptCount < 2) Result.retry() else Result.failure()
         }
-        return Result.success()
     }
 }

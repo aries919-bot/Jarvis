@@ -69,6 +69,21 @@ class KpssEngineTest {
     }
 
     @Test
+    fun readLimitedBytes_supportsLargeOsymCalendarWithinRaisedLimitAndParsesRows() {
+        val row = "<tr><td>KPSS Ortaöğretim</td><td>25.10.2026</td><td>27.08.2026 - 15.09.2026</td></tr>"
+        val filler = "<!-- padding -->".repeat(120_000) // ~1.9 MB > 1 MB
+        val bigHtml = "<html><body>$filler<table>$row</table></body></html>"
+        val bytes = bigHtml.toByteArray(Charsets.UTF_8)
+        assertTrue(bytes.size > Net.MAX_RESPONSE_BYTES)
+
+        val readText = Net.readLimitedText(bytes.inputStream(), maxBytes = 4 * 1024 * 1024)
+        val parsed = KpssEngine.parseOsymHtml(readText, "https://www.osym.gov.tr/Sayfa/SinavTakvimi", "ÖSYM Sınav Takvimi", 60)
+        assertEquals(1, parsed.size)
+        assertTrue(parsed[0].title.contains("KPSS Ortaöğretim"))
+        assertEquals("25.10.2026", parsed[0].publishedLabel)
+    }
+
+    @Test
     fun studyStoreAndWatchlistStore_persistAndEnforceFutureDateForReminders() {
         val prefs = InMemoryPrefs()
         val initialTopics = KpssStudyStore.read(prefs)

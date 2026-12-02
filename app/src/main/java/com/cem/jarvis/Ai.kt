@@ -37,7 +37,10 @@ object Net {
             val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
             if (count < 0) break
             if (count == 0) continue
-            if (count > remaining) throw BadResponse("Yanıt boyutu 1 MB sınırını aşıyor.")
+            if (count > remaining) {
+                val limitLabel = if (maxBytes == MAX_RESPONSE_BYTES) "1 MB" else "${(maxBytes / (1024 * 1024)).coerceAtLeast(1)} MB"
+                throw BadResponse("Yanıt boyutu $limitLabel sınırını aşıyor.")
+            }
             output.write(buffer, 0, count)
             total += count
         }
@@ -82,43 +85,7 @@ object Net {
         }
     }
 
-    fun newsTitles(topic: String): List<String> {
-        val url = "https://news.google.com/rss/search?q=" + URLEncoder.encode(topic, "UTF-8") + "&hl=tr&gl=TR&ceid=TR:tr"
-        val c = URL(url).openConnection() as HttpURLConnection
-        try {
-            c.setRequestProperty("User-Agent", ARIES_SOURCE_USER_AGENT)
-            c.connectTimeout = 8000
-            c.readTimeout = 15000
-            val code = c.responseCode
-            if (code !in 200..299) {
-                runCatching { c.errorStream?.close() }
-                throw IOException("Haber hatası: $code")
-            }
-            val titles = ArrayList<String>()
-            c.inputStream.use { input ->
-                val parser = Xml.newPullParser()
-                parser.setInput(ByteArrayInputStream(readLimitedBytes(input)), null)
-                var inItem = false
-                var inTitle = false
-                var event = parser.eventType
-                while (event != XmlPullParser.END_DOCUMENT && titles.size < 8) {
-                    if (event == XmlPullParser.START_TAG) {
-                        if (parser.name == "item") inItem = true
-                        if (inItem && parser.name == "title") inTitle = true
-                    } else if (event == XmlPullParser.TEXT) {
-                        if (inTitle) titles.add((parser.text ?: "").trim())
-                    } else if (event == XmlPullParser.END_TAG) {
-                        if (parser.name == "title") inTitle = false
-                        if (parser.name == "item") inItem = false
-                    }
-                    event = parser.next()
-                }
-            }
-            return titles.filter { it.isNotEmpty() }
-        } finally {
-            c.disconnect()
-        }
-    }
+    fun newsTitles(topic: String): List<String> = emptyList()
 
 
     data class NewsArticle(
@@ -128,87 +95,7 @@ object Net {
         val publishedAt: String = ""
     )
 
-    fun newsArticles(topic: String, maxResults: Int = 10): List<NewsArticle> {
-        val url = "https://news.google.com/rss/search?q=" +
-            URLEncoder.encode(topic, "UTF-8") + "&hl=tr&gl=TR&ceid=TR:tr"
-        val connection = openSafeHttpsConnection(
-            initialUrl = url,
-            connectTimeoutMs = 8000,
-            readTimeoutMs = 15000
-        )
-        val raw = ArrayList<NewsArticle>()
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                runCatching { connection.errorStream?.close() }
-                throw IOException("Haber RSS hatası: HTTP $code")
-            }
-            connection.inputStream.use { input ->
-                val parser = Xml.newPullParser()
-                parser.setInput(ByteArrayInputStream(readLimitedBytes(input)), "UTF-8")
-                var inItem = false
-                var field = ""
-                var title = ""
-                var link = ""
-                var source = ""
-                var pubDate = ""
-                var event = parser.eventType
-                while (event != XmlPullParser.END_DOCUMENT && raw.size < maxResults.coerceIn(1, 20) * 2) {
-                    if (event == XmlPullParser.START_TAG) {
-                        when (parser.name.lowercase(Locale.ROOT)) {
-                            "item" -> {
-                                inItem = true
-                                title = ""
-                                link = ""
-                                source = ""
-                                pubDate = ""
-                            }
-                            "title", "link", "source", "pubdate" -> if (inItem) field = parser.name.lowercase(Locale.ROOT)
-                        }
-                    } else if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT) {
-                        if (inItem) {
-                            when (field) {
-                                "title" -> title += parser.text.orEmpty()
-                                "link" -> link += parser.text.orEmpty()
-                                "source" -> source += parser.text.orEmpty()
-                                "pubdate" -> pubDate += parser.text.orEmpty()
-                            }
-                        }
-                    } else if (event == XmlPullParser.END_TAG) {
-                        if (parser.name.lowercase(Locale.ROOT) in setOf("title", "link", "source", "pubdate")) field = ""
-                        if (parser.name.equals("item", true)) {
-                            inItem = false
-                            val cleanTitle = stripTags(title)
-                            val cleanLink = link.trim()
-                            if (cleanTitle.isNotBlank() && cleanLink.startsWith("https://")) {
-                                raw += NewsArticle(
-                                    title = cleanTitle,
-                                    url = cleanLink,
-                                    source = stripTags(source),
-                                    publishedAt = stripTags(pubDate)
-                                )
-                            }
-                        }
-                    }
-                    event = parser.next()
-                }
-            }
-        } finally {
-            connection.disconnect()
-        }
-        val output = ArrayList<NewsArticle>()
-        val seen = HashSet<String>()
-        for (article in raw) {
-            if (output.size >= maxResults.coerceIn(1, 20)) break
-            val resolved = if (article.url.contains("news.google.com", true)) {
-                resolveGoogleNewsArticle(article.url) ?: article.url
-            } else article.url
-            if (resolved.startsWith("https://") && seen.add(resolved.substringBefore("#"))) {
-                output += article.copy(url = resolved)
-            }
-        }
-        return output
-    }
+    fun newsArticles(topic: String, maxResults: Int = 10): List<NewsArticle> = emptyList()
 
     class Hit(val title: String, val url: String, val snippet: String)
 
@@ -508,76 +395,8 @@ object Net {
         }
     }
 
-    /** Google Haberler RSS, arama motorlarının HTML sayfaları engellendiğinde yayıncı bağlantısı keşfi için son yedektir. */
-    fun webSearchGoogleNews(query: String, maxResults: Int = 4): List<Hit> {
-        val address = "https://news.google.com/rss/search?q=" +
-            URLEncoder.encode(query, "UTF-8") + "&hl=tr&gl=TR&ceid=TR:tr"
-        val connection = URL(address).openConnection() as HttpURLConnection
-        connection.connectTimeout = 7000
-        connection.readTimeout = 10000
-        connection.setRequestProperty("User-Agent", ARIES_SOURCE_USER_AGENT)
-        val raw = ArrayList<Hit>()
-        try {
-            if (connection.responseCode !in 200..299) throw IOException("Google Haberler RSS yanıt vermedi.")
-            connection.inputStream.use { input ->
-                val parser = Xml.newPullParser()
-                parser.setInput(ByteArrayInputStream(readLimitedBytes(input)), "UTF-8")
-                var inItem = false
-                var field = ""
-                var title = ""
-                var link = ""
-                var description = ""
-                var event = parser.eventType
-                while (event != XmlPullParser.END_DOCUMENT && raw.size < maxResults.coerceIn(1, 8) * 3) {
-                    if (event == XmlPullParser.START_TAG) {
-                        when (parser.name.lowercase(Locale.ROOT)) {
-                            "item" -> {
-                                inItem = true
-                                title = ""
-                                link = ""
-                                description = ""
-                            }
-                            "title", "link", "description" -> if (inItem) field = parser.name.lowercase(Locale.ROOT)
-                        }
-                    } else if (event == XmlPullParser.TEXT || event == XmlPullParser.CDSECT) {
-                        if (inItem) {
-                            when (field) {
-                                "title" -> title += parser.text.orEmpty()
-                                "link" -> link += parser.text.orEmpty()
-                                "description" -> description += parser.text.orEmpty()
-                            }
-                        }
-                    } else if (event == XmlPullParser.END_TAG) {
-                        if (parser.name.equals("title", true) ||
-                            parser.name.equals("link", true) ||
-                            parser.name.equals("description", true)
-                        ) field = ""
-                        if (parser.name.equals("item", true)) {
-                            inItem = false
-                            if (title.isNotBlank() && link.isNotBlank()) {
-                                raw += Hit(stripTags(title), link.trim(), stripTags(description))
-                            }
-                        }
-                    }
-                    event = parser.next()
-                }
-            }
-        } finally {
-            connection.disconnect()
-        }
-
-        val output = ArrayList<Hit>()
-        val seen = HashSet<String>()
-        for (item in raw) {
-            if (output.size >= maxResults.coerceIn(1, 8)) break
-            val url = if (item.url.contains("news.google.com", true)) {
-                resolveGoogleNewsArticle(item.url) ?: continue
-            } else item.url
-            if (!url.startsWith("https://") || !seen.add(url.substringBefore("#"))) continue
-            output += Hit(item.title, url, item.snippet)
-        }
-        return output
-    }
+    /** Google Haberler RSS (403 engeli nedeniyle) devre dışı bırakıldı. */
+    fun webSearchGoogleNews(query: String, maxResults: Int = 4): List<Hit> = emptyList()
 
     // Brave üçüncü sağlayıcı olarak yalnızca ilk iki sağlayıcı yeterli sonuç üretmediğinde denenir.
     fun webSearchBrave(query: String, maxResults: Int = 6): List<Hit> {
@@ -623,7 +442,8 @@ object ConditionalHttpCache {
         connectTimeoutMs: Int = 8000,
         readTimeoutMs: Int = 12000,
         extraHeaders: Map<String, String> = emptyMap(),
-        charset: java.nio.charset.Charset = Charsets.UTF_8
+        charset: java.nio.charset.Charset = Charsets.UTF_8,
+        maxBytes: Int = Net.MAX_RESPONSE_BYTES
     ): FetchResult {
         val prefs = context?.applicationContext?.getSharedPreferences("j", android.content.Context.MODE_PRIVATE)
         val safeKey = "http_cond_" + cacheKey.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(80)
@@ -650,7 +470,7 @@ object ConditionalHttpCache {
                 prefs?.edit()?.putLong("${safeKey}_ts", nowMs)?.apply()
                 FetchResult(304, prevBody, fromConditionalCache = true, fetchedAtMs = nowMs)
             } else if (code in 200..299) {
-                val bytes = connection.inputStream.use { Net.readLimitedBytes(it) }
+                val bytes = connection.inputStream.use { Net.readLimitedBytes(it, maxBytes) }
                 val body = String(bytes, charset)
                 val newEtag = connection.getHeaderField("ETag")?.trim().orEmpty()
                 val newLm = connection.getHeaderField("Last-Modified")?.trim().orEmpty()
@@ -1006,8 +826,11 @@ object Ai {
             }
         } else {
             try {
-                val news = Net.newsTitles(query)
-                for ((i, t) in news.withIndex()) context.append("[${i + 1}] $t\n")
+                val bingHits = Net.webSearchBing(query)
+                for ((i, h) in bingHits.withIndex()) {
+                    context.append("[${i + 1}] ${h.title}: ${h.snippet}\n")
+                    sources.add(Source(h.title, h.url))
+                }
             } catch (e: Exception) { }
         }
         val sys = if (context.isEmpty())

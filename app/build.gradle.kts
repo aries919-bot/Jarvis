@@ -1,29 +1,18 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-}
-
-val tmdbToken: String = run {
-    val f = rootProject.file("local.properties")
-    val p = Properties()
-    if (f.exists()) f.inputStream().use { p.load(it) }
-    p.getProperty("TMDB_TOKEN") ?: System.getenv("TMDB_TOKEN") ?: ""
+    id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin")
 }
 
 android {
     namespace = "com.cem.jarvis"
     compileSdk = 34
     signingConfigs {
-        create("aries") {
-            val ks = System.getenv("KEYSTORE_PATH")
-            if (!ks.isNullOrBlank()) {
-                storeFile = file(ks)
-                storePassword = System.getenv("KEYSTORE_PASS")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASS")
-            }
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
     defaultConfig {
@@ -32,7 +21,7 @@ android {
         targetSdk = 34
         versionCode = 23
         versionName = "1.23"
-        buildConfigField("String", "TMDB_TOKEN", "\"$tmdbToken\"")
+        resourceConfigurations += listOf("tr", "en")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -45,17 +34,21 @@ android {
     }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     buildTypes {
-        getByName("debug") {
-            if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) signingConfig = signingConfigs.getByName("aries")
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
         }
     }
+}
+
+secrets {
+    propertiesFileName = ".env"
+    defaultPropertiesFileName = ".env.example"
 }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
-    implementation("org.jsoup:jsoup:1.18.3")
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
@@ -74,4 +67,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:12.1.0")
+    implementation("org.jsoup:jsoup:1.18.3")
 }

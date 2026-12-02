@@ -155,4 +155,128 @@ class CareerSearchInfrastructureTest {
         assertFalse(CareerSourceCatalog.isLikelyJobResult("Kadro | Adet", "--- | ---"))
         assertTrue(CareerSourceCatalog.isLikelyJobResult("Elektrik Teknisyeni Personel Alımı", "Son başvuru 20.12.2026."))
     }
+
+    @Test
+    fun sbbListPaginationAndDetailParserExtractFullStructuredFields() {
+        val listHtml = """
+            <html><body>
+              <table>
+                <tbody>
+                  <tr>
+                    <td>Millî Eğitim Bakanlığı</td>
+                    <td>4/B Sözleşmeli Destek Personeli Alım İlanı</td>
+                    <td>01.12.2026 - 15.12.2026</td>
+                    <td>450 kişi</td>
+                    <td><a href="/IlanDetay/4501">Detay</a></td>
+                  </tr>
+                  <tr>
+                    <td>Malatya Turgut Özal Üniversitesi</td>
+                    <td>Sürekli İşçi Alım İlanı</td>
+                    <td>02.12.2026 - 16.12.2026</td>
+                    <td>12 kişi</td>
+                    <td><a href="/IlanDetay/4502">İlan Detayı</a></td>
+                  </tr>
+                </tbody>
+              </table>
+              <ul class="pagination">
+                <li><a href="/?page=2">2</a></li>
+                <li><a href="/?page=3">3</a></li>
+              </ul>
+            </body></html>
+        """.trimIndent()
+
+        val entries = CareerSourceAdapters.extractSbbListEntries(listHtml, "https://kamuilan.sbb.gov.tr/")
+        assertEquals(2, entries.size)
+        assertEquals("https://kamuilan.sbb.gov.tr/IlanDetay/4501", entries[0].url)
+        assertEquals("Millî Eğitim Bakanlığı", entries[0].institution)
+        assertEquals("01.12.2026", entries[0].startDate)
+        assertEquals("15.12.2026", entries[0].deadlineDate)
+
+        val pages = CareerSourceAdapters.extractSbbPaginationUrls(listHtml, "https://kamuilan.sbb.gov.tr/")
+        assertEquals(
+            listOf("https://kamuilan.sbb.gov.tr/?page=2", "https://kamuilan.sbb.gov.tr/?page=3"),
+            pages
+        )
+
+        val detailHtml = """
+            <html><body>
+              <main>
+                <h1>4/B Sözleşmeli Destek Personeli Alım İlanı</h1>
+                <table>
+                  <tr><th>Kurum Adı</th><td>Millî Eğitim Bakanlığı</td></tr>
+                  <tr><th>Toplam Kontenjan</th><td>450</td></tr>
+                  <tr><th>Alım Türü</th><td>4/B Sözleşmeli</td></tr>
+                  <tr><th>Mezuniyet Şartı</th><td>Ortaöğretim / Lise, Ön Lisans</td></tr>
+                  <tr><th>KPSS Puan Türü</th><td>KPSS P94 en az 60 puan</td></tr>
+                  <tr><th>Görev Yeri</th><td>Malatya, Ankara</td></tr>
+                  <tr><th>Başvuru Başlangıç</th><td>01.12.2026</td></tr>
+                  <tr><th>Son Başvuru</th><td>15.12.2026</td></tr>
+                  <tr><th>Başvuru Şekli</th><td>e-Devlet / Kariyer Kapısı</td></tr>
+                </table>
+                <a href="https://www.turkiye.gov.tr/meb-kariyer">e-Devlet Başvuru Yap</a>
+                <table>
+                  <thead><tr><th>Unvan</th><th>Kontenjan</th><th>İl</th></tr></thead>
+                  <tbody>
+                    <tr><td>Elektrik Teknisyeni</td><td>120</td><td>Malatya</td></tr>
+                    <tr><td>Büro Personeli</td><td>330</td><td>Ankara</td></tr>
+                  </tbody>
+                </table>
+              </main>
+            </body></html>
+        """.trimIndent()
+
+        val meta = CareerSourceAdapters.parseSbbDetailHtml(
+            detailHtml,
+            "https://kamuilan.sbb.gov.tr/IlanDetay/4501",
+            entries[0].title,
+            entries[0]
+        )
+        assertEquals("Millî Eğitim Bakanlığı", meta.institution)
+        assertEquals("450", meta.quota)
+        assertEquals("4/B Sözleşmeli", meta.recruitmentType)
+        assertTrue(meta.education.orEmpty().contains("Ön Lisans"))
+        assertTrue(meta.kpssRequirement.orEmpty().contains("P94"))
+        assertTrue(meta.kpssRequirement.orEmpty().contains("60"))
+        assertEquals("Malatya, Ankara", meta.workLocation)
+        assertEquals("01.12.2026", meta.startDate)
+        assertEquals("15.12.2026", meta.deadlineDate)
+        assertEquals("e-Devlet / Kariyer Kapısı", meta.applicationMethod)
+        assertEquals("https://www.turkiye.gov.tr/meb-kariyer", meta.applicationLink)
+        assertEquals(2, meta.branches.size)
+    }
+
+    @Test
+    fun textCleanerStripsOcrGarbageGluedWordsAndRepeatedTitles() {
+        val dirty = "Sp699382 -s900899782 - B980898982 Sürekliİşçi Alımı Duyurusu Sürekliİşçi Alımı Duyurusu"
+        val cleaned = CareerTextCleaner.cleanTitle(dirty)
+        assertFalse(cleaned.contains("Sp699382"))
+        assertFalse(cleaned.contains("s900899782"))
+        assertFalse(cleaned.contains("B980898982"))
+        assertTrue(cleaned.contains("Sürekli İşçi"))
+        assertEquals("Sürekli İşçi Alımı Duyurusu", cleaned)
+
+        val snippet = CareerTextCleaner.cleanSnippet(
+            "Sürekli İşçi Alımı Duyurusu · SonBaşvuru:25.12.2026 · P94 ile alım",
+            cleaned
+        )
+        assertFalse(snippet.startsWith("Sürekli İşçi Alımı Duyurusu"))
+        assertTrue(snippet.contains("Son Başvuru: 25.12.2026"))
+        assertTrue(snippet.contains("P94"))
+    }
+
+    @Test
+    fun deduplicateHitsMergesSameInstitutionTitleAndDateAcrossUrls() {
+        val h1 = Net.Hit(
+            "Millî Eğitim Bakanlığı — Destek Personeli Alım İlanı",
+            "https://kamuilan.sbb.gov.tr/IlanDetay/101",
+            "Kurum: Millî Eğitim Bakanlığı · Son başvuru: 20.12.2026 · Başvuru e-Devlet üzerinden."
+        )
+        val h2 = Net.Hit(
+            "Destek Personeli Alım İlanı",
+            "https://www.meb.gov.tr/duyuru/destek-personeli-101",
+            "Kurum: Millî Eğitim Bakanlığı · Son başvuru: 20.12.2026"
+        )
+        val merged = CareerSearchEngine.deduplicateHits(listOf(h2, h1))
+        assertEquals(1, merged.size)
+    }
 }

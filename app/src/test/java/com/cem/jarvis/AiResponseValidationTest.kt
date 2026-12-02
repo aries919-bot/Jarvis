@@ -60,17 +60,17 @@ class AiResponseValidationTest {
     fun badResponseIsNotRetriedAndFriendlyShowsItsMessage() {
         var attempts = 0
         val expectedMessage = "Test API geçersiz yanıt döndürdü."
-        try {
+        val caught = runCatching {
             Ai.withRetry {
                 attempts++
                 throw BadResponse(expectedMessage)
             }
-            fail("BadResponse yeniden denenmeden dışarı çıkmalıydı.")
-        } catch (expected: BadResponse) {
-            assertEquals(expectedMessage, Ai.friendly(expected))
-            assertEquals(1, attempts)
-            assertFalse(java.io.IOException::class.java.isAssignableFrom(expected.javaClass))
-        }
+        }.exceptionOrNull()
+        assertTrue(caught is BadResponse)
+        val expected = caught as BadResponse
+        assertEquals(expectedMessage, Ai.friendly(expected))
+        assertEquals(1, attempts)
+        assertFalse(java.io.IOException::class.java.isAssignableFrom(expected.javaClass))
     }
 
     @Test

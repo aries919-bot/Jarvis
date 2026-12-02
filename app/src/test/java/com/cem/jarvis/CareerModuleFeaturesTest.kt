@@ -373,6 +373,11 @@ class CareerModuleFeaturesTest {
         assertEquals(CareerLifecycleStage.KURA, CareerLifecycleMapper.mapSavedStatusToStage("Kura tarihi bekleniyor"))
         assertEquals(CareerLifecycleStage.SINAV, CareerLifecycleMapper.mapSavedStatusToStage("Sınav / mülakat bekleniyor"))
         assertEquals(CareerLifecycleStage.BASVURU_YAPILDI, CareerLifecycleMapper.mapSavedStatusToStage("Başvuruldu"))
+        assertEquals(CareerLifecycleStage.SONUC, CareerLifecycleMapper.mapSavedStatusToStage("Teklif alındı"))
+        assertEquals(CareerLifecycleStage.SONUC, CareerLifecycleMapper.mapSavedStatusToStage("Yerleşti / atandı"))
+        assertEquals(CareerLifecycleStage.GECMIS, CareerLifecycleMapper.mapSavedStatusToStage("Geçmiş"))
+        assertEquals(CareerLifecycleStage.GECMIS, CareerLifecycleMapper.mapSavedStatusToStage("Olumsuz"))
+        assertEquals(CareerLifecycleStage.GECMIS, CareerLifecycleMapper.mapSavedStatusToStage("Vazgeçildi"))
     }
 
     // 6. Harita ile İş Arama (OSM): İl/ilçe kümeleme ve güvenli HTML üretimi
@@ -416,5 +421,7 @@ class CareerModuleFeaturesTest {
         assertTrue(html.contains("OpenStreetMap contributors"))
         assertTrue(html.contains("AriesMapBridge.selectLocation"))
         assertTrue(html.contains("Battalgazi"))
+        assertTrue(html.contains("Harita karoları çevrimdışı"))
+        assertTrue(html.contains("tileFailedCount"))
     }
 }

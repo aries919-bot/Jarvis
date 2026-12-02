@@ -18,6 +18,8 @@ import java.util.Locale
 class BistChartView(context: Context) : View(context) {
     private var points: List<FinanceChartPoint> = emptyList()
     private var selectedIndex: Int = -1
+    var unitSuffix: String = " ₺"
+    var showTimeInAxis: Boolean = false
     var onPointSelected: ((FinanceChartPoint?) -> Unit)? = null
 
     private val linePath = Path()
@@ -45,13 +47,21 @@ class BistChartView(context: Context) : View(context) {
 
     private val priceFmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale("tr", "TR")))
     private val dateFmt = SimpleDateFormat("dd MMM", Locale("tr", "TR"))
+    private val timeDateFmt = SimpleDateFormat("dd MMM HH:mm", Locale("tr", "TR"))
+    private val yearDateFmt = SimpleDateFormat("dd.MM.yy", Locale("tr", "TR"))
 
     private var cachedMin = 0.0
     private var cachedMax = 1.0
     private var lastGradientHeight = 0f
     private var lastIsPositive = true
 
-    fun setSeries(data: List<FinanceChartPoint>) {
+    fun setSeries(
+        data: List<FinanceChartPoint>,
+        unitSuffix: String = this.unitSuffix,
+        showTimeInAxis: Boolean = this.showTimeInAxis
+    ) {
+        this.unitSuffix = unitSuffix
+        this.showTimeInAxis = showTimeInAxis
         points = data.filter { it.close.isFinite() && it.close > 0.0 }
         selectedIndex = -1
         lastGradientHeight = 0f
@@ -181,12 +191,18 @@ class BistChartView(context: Context) : View(context) {
         canvas.drawPath(linePath, linePaint)
 
         // Min / max & date axis labels
+        val spanSec = points.last().timestampSeconds - points.first().timestampSeconds
+        val axisFmt = when {
+            showTimeInAxis -> timeDateFmt
+            spanSec > 150L * 86_400L -> yearDateFmt
+            else -> dateFmt
+        }
         labelPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(priceFmt.format(cachedMax) + " ₺", padL, padT - dp(4).toFloat(), labelPaint)
-        canvas.drawText(dateFmt.format(Date(points.first().timestampSeconds * 1000L)), padL, h - dp(6).toFloat(), labelPaint)
+        canvas.drawText(priceFmt.format(cachedMax) + unitSuffix, padL, padT - dp(4).toFloat(), labelPaint)
+        canvas.drawText(axisFmt.format(Date(points.first().timestampSeconds * 1000L)), padL, h - dp(6).toFloat(), labelPaint)
         labelPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(priceFmt.format(cachedMin) + " ₺", padL + chartW, padT + chartH - dp(4).toFloat(), labelPaint)
-        canvas.drawText(dateFmt.format(Date(points.last().timestampSeconds * 1000L)), padL + chartW, h - dp(6).toFloat(), labelPaint)
+        canvas.drawText(priceFmt.format(cachedMin) + unitSuffix, padL + chartW, padT + chartH - dp(4).toFloat(), labelPaint)
+        canvas.drawText(axisFmt.format(Date(points.last().timestampSeconds * 1000L)), padL + chartW, h - dp(6).toFloat(), labelPaint)
 
         // Interactive crosshair
         if (selectedIndex in 0 until count) {

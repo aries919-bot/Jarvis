@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -55,10 +56,10 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.cem.jarvis.Net
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 
 private data class AriesSiteResult(
     val title: String,
@@ -109,19 +110,18 @@ private data class AriesTitleInfo(
     val source: String = "tmdb"
 )
 
-// Arama ekranı: ortak koyu tema (Theme.kt)
-private val AriesBg = Ap.Bg
-private val AriesCard = Ap.Card2
-private val AriesChip = Ap.Raised
-private val AriesText = Ap.Text
-private val AriesBody = Ap.Text
-private val AriesMuted = Ap.Muted
+// Arama ekranı ve izleme sayfası: merkezi ThemeManager (Ap) üzerinden anlık güncellenir
+private val AriesBg: Color get() = Ap.Bg
+private val AriesCard: Color get() = Ap.Card2
+private val AriesChip: Color get() = Ap.Raised
+private val AriesText: Color get() = Ap.Text
+private val AriesBody: Color get() = Ap.Text
+private val AriesMuted: Color get() = Ap.Muted
 
-// İzleme sayfası: koyu tema
-private val AriesWatchBg = Ap.Bg
-private val AriesWatchCard = Ap.Card
-private val AriesWatchChip = Ap.Card2
-private val AriesWatchSel = Ap.AccentSel
+private val AriesWatchBg: Color get() = Ap.Bg
+private val AriesWatchCard: Color get() = Ap.Card
+private val AriesWatchChip: Color get() = Ap.Card2
+private val AriesWatchSel: Color get() = Ap.AccentSel
 
 // TMDB anahtarı projede zaten varsa otomatik bulunur (BuildConfig).
 // Bulunamazsa buraya yapıştır (v3 anahtarı veya v4 token olabilir).
@@ -217,7 +217,7 @@ fun MediaSourceBrowser(
         val activity = hostContext.findAriesActivity()
         val window = activity?.window
         if (fullscreenView != null && window != null) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -225,7 +225,7 @@ fun MediaSourceBrowser(
         }
         onDispose {
             if (window != null) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 WindowCompat.getInsetsController(window, window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
             }
@@ -391,25 +391,19 @@ fun MediaSourceBrowser(
             }
 
             val page = siteView?.url?.takeIf { it.startsWith("http", true) } ?: selectedSite.url
-            val headers = linkedMapOf<String, String>()
-            candidate.headers.forEach { (name, value) ->
-                if (isAriesForwardableHeader(name) && value.isNotBlank()) headers[name] = value
-            }
-            headers.putIfAbsent("Referer", page)
-            headers.putIfAbsent(
-                "User-Agent",
-                siteView?.settings?.userAgentString
-                    ?: "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+            val cookieManager = CookieManager.getInstance()
+            val mergedCookies = listOfNotNull(
+                cookieManager.getCookie(candidate.url)?.takeIf { it.isNotBlank() },
+                cookieManager.getCookie(page)?.takeIf { it.isNotBlank() }
+            ).distinct().joinToString("; ")
+            val defaultUa = siteView?.settings?.userAgentString
+                ?: "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+            val headers = StreamResolver.normalizeMediaRequestHeaders(
+                captured = candidate.headers.filterKeys { isAriesForwardableHeader(it) },
+                pageUrl = page,
+                userAgent = defaultUa,
+                cookies = mergedCookies.ifBlank { null }
             )
-            val origin = runCatching {
-                val uri = Uri.parse(page)
-                "${uri.scheme}://${uri.authority}"
-            }.getOrNull()
-            if (!origin.isNullOrBlank()) headers.putIfAbsent("Origin", origin)
-            if (!headers.containsKey("Cookie")) {
-                val cookie = CookieManager.getInstance().getCookie(candidate.url)
-                if (!cookie.isNullOrBlank()) headers["Cookie"] = cookie
-            }
 
             playbackCandidateUrl = candidate.url
             autoPlayedMediaUrl = candidate.url
@@ -418,7 +412,7 @@ fun MediaSourceBrowser(
                 "document.querySelectorAll('video,audio').forEach(function(v){try{v.pause();}catch(e){}});",
                 null
             )
-            val playableItem = info?.toCatalogItem(activeQuery, currentWatch.isMovie)
+            val playableItem = info?.toCatalogItem(currentWatch.isMovie)
                 ?: createWebQueryItem(activeQuery, currentWatch.isMovie)
 
             onPlayMedia(
@@ -496,7 +490,6 @@ fun MediaSourceBrowser(
                 searching = searching,
                 currentUrl = activeSite?.url,
                 scanExhausted = sourceScanExhausted,
-                playerError = playerError,
                 similar = similar,
                 trailerUrl = info?.trailerUrl,
                 trailerPlaying = trailerPlaying,
@@ -599,7 +592,7 @@ fun MediaSourceBrowser(
                 }
             )
         } else {
-            Column(Modifier.fillMaxSize().background(AriesBg)) {
+            Column(Modifier.fillMaxSize().background(AriesBg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -607,19 +600,19 @@ fun MediaSourceBrowser(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "‹",
-                        color = AriesText,
-                        fontSize = 32.sp,
+                    Box(
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clickable {
                                 if (activeSite != null) {
                                     siteView?.stopLoading()
                                     activeSite = null
                                 } else onBack()
-                            }
-                            .padding(end = 14.dp)
-                    )
+                            },
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text("‹", color = AriesText, fontSize = 32.sp, modifier = Modifier.padding(end = 14.dp))
+                    }
                     if (activeSite == null) {
                         BasicTextField(
                             value = searchText,
@@ -635,12 +628,12 @@ fun MediaSourceBrowser(
                             keyboardActions = KeyboardActions(onSearch = { startSearch(searchText) }),
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            "Ara",
-                            color = AriesText,
-                            fontSize = 16.sp,
-                            modifier = Modifier.clickable { startSearch(searchText) }.padding(8.dp)
-                        )
+                        Box(
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clickable { startSearch(searchText) }.padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Ara", color = AriesText, fontSize = 16.sp)
+                        }
                     } else {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -659,11 +652,12 @@ fun MediaSourceBrowser(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            "Yenile",
-                            color = AriesText,
-                            modifier = Modifier.clickable { siteView?.reload() }.padding(6.dp)
-                        )
+                        Box(
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clickable { siteView?.reload() }.padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Yenile", color = AriesText)
+                        }
                     }
                 }
 
@@ -746,6 +740,14 @@ fun MediaSourceBrowser(
         }
 
         // Arama sonuçlarını toplayan görünmez WebView
+        DisposableEffect(Unit) {
+            onDispose {
+                searchView?.stopLoading()
+                searchView?.removeJavascriptInterface("AriesSearchBridge")
+                searchView?.destroy()
+                searchView = null
+            }
+        }
         Box(Modifier.size(1.dp)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -853,7 +855,6 @@ private fun AriesWatchScreen(
     searching: Boolean,
     currentUrl: String?,
     scanExhausted: Boolean,
-    playerError: String?,
     similar: List<AriesSimilar>,
     trailerUrl: String?,
     trailerPlaying: Boolean,
@@ -868,21 +869,21 @@ private fun AriesWatchScreen(
         "${watch.title} ${watch.season}.Sezon (${watch.episode})"
     } else watch.title
 
-    Column(Modifier.fillMaxSize().background(AriesWatchBg)) {
+    Column(Modifier.fillMaxSize().background(AriesWatchBg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .defaultMinSize(minHeight = 64.dp)
                 .background(Ap.Card)
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "×",
-                color = AriesText,
-                fontSize = 34.sp,
-                modifier = Modifier.clickable { onBack() }.padding(end = 22.dp)
-            )
+            Box(
+                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).clickable { onBack() },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text("×", color = AriesText, fontSize = 34.sp, modifier = Modifier.padding(end = 18.dp))
+            }
             Text(
                 "Aries – Film ve Dizi",
                 color = AriesText,
@@ -950,10 +951,12 @@ private fun AriesWatchScreen(
                                 val selected = source.url == currentUrl
                                 Box(
                                     Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (selected) AriesWatchSel else AriesWatchChip)
                                         .clickable { onSelectSource(source) }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(hostOfAries(source.url), color = AriesText, fontSize = 14.sp)
                                 }
@@ -1236,10 +1239,21 @@ private fun AriesSourceRow(name: String) {
 private fun AriesPoster(url: String?, modifier: Modifier) {
     var bmp by remember(url) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(url) {
-        if (url != null) {
+        if (url != null && url.startsWith("https://")) {
             bmp = withContext(Dispatchers.IO) {
                 runCatching {
-                    URL(url).openStream().use { BitmapFactory.decodeStream(it) }
+                    val conn = Net.openSafeHttpsConnection(url, 6000, 8000)
+                    try {
+                        if (conn.responseCode !in 200..299) {
+                            runCatching { conn.errorStream?.close() }
+                            null
+                        } else {
+                            val bytes = conn.inputStream.use { Net.readLimitedBytes(it, 2 * 1024 * 1024) }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
                 }.getOrNull()
             }
         }
@@ -1257,13 +1271,15 @@ private fun AriesPoster(url: String?, modifier: Modifier) {
 }
 
 private fun ariesTmdbKey(): String {
-    if (ARIES_TMDB_KEY_FALLBACK.isNotBlank()) return ARIES_TMDB_KEY_FALLBACK
+    if (ARIES_TMDB_KEY_FALLBACK.isNotBlank() && ARIES_TMDB_KEY_FALLBACK != "your_tmdb_token_here") {
+        return ARIES_TMDB_KEY_FALLBACK
+    }
     val fields = listOf("TMDB_API_KEY", "TMDB_KEY", "TMDB_TOKEN", "TMDB_READ_TOKEN", "TMDB_ACCESS_TOKEN")
     for (field in fields) {
         val value = runCatching {
             Class.forName("com.cem.jarvis.BuildConfig").getField(field).get(null) as? String
-        }.getOrNull()
-        if (!value.isNullOrBlank()) return value.trim()
+        }.getOrNull()?.trim()
+        if (!value.isNullOrBlank() && value != "your_tmdb_token_here") return value
     }
     return ""
 }
@@ -1272,14 +1288,16 @@ private fun ariesTmdbGet(path: String, extra: String, key: String): String? {
     val bearer = key.length > 40
     val full = "https://api.themoviedb.org/3/$path?language=tr-TR$extra" +
         if (bearer) "" else "&api_key=$key"
-    val conn = URL(full).openConnection() as HttpURLConnection
+    val headers = buildMap {
+        put("accept", "application/json")
+        if (bearer) put("Authorization", "Bearer $key")
+    }
+    val conn = runCatching { Net.openSafeHttpsConnection(full, 8000, 8000, headers) }.getOrNull() ?: return null
     return try {
-        conn.connectTimeout = 8000
-        conn.readTimeout = 8000
-        conn.setRequestProperty("accept", "application/json")
-        if (bearer) conn.setRequestProperty("Authorization", "Bearer $key")
-        if (conn.responseCode != 200) null
-        else conn.inputStream.bufferedReader().use { it.readText() }
+        if (conn.responseCode != 200) {
+            runCatching { conn.errorStream?.close() }
+            null
+        } else conn.inputStream.use { Net.readLimitedText(it) }
     } finally {
         conn.disconnect()
     }
@@ -1373,7 +1391,7 @@ private fun fetchAriesTitleInfo(rawQuery: String, key: String): AriesTitleInfo? 
     )
 }
 
-private fun AriesTitleInfo.toCatalogItem(query: String, requestedMovie: Boolean): Item {
+private fun AriesTitleInfo.toCatalogItem(requestedMovie: Boolean): Item {
     val isMovie = !isTv || requestedMovie
     val fallbackDate = year.takeIf { it.length == 4 }?.plus("-01-01")
     return Item(
@@ -1411,13 +1429,23 @@ private fun createWebQueryItem(query: String, requestedMovie: Boolean): Item {
     )
 }
 
+private fun fetchAriesTvMazeText(url: String): String {
+    val conn = Net.openSafeHttpsConnection(url, 8000, 8000)
+    return try {
+        if (conn.responseCode !in 200..299) {
+            runCatching { conn.errorStream?.close() }
+            throw java.io.IOException("TVMaze HTTP ${conn.responseCode}")
+        }
+        conn.inputStream.use { Net.readLimitedText(it) }
+    } finally {
+        conn.disconnect()
+    }
+}
+
 private fun fetchAriesTvMazeTitleInfo(rawQuery: String): AriesTitleInfo? {
     val cleaned = rawQuery.replace(Regex("(?i)(\\s+(izle|dizi|film|full|hd))+$"), "").trim().ifBlank { rawQuery.trim() }
     val searchUrl = "https://api.tvmaze.com/search/shows?q=" + URLEncoder.encode(cleaned, "UTF-8")
-    val search = (URL(searchUrl).openConnection() as HttpURLConnection).run {
-        connectTimeout = 8000; readTimeout = 8000
-        try { inputStream.bufferedReader().use { it.readText() } } finally { disconnect() }
-    }
+    val search = fetchAriesTvMazeText(searchUrl)
     val arr = org.json.JSONArray(search)
     if (arr.length() == 0) return null
     val normalized = cleaned.replace(Regex("[^\\p{L}0-9]"), "").lowercase()
@@ -1432,16 +1460,10 @@ private fun fetchAriesTvMazeTitleInfo(rawQuery: String): AriesTitleInfo? {
     val id = show.optInt("id", -1)
     if (id <= 0) return null
     val detailUrl = "https://api.tvmaze.com/shows/$id"
-    val detailText = (URL(detailUrl).openConnection() as HttpURLConnection).run {
-        connectTimeout = 8000; readTimeout = 8000
-        try { inputStream.bufferedReader().use { it.readText() } } finally { disconnect() }
-    }
+    val detailText = fetchAriesTvMazeText(detailUrl)
     val d = JSONObject(detailText)
     val seasonUrl = "https://api.tvmaze.com/shows/$id/seasons"
-    val seasonText = (URL(seasonUrl).openConnection() as HttpURLConnection).run {
-        connectTimeout = 8000; readTimeout = 8000
-        try { inputStream.bufferedReader().use { it.readText() } } finally { disconnect() }
-    }
+    val seasonText = fetchAriesTvMazeText(seasonUrl)
     val seasonArr = org.json.JSONArray(seasonText)
     val seasons = ArrayList<AriesSeason>()
     var totalEpisodes = 0
@@ -1509,6 +1531,11 @@ private fun createAriesSearchWebView(
             }
         }
         webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val scheme = request?.url?.scheme?.lowercase(Locale.ROOT) ?: return false
+                return scheme != "http" && scheme != "https"
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 onLoading(true)
                 if (!url.isNullOrBlank()) onUrl(url)
@@ -1540,6 +1567,12 @@ private fun createAriesSearchWebView(
                     })();
                 """.trimIndent()
                 view.evaluateJavascript(js, null)
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                mainHandler.post { onSearchFinished() }
+                view?.destroy()
+                return true
             }
         }
     }
@@ -1576,14 +1609,24 @@ private val ARIES_MEDIA_SNIFFER_SCRIPT = """
       }
 
       function score(url, mime) {
-        var u = String(url || '').toLowerCase();
         var m = String(mime || '').toLowerCase();
-        if (u.indexOf('.m3u8') >= 0 || m.indexOf('mpegurl') >= 0) return 100;
-        if (u.indexOf('.mpd') >= 0 || m.indexOf('dash+xml') >= 0) return 95;
-        if (u.indexOf('.mp4') >= 0 || u.indexOf('.m4v') >= 0 || m.indexOf('video/mp4') >= 0) return 85;
-        if (u.indexOf('.webm') >= 0 || m.indexOf('video/webm') >= 0) return 80;
-        if (u.indexOf('.mkv') >= 0 || m.indexOf('matroska') >= 0) return 70;
-        if (u.indexOf('.mov') >= 0 || m.indexOf('video/quicktime') >= 0) return 75;
+        var path = '';
+        var query = '';
+        try {
+          var parsed = new URL(String(url || ''), location.href);
+          path = (parsed.pathname || '').toLowerCase();
+          query = (parsed.search || '').toLowerCase();
+        } catch (e) {
+          return 0;
+        }
+        if (/\.(?:jpg|jpeg|png|gif|webp|svg|ico|css|js|html|htm|woff2?|ttf)$/.test(path)) return 0;
+        if (m.indexOf('text/html') >= 0 || m.indexOf('application/json') >= 0 || m.indexOf('image/') >= 0) return 0;
+        if (path.endsWith('.m3u8') || path.indexOf('.m3u8/') >= 0 || m.indexOf('mpegurl') >= 0 || /(?:\?|&)(?:format|type|mime|ext)=m3u8(?:&|$)/.test(query)) return 100;
+        if (path.endsWith('.mpd') || path.indexOf('.mpd/') >= 0 || m.indexOf('dash+xml') >= 0 || /(?:\?|&)(?:format|type|mime|ext)=mpd(?:&|$)/.test(query)) return 95;
+        if (path.endsWith('.mp4') || path.endsWith('.m4v') || m.indexOf('video/mp4') >= 0) return 85;
+        if (path.endsWith('.webm') || m.indexOf('video/webm') >= 0) return 80;
+        if (path.endsWith('.mov') || m.indexOf('video/quicktime') >= 0) return 75;
+        if (path.endsWith('.mkv') || m.indexOf('matroska') >= 0) return 70;
         return 0;
       }
 
@@ -1807,9 +1850,11 @@ private fun createAriesSiteWebView(
             @JavascriptInterface
             fun found(rawUrl: String, contentType: String?, rawHeaders: String?) {
                 val candidate = rawUrl.trim()
-                val mime = contentType?.substringBefore(";")?.trim()?.lowercase()
+                if (!candidate.startsWith("http://") && !candidate.startsWith("https://")) return
+                val mime = contentType?.substringBefore(";")?.trim()?.lowercase(Locale.ROOT)
+                val boundedHeaders = rawHeaders.orEmpty().take(8192)
                 val requestHeaders = runCatching {
-                    val json = JSONObject(rawHeaders.orEmpty())
+                    val json = JSONObject(boundedHeaders)
                     buildMap {
                         val keys = json.keys()
                         while (keys.hasNext()) {
@@ -1886,8 +1931,13 @@ private fun createAriesSiteWebView(
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val scheme = request?.url?.scheme ?: return false
+                val scheme = request?.url?.scheme?.lowercase(Locale.ROOT) ?: return false
                 return scheme != "http" && scheme != "https"
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                view?.destroy()
+                return true
             }
         }
     }
@@ -1971,59 +2021,13 @@ private fun isAriesForwardableHeader(name: String): Boolean {
     ) || (key.startsWith("x-") && key.length <= 64)
 }
 
-private fun isAriesMediaMime(mime: String?): Boolean =
-    !mime.isNullOrBlank() && (
-        mime.contains("mpegurl") || mime.contains("vnd.apple.mpegurl") ||
-            mime.contains("dash+xml") || mime.contains("video/mp4") ||
-            mime.contains("video/webm") || mime.contains("video/quicktime") || mime.contains("matroska")
-    )
+private fun isAriesMediaMime(mime: String?): Boolean = StreamResolver.isSupportedMediaMime(mime)
 
-private fun inferAriesMimeType(url: String, responseType: String? = null): String? {
-    val mime = responseType?.lowercase().orEmpty()
-    return when {
-        mime.contains("mpegurl") || mime.contains("vnd.apple.mpegurl") -> "application/x-mpegURL"
-        mime.contains("dash+xml") -> "application/dash+xml"
-        mime.contains("video/mp4") -> "video/mp4"
-        mime.contains("video/webm") -> "video/webm"
-        mime.contains("video/quicktime") -> "video/quicktime"
-        mime.contains("matroska") -> "video/x-matroska"
-        else -> {
-            val path = runCatching { Uri.parse(url).path.orEmpty().lowercase() }.getOrDefault("")
-            when {
-                path.endsWith(".m3u8") -> "application/x-mpegURL"
-                path.endsWith(".mpd") -> "application/dash+xml"
-                path.endsWith(".mp4") || path.endsWith(".m4v") -> "video/mp4"
-                path.endsWith(".webm") -> "video/webm"
-                path.endsWith(".mov") -> "video/quicktime"
-                path.endsWith(".mkv") -> "video/x-matroska"
-                else -> null
-            }
-        }
-    }
-}
+private fun inferAriesMimeType(url: String, responseType: String? = null): String? =
+    StreamResolver.resolveStreamMimeType(url, responseType)
 
-private fun ariesMediaCandidateScore(url: String, mime: String?): Int {
-    val path = runCatching { Uri.parse(url).path.orEmpty().lowercase() }.getOrDefault("")
-    val type = mime.orEmpty().lowercase()
-    return when {
-        path.endsWith("master.m3u8") -> 110
-        path.endsWith(".m3u8") || type.contains("mpegurl") -> 100
-        path.endsWith(".mpd") || type.contains("dash+xml") -> 95
-        path.endsWith(".mp4") || path.endsWith(".m4v") || type.contains("video/mp4") -> 85
-        path.endsWith(".webm") || type.contains("video/webm") -> 80
-        path.endsWith(".mov") || type.contains("video/quicktime") -> 75
-        path.endsWith(".mkv") -> 70
-        else -> 0
-    }
-}
+private fun ariesMediaCandidateScore(url: String, mime: String?): Int =
+    StreamResolver.scoreCandidate(url, mime)
 
-private fun isSupportedMediaUrl(url: String): Boolean {
-    if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return false
-    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-    val path = uri.path.orEmpty().lowercase()
-    if (listOf(".m3u8", ".mp4", ".mpd", ".webm", ".m4v", ".mov", ".mkv").any { path.endsWith(it) }) return true
-    val format = listOf("format", "type", "mime", "ext", "output").mapNotNull { uri.getQueryParameter(it) }
-        .joinToString(" ").lowercase()
-    return listOf("m3u8", "mpd", "mpegurl", "dash+xml", "video/mp4", "video/webm", "video/quicktime", "matroska")
-        .any { format.contains(it) }
-}
+private fun isSupportedMediaUrl(url: String): Boolean =
+    StreamResolver.isPlayableCandidateUrl(url)

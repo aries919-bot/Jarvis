@@ -61,6 +61,7 @@ class CareerActivity : Activity() {
     private lateinit var topActionSpin: ProgressBar
     private lateinit var pullRefreshLayout: PullToRefreshLayout
     private lateinit var monitorStatus: TextView
+    private var healthSummaryLabel: TextView? = null
     private lateinit var cadreGuideStatus: TextView
     private lateinit var pageScroll: ScrollView
     private lateinit var pageContent: LinearLayout
@@ -98,6 +99,9 @@ class CareerActivity : Activity() {
     private var kpssResult: KpssFetchResult? = null
     private var isLoadingKpss = false
     private var searchUpdatedAtMs: Long = 0L
+    private var selectedCalendarDayOffset: Int = 0
+    private var selectedEducationFilter: Int = 0
+    private var selectedTargetMode: CareerTargetMode = CareerTargetMode.PROFILE
     private var lastAppliedThemeSig = ""
     private val themeListener: () -> Unit = {
         if (!isFinishing && !isDestroyed) {
@@ -116,6 +120,7 @@ class CareerActivity : Activity() {
         super.onCreate(savedInstanceState)
         ThemeManager.init(this)
         ThemeManager.syncSystemBars(window)
+        selectedTargetMode = CareerDashboardEngine.loadTargetMode(prefs)
         ensureAutomaticTrackingDefault()
         ensureHiddenFilterViews()
         ThemeManager.addListener(themeListener)
@@ -206,6 +211,7 @@ class CareerActivity : Activity() {
         // KPSS-2026/2 tercih hatırlatmaları günlük ilan taramasından bağımsızdır.
         CareerMonitorScheduler.schedulePreferenceReminders(this)
         CareerMonitorScheduler.scheduleIfEnabled(this)
+        pageContent.post { maybeShowFirstLaunchProfileWizard() }
     }
 
     private fun ensureHiddenFilterViews() {
@@ -1139,6 +1145,34 @@ class CareerActivity : Activity() {
         searchBarRow.addView(search, LinearLayout.LayoutParams(-2, dp(48)))
         pageContent.addView(searchBarRow, params(-1, -2, 0, 2, 0, 8))
 
+        // B5: Hedef seçici (Profilime göre / KPSS / EKPSS / Akademik) + Profil sihirbazı
+        val targetScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        }
+        val targetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        CareerTargetMode.entries.forEach { mode ->
+            val selected = mode == selectedTargetMode
+            targetRow.addView(chipButton(mode.label, selected) {
+                if (selectedTargetMode != mode) {
+                    selectedTargetMode = mode
+                    CareerDashboardEngine.saveTargetMode(prefs, mode)
+                    searchPage = 0
+                    renderPage(CareerTabMapper.TAB_LISTINGS, animateTransition = false)
+                }
+            }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
+        }
+        val wizardBadge = if (prefs.getString(CareerDashboardEngine.PREF_PROFILE_EDUCATION, "").isNullOrBlank()) {
+            "Profili kur"
+        } else {
+            "Profilim"
+        }
+        targetRow.addView(chipButton(wizardBadge, false) {
+            showProfileWizardSheet()
+        }, LinearLayout.LayoutParams(-2, dp(48)))
+        targetScroll.addView(targetRow)
+        pageContent.addView(targetScroll, params(-1, dp(52), 0, 0, 0, 6))
+
         val quickToolsScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = android.view.View.OVER_SCROLL_NEVER
@@ -1160,6 +1194,92 @@ class CareerActivity : Activity() {
         }, LinearLayout.LayoutParams(-2, dp(48)))
         quickToolsScroll.addView(quickToolsRow)
         pageContent.addView(quickToolsScroll, params(-1, dp(52), 0, 0, 0, 8))
+
+        val richListings = CareerDashboardEngine.collectRichListings(prefs, searchHits)
+        val dayBuckets = CareerDashboardEngine.buildDayBuckets(richListings, dayCount = 7)
+        val urgentSummary = CareerDashboardEngine.buildUrgentSummary(richListings)
+
+        // B1: 4 Hızlı Eylem Düğmesi (Son Günler rozetli, Kaydedilenler, Sınavlar, Tercih)
+        val savedTotalCount = savedJobs().length()
+        val urgentBadgeCount = urgentSummary.closingSevenDaysCount
+        val quickGrid = Ui.row(this).apply { setPadding(0, 0, 0, dp(2)) }
+        fun addQuickActionCard(
+            title: String,
+            iconName: String,
+            badgeCount: Int,
+            badgeTone: Int,
+            testTagName: String,
+            marginEndDp: Int,
+            onClick: () -> Unit
+        ) {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumHeight = dp(64)
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                background = Ui.pressable(this@CareerActivity, Ui.cardBg(this@CareerActivity, 16), 16)
+                isClickable = true
+                isFocusable = true
+                contentDescription = if (badgeCount > 0) "$title ($badgeCount)" else title
+                setOnClickListener {
+                    ThemeManager.performHaptic(this)
+                    onClick()
+                }
+            }
+            val iconRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            iconRow.addView(
+                Ui.icon(this, iconName, 18, Pal.ACCENT_TEXT),
+                LinearLayout.LayoutParams(dp(18), dp(18))
+            )
+            if (badgeCount > 0) {
+                val badge = TextView(this).apply {
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString()
+                    textSize = tokens.scaledSp(10f)
+                    setTextColor(onAccent)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(5), dp(1), dp(5), dp(1))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                        cornerRadius = dp(10).toFloat()
+                        setColor(badgeTone)
+                    }
+                }
+                iconRow.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+            }
+            cell.addView(iconRow)
+            cell.addView(label(title, 11f, true, primaryText).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dp(4), 0, 0)
+            })
+            quickGrid.addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (marginEndDp > 0) rightMargin = dp(marginEndDp)
+            })
+        }
+        addQuickActionCard("Son Günler", "reminder", urgentBadgeCount, dangerColor, "quick_son_gunler", 6) {
+            showSonGunlerSheet(richListings, urgentSummary)
+        }
+        addQuickActionCard("Kaydedilenler", "bookmark", savedTotalCount, accentColor, "quick_kaydedilenler", 6) {
+            renderPage(CareerTabMapper.TAB_APPLICATIONS)
+        }
+        addQuickActionCard("Sınavlar", "star", 0, accentBlue, "quick_sinavlar", 6) {
+            openOsymCalendar()
+        }
+        addQuickActionCard("Tercih", "career_tracking", 0, successColor, "quick_tercih", 0) {
+            showCadreRadar()
+        }
+        pageContent.addView(quickGrid, params(-1, -2, 0, 0, 0, 10))
+
+        // B1: Günlere göre ilanlar 7 günlük şerit + alt zaman çizelgesi
+        buildSevenDayStripCard(dayBuckets)
+
+        // B2: Bugünün özeti + 2 Canvas mini grafik (Yeni ilanlar 7 gün + Son başvurular 14 gün)
+        buildTodaySummaryAndCharts(richListings, urgentSummary)
 
         // Yatay kaydırılabilir kompakt KPSS-2026/2 & Kadro Radarı şeridi
         val hasP94Guide = !prefs.getString(CareerCadreRadar.P94_GUIDE_PREF_KEY, "").isNullOrBlank()
@@ -1189,7 +1309,7 @@ class CareerActivity : Activity() {
             rightMargin = dp(6)
         })
         radarActions.addView(button("ÖSYM takvimi") {
-            safeOpenUrl(CareerCadreRadar.OFFICIAL_CALENDAR_URL, "ÖSYM sayfası açılamadı.")
+            openOsymCalendar()
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         radarBody.addView(radarActions)
         radarRow.addView(radarCard, LinearLayout.LayoutParams(cardWidth, -2).apply { rightMargin = dp(10) })
@@ -1216,6 +1336,801 @@ class CareerActivity : Activity() {
         ) {
             searchJobs(silent = true)
         }
+    }
+
+    private fun maybeShowFirstLaunchProfileWizard() {
+        if (isFinishing || isDestroyed) return
+        if (prefs.getBoolean(CareerDashboardEngine.PREF_WIZARD_DONE, false)) return
+        showProfileWizardSheet()
+    }
+
+    private fun showProfileWizardSheet() {
+        val eduOptions = listOf(
+            "ortaogretim" to "Ortaöğretim / Lise",
+            "onlisans" to "Ön Lisans",
+            "lisans" to "Lisans",
+            "yuksek_lisans" to "Yüksek Lisans"
+        )
+        var chosenMode = selectedTargetMode
+        var chosenEdu = prefs.getString(CareerDashboardEngine.PREF_PROFILE_EDUCATION, "").orEmpty()
+            .ifBlank { if (prefs.getBoolean("career_associate_graduated", false)) "onlisans" else "ortaogretim" }
+        val savedDept = prefs.getString(CareerDashboardEngine.PREF_PROFILE_DEPARTMENT, "").orEmpty()
+        val savedScore = prefs.getString(CareerDashboardEngine.PREF_PROFILE_KPSS_SCORE, "").orEmpty()
+
+        UiEffects.showBottomSheet(this, "Kariyer Profil Sihirbazı") { body, dlg ->
+            body.addView(label(
+                "Hedefini, öğrenim düzeyini ve varsa KPSS puanını belirle; ilan akışı ve uygunluk motoru hemen uyarlansın.",
+                12f, false, muted
+            ))
+
+            body.addView(label("HEDEF SEÇİMİ", 10f, true, accentTextColor), params(-1, -2, 0, 8, 0, 4))
+            val modeWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            fun renderModeChips() {
+                modeWrap.removeAllViews()
+                CareerTargetMode.entries.chunked(2).forEach { pair ->
+                    val r = Ui.row(this).apply { setPadding(0, dp(2), 0, dp(2)) }
+                    pair.forEachIndexed { idx, mode ->
+                        r.addView(chipButton(mode.label, mode == chosenMode) {
+                            chosenMode = mode
+                            renderModeChips()
+                        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                            if (idx == 0 && pair.size > 1) rightMargin = dp(6)
+                        })
+                    }
+                    modeWrap.addView(r)
+                }
+            }
+            renderModeChips()
+            body.addView(modeWrap)
+
+            body.addView(label("ÖĞRENİM DÜZEYİ", 10f, true, accentTextColor), params(-1, -2, 0, 10, 0, 4))
+            val eduWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            fun renderEduChips() {
+                eduWrap.removeAllViews()
+                eduOptions.chunked(2).forEach { pair ->
+                    val r = Ui.row(this).apply { setPadding(0, dp(2), 0, dp(2)) }
+                    pair.forEachIndexed { idx, (id, lbl) ->
+                        r.addView(chipButton(lbl, id == chosenEdu) {
+                            chosenEdu = id
+                            renderEduChips()
+                        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                            if (idx == 0 && pair.size > 1) rightMargin = dp(6)
+                        })
+                    }
+                    eduWrap.addView(r)
+                }
+            }
+            renderEduChips()
+            body.addView(eduWrap)
+
+            body.addView(label("BÖLÜM / ALAN (İSTEĞE BAĞLI)", 10f, true, accentTextColor), params(-1, -2, 0, 10, 0, 2))
+            val deptField = field(savedDept, "Örn. Elektrik, Bilgisayar, Hemşirelik, Büro", false)
+            body.addView(deptField, params(-1, -2, 0, 0, 0, 8))
+
+            body.addView(label("KPSS PUANI (İSTEĞE BAĞLI)", 10f, true, accentTextColor), params(-1, -2, 0, 4, 0, 2))
+            val scoreField = field(savedScore, "Örn. 74.5 (40 - 100)", false).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            }
+            body.addView(scoreField, params(-1, -2, 0, 0, 0, 12))
+
+            body.addView(primaryButton("Profili kaydet ve ilanları uyarla") {
+                val updatedCv = CareerDashboardEngine.saveProfileWizard(
+                    prefs = prefs,
+                    educationId = chosenEdu,
+                    department = deptField.text.toString(),
+                    kpssScoreText = scoreField.text.toString(),
+                    targetMode = chosenMode
+                )
+                selectedTargetMode = chosenMode
+                if (::cv.isInitialized) {
+                    cv.setText(updatedCv)
+                }
+                dlg.dismiss()
+                searchPage = 0
+                toast("Profil kaydedildi · ${chosenMode.label}")
+                renderPage(currentPage, animateTransition = false)
+            }, params(-1, dp(48), 0, 2, 0, 6))
+
+            body.addView(button("Şimdi geç") {
+                prefs.edit().putBoolean(CareerDashboardEngine.PREF_WIZARD_DONE, true).apply()
+                dlg.dismiss()
+            }, params(-1, dp(48), 0, 0, 0, 0))
+        }.apply {
+            setOnCancelListener {
+                prefs.edit().putBoolean(CareerDashboardEngine.PREF_WIZARD_DONE, true).apply()
+            }
+        }
+    }
+
+    private fun openOsymCalendar() {
+        showOsymCalendarSheet()
+    }
+
+    private fun showOsymCalendarSheet() {
+        UiEffects.showBottomSheet(this, "ÖSYM Sınav Takvimi") { body, dlg ->
+            val headerRow = Ui.row(this).apply { setPadding(0, 0, 0, dp(6)) }
+            val statusTxt = label("ÖSYM sınav ve duyuru verileri hazırlanıyor…", 11f, true, accentTextColor)
+            headerRow.addView(statusTxt, LinearLayout.LayoutParams(0, -2, 1f))
+            lateinit var refreshBtn: Button
+            val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+            var selectedFilter = 0 // 0 = Tümü, 1 = Sınav Takvimi, 2 = Hatırlatıcılı
+
+            fun renderCalendar(res: KpssFetchResult?) {
+                listBox.removeAllViews()
+                if (res == null) {
+                    statusTxt.text = "ÖSYM Sınav Takvimi yükleniyor…"
+                    statusTxt.setTextColor(accentTextColor)
+                    listBox.addView(CareerUiComponents.skeletonList(this, 3))
+                    return
+                }
+                val tone = when {
+                    res.osymOk -> successColor
+                    res.osymTlsBlocked -> warningColor
+                    res.items.isNotEmpty() -> accentBlue
+                    else -> dangerColor
+                }
+                val updatedClock = ConditionalHttpCache.formatUpdatedClock(res.fetchedAtMs)
+                statusTxt.text = "${res.osymStatusText} · $updatedClock"
+                statusTxt.setTextColor(tone)
+
+                if (res.osymTlsBlocked) {
+                    listBox.addView(button("Resmî ÖSYM sayfasını tarayıcıda aç") {
+                        safeOpenUrl(CareerCadreRadar.OFFICIAL_CALENDAR_URL, "ÖSYM sayfası açılamadı.")
+                    }, params(-1, dp(48), 0, 2, 0, 8))
+                }
+
+                val watchMap = KpssWatchlistStore.read(prefs).associateBy { it.id }
+                val prioritized = res.items.sortedWith(
+                    compareByDescending<KpssAnnouncement> { it.category == "Sınav Takvimi" }
+                        .thenByDescending { it.isOfficialOsym }
+                        .thenByDescending { it.publishedAtMs ?: Long.MIN_VALUE }
+                )
+
+                listBox.addView(
+                    CareerUiComponents.segmentedControl(
+                        this,
+                        listOf(
+                            "Tümü (${prioritized.size})",
+                            "Takvim (${prioritized.count { it.category == "Sınav Takvimi" }})",
+                            "Zilli (${watchMap.values.count { it.hasReminder }})"
+                        ),
+                        selectedFilter
+                    ) { idx ->
+                        selectedFilter = idx
+                        renderCalendar(res)
+                    },
+                    params(-1, -2, 0, 0, 0, 8)
+                )
+
+                val visible = when (selectedFilter) {
+                    1 -> prioritized.filter { it.category == "Sınav Takvimi" }
+                    2 -> prioritized.filter { watchMap[it.id]?.hasReminder == true }
+                    else -> prioritized
+                }
+
+                if (visible.isEmpty()) {
+                    listBox.addView(
+                        CareerUiComponents.stateCard(
+                            this,
+                            "star",
+                            "Kayıt bulunamadı",
+                            if (selectedFilter == 2) "Henüz zili açılmış bir ÖSYM sınavı yok. Gelecek tarihli sınavların yanındaki zil simgesine dokun."
+                            else "ÖSYM sınav takvimi kaydı alınamadı. Yenile düğmesini veya resmî sayfayı kullanabilirsin.",
+                            muted,
+                            primaryLabel = "Resmî ÖSYM takvimini aç",
+                            onPrimary = {
+                                safeOpenUrl(CareerCadreRadar.OFFICIAL_CALENDAR_URL, "ÖSYM sayfası açılamadı.")
+                            }
+                        ),
+                        params(-1, -2, 0, 4, 0, 6)
+                    )
+                    return
+                }
+
+                val nowMs = System.currentTimeMillis()
+                visible.take(35).forEach { ann ->
+                    val watchItem = watchMap[ann.id]
+                    val hasReminder = watchItem?.hasReminder == true
+                    val canRemind = ann.publishedAtMs != null && ann.publishedAtMs > nowMs
+                    val stripTone = when {
+                        hasReminder -> accentColor
+                        ann.category == "Sınav Takvimi" -> accentBlue
+                        ann.isOfficialOsym -> successColor
+                        else -> muted
+                    }
+                    val (outer, card) = CareerUiComponents.accentStripCard(this, stripTone, 14)
+                    val topRow = Ui.row(this)
+                    val metaCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    val pillRow = Ui.row(this)
+                    pillRow.addView(
+                        CareerUiComponents.statusPill(
+                            this,
+                            ann.category,
+                            stripTone,
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(stripTone, if (tokens.isLight) 24 else 38),
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(stripTone, 110)
+                        ),
+                        LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+                    )
+                    pillRow.addView(label(ann.source, 10f, false, muted), LinearLayout.LayoutParams(0, -2, 1f))
+                    metaCol.addView(pillRow)
+                    metaCol.addView(label(ann.title, 13f, true, primaryText).apply {
+                        maxLines = 3
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, dp(4), 0, dp(2))
+                    })
+                    metaCol.addView(label(
+                        ann.publishedLabel,
+                        11f,
+                        ann.publishedAtMs != null,
+                        if (ann.publishedAtMs != null) accentTextColor else warningColor
+                    ))
+                    topRow.addView(metaCol, LinearLayout.LayoutParams(0, -2, 1f))
+
+                    val bellColor = when {
+                        hasReminder -> Pal.ACCENT_TEXT
+                        canRemind -> Pal.TEXT
+                        else -> Pal.MUTED
+                    }
+                    val bellBtn = Ui.iconBtn(
+                        this,
+                        "bell",
+                        if (hasReminder) "Sınav hatırlatmasını kapat" else "Sınav hatırlatması kur",
+                        48,
+                        20,
+                        bellColor,
+                        if (hasReminder) Pal.ACCENT_SOFT else Pal.CARD2,
+                        Pal.LINE
+                    ) {
+                        val currentNow = System.currentTimeMillis()
+                        if (ann.publishedAtMs == null || ann.publishedAtMs <= currentNow) {
+                            toast("Geçerli ve gelecekte bir sınav tarihi bulunmadan hatırlatıcı açılamaz.")
+                            return@iconBtn
+                        }
+                        if (KpssWatchlistStore.read(prefs).none { it.id == ann.id }) {
+                            KpssWatchlistStore.addOrUpdate(
+                                prefs,
+                                KpssWatchItem(
+                                    id = ann.id,
+                                    title = ann.title,
+                                    url = ann.url,
+                                    eventAtMs = ann.publishedAtMs,
+                                    hasReminder = false
+                                )
+                            )
+                        }
+                        val toggled = KpssWatchlistStore.toggleReminder(prefs, ann.id, currentNow, this)
+                        if (toggled) {
+                            CareerMonitorScheduler.schedulePreferenceReminders(this)
+                            val updatedActive = KpssWatchlistStore.read(prefs).firstOrNull { it.id == ann.id }?.hasReminder == true
+                            toast(if (updatedActive) "Sınav hatırlatıcısı açıldı." else "Sınav hatırlatıcısı kapatıldı.")
+                            renderCalendar(res)
+                        } else {
+                            toast("Hatırlatıcı yalnızca gelecekteki tarihli sınavlar için açılabilir.")
+                        }
+                    }
+                    topRow.addView(bellBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(6) })
+                    card.addView(topRow)
+
+                    val actionsRow = Ui.row(this).apply { setPadding(0, dp(4), 0, 0) }
+                    actionsRow.addView(button("Resmî duyuruyu aç") {
+                        safeOpenUrl(ann.url, "ÖSYM bağlantısı açılamadı.")
+                    }, LinearLayout.LayoutParams(-1, dp(48)))
+                    card.addView(actionsRow)
+                    listBox.addView(outer, params(-1, -2, 0, 4, 0, 6))
+                }
+            }
+
+            fun loadLive(forceRefresh: Boolean) {
+                refreshBtn.isEnabled = false
+                refreshBtn.text = "Yükleniyor…"
+                ioExecutor.execute {
+                    val fetched = KpssEngine.fetchOsymLive(applicationContext, forceNewsRefresh = forceRefresh)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        kpssResult = fetched
+                        refreshBtn.isEnabled = true
+                        refreshBtn.text = "Yenile"
+                        renderCalendar(fetched)
+                    }
+                }
+            }
+
+            refreshBtn = button("Yenile") { loadLive(forceRefresh = true) }
+            headerRow.addView(refreshBtn, LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
+            body.addView(headerRow)
+            body.addView(button("Resmî ÖSYM sayfasını tarayıcıda aç") {
+                dlg.dismiss()
+                safeOpenUrl(CareerCadreRadar.OFFICIAL_CALENDAR_URL, "ÖSYM sayfası açılamadı.")
+            }, params(-1, dp(48), 0, 0, 0, 8))
+            body.addView(listBox)
+
+            val initial = kpssResult ?: KpssEngine.readCached(this)?.also { kpssResult = it }
+            renderCalendar(initial)
+            if (initial == null || KpssEngine.isCacheStaleForAutoRefresh(this)) {
+                loadLive(forceRefresh = false)
+            }
+        }
+    }
+
+    private fun openRichListingDetail(rich: CareerRichListing) {
+        val hit = rich.hit
+        val categoryLabel = CareerCategoryMapper.mapToUiCategory(hit.title, hit.snippet, hit.url)
+        val cvSnapshot = if (::cv.isInitialized) cv.text.toString() else prefs.getString("career_cv", "").orEmpty()
+        val eligibility = CareerEligibility.assess(
+            hit.title,
+            hit.snippet,
+            hit.url,
+            prefs.getBoolean("career_associate_graduated", false)
+        )
+        val roleText = if (::role.isInitialized) role.text.toString() else prefs.getString("career_role", "").orEmpty()
+        val placeText = if (::place.isInitialized) place.text.toString() else prefs.getString("career_place", "").orEmpty()
+        val matchScore = CareerEligibility.profileMatchScore(hit.title, hit.snippet, roleText, placeText, eligibility)
+        val matchReason = CareerEligibility.profileMatchReason(hit.title, hit.snippet, roleText, placeText, eligibility)
+        val classification = CareerContentClassifier.classify(hit.title, hit.snippet, hit.url)
+        showHitDetailSheet(
+            hit = hit,
+            categoryLabel = categoryLabel,
+            eligibility = eligibility,
+            matchScore = matchScore,
+            matchReason = matchReason,
+            facts = rich.facts,
+            classification = classification,
+            listingStatus = null,
+            storedDeadline = rich.deadlineDateText,
+            onSaved = {
+                if (currentPage == CareerTabMapper.TAB_LISTINGS) {
+                    renderPage(CareerTabMapper.TAB_LISTINGS, animateTransition = false)
+                }
+            }
+        )
+    }
+
+    private fun makeCalendarDot(color: Int): android.view.View = android.view.View(this).apply {
+        background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(color)
+        }
+    }
+
+    private fun buildSevenDayStripCard(buckets: List<CareerDayBucket>) {
+        if (buckets.isEmpty()) return
+        selectedCalendarDayOffset = selectedCalendarDayOffset.coerceIn(0, buckets.lastIndex)
+        val card = panel()
+        val headRow = Ui.row(this)
+        headRow.addView(label("Günlere göre ilanlar", 15f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
+        val legend = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun addLegendDot(dotColor: Int, caption: String) {
+            legend.addView(makeCalendarDot(dotColor), LinearLayout.LayoutParams(dp(6), dp(6)).apply { rightMargin = dp(3) })
+            legend.addView(label(caption, 9f, false, muted).apply {
+                setPadding(0, 0, dp(6), 0)
+            })
+        }
+        addLegendDot(dangerColor, "Son")
+        addLegendDot(warningColor, "Başl.")
+        addLegendDot(successColor, "Yay.")
+        headRow.addView(legend)
+        card.addView(headRow, params(-1, -2, 0, 0, 0, 8))
+
+        val stripRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val timelineBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+
+        fun renderTimelineForOffset(offset: Int) {
+            selectedCalendarDayOffset = offset.coerceIn(0, buckets.lastIndex)
+            for (i in 0 until stripRow.childCount) {
+                val child = stripRow.getChildAt(i)
+                val sel = i == selectedCalendarDayOffset
+                child.background = Ui.pressable(
+                    this,
+                    rounded(if (sel) tokens.accentSoft else surfaceRaised, if (sel) accentColor else borderColor),
+                    14
+                )
+            }
+            timelineBox.removeAllViews()
+            val bucket = buckets[selectedCalendarDayOffset]
+            timelineBox.addView(label(
+                "${bucket.fullDateLabel} · ${bucket.totalCount} hareket",
+                12f,
+                true,
+                accentTextColor
+            ))
+            if (bucket.events.isEmpty()) {
+                timelineBox.addView(label(
+                    "Bu gün için tespit edilmiş başvuru/yayın hareketi yok.",
+                    11f,
+                    false,
+                    muted
+                ))
+            } else {
+                bucket.events.take(3).forEach { ev ->
+                    val tagColor = when (ev.kind) {
+                        CareerDayEventKind.DEADLINE -> dangerColor
+                        CareerDayEventKind.START -> warningColor
+                        CareerDayEventKind.PUBLISH -> successColor
+                    }
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = dp(48)
+                        setPadding(dp(10), dp(7), dp(10), dp(7))
+                        background = Ui.pressable(this@CareerActivity, rounded(surfaceRaised, borderColor), 12)
+                        isClickable = true
+                        isFocusable = true
+                        contentDescription = "${ev.kind.label}: ${ev.listing.cleanTitle}"
+                        setOnClickListener {
+                            ThemeManager.performHaptic(this)
+                            openRichListingDetail(ev.listing)
+                        }
+                    }
+                    row.addView(
+                        CareerUiComponents.statusPill(
+                            this,
+                            ev.kind.label,
+                            tagColor,
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, if (tokens.isLight) 24 else 38),
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, 110)
+                        ),
+                        LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+                    )
+                    val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    textCol.addView(label(ev.listing.institution, 12f, true, primaryText).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, 0, 0, dp(1))
+                    })
+                    textCol.addView(label(ev.listing.cleanTitle, 11f, false, muted).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, 0, 0, 0)
+                    })
+                    row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f))
+                    ev.listing.quotaText?.takeIf { it.isNotBlank() }?.let { q ->
+                        row.addView(label(q, 12f, true, accentTextColor).apply {
+                            setPadding(dp(6), 0, 0, 0)
+                        })
+                    }
+                    timelineBox.addView(row, params(-1, -2, 0, 5, 0, 0))
+                }
+                if (bucket.events.size > 3) {
+                    val moreCount = bucket.events.size - 3
+                    timelineBox.addView(button("$moreCount ilan daha") {
+                        showDayEventsSheet(bucket)
+                    }, params(-1, dp(48), 0, 6, 0, 0))
+                }
+            }
+        }
+
+        buckets.forEachIndexed { idx, bucket ->
+            val sel = idx == selectedCalendarDayOffset
+            val dayCell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumHeight = dp(64)
+                setPadding(dp(4), dp(7), dp(4), dp(7))
+                background = Ui.pressable(
+                    this@CareerActivity,
+                    rounded(if (sel) tokens.accentSoft else surfaceRaised, if (sel) accentColor else borderColor),
+                    14
+                )
+                isClickable = true
+                isFocusable = true
+                contentDescription = "${bucket.fullDateLabel}, ${bucket.totalCount} ilan"
+                setOnClickListener {
+                    ThemeManager.performHaptic(this)
+                    renderTimelineForOffset(idx)
+                }
+            }
+            dayCell.addView(label(bucket.shortDayLabel, 10f, true, muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(2))
+            })
+            dayCell.addView(label(bucket.dayNumberLabel, 14f, true, primaryText).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(4))
+            })
+            val dotRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                minimumHeight = dp(8)
+            }
+            if (bucket.hasDeadlineDot) {
+                dotRow.addView(makeCalendarDot(dangerColor), LinearLayout.LayoutParams(dp(6), dp(6)).apply { setMargins(dp(1), 0, dp(1), 0) })
+            }
+            if (bucket.hasStartDot) {
+                dotRow.addView(makeCalendarDot(warningColor), LinearLayout.LayoutParams(dp(6), dp(6)).apply { setMargins(dp(1), 0, dp(1), 0) })
+            }
+            if (bucket.hasPublishDot) {
+                dotRow.addView(makeCalendarDot(successColor), LinearLayout.LayoutParams(dp(6), dp(6)).apply { setMargins(dp(1), 0, dp(1), 0) })
+            }
+            dayCell.addView(dotRow)
+            stripRow.addView(dayCell, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (idx < buckets.lastIndex) rightMargin = dp(4)
+            })
+        }
+        card.addView(stripRow)
+        card.addView(timelineBox)
+        renderTimelineForOffset(selectedCalendarDayOffset)
+        pageContent.addView(card, params(-1, -2, 0, 0, 0, 12))
+    }
+
+    private fun showDayEventsSheet(bucket: CareerDayBucket) {
+        UiEffects.showBottomSheet(this, "${bucket.fullDateLabel} · İlanlar") { body, dlg ->
+            if (bucket.events.isEmpty()) {
+                body.addView(label("Bu güne ait ilan hareketi bulunamadı.", 12f, false, muted))
+                return@showBottomSheet
+            }
+            bucket.events.forEach { ev ->
+                val tagColor = when (ev.kind) {
+                    CareerDayEventKind.DEADLINE -> dangerColor
+                    CareerDayEventKind.START -> warningColor
+                    CareerDayEventKind.PUBLISH -> successColor
+                }
+                val (outer, card) = CareerUiComponents.accentStripCard(this, tagColor, 14)
+                card.addView(
+                    CareerUiComponents.statusPill(
+                        this,
+                        ev.kind.label,
+                        tagColor,
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, if (tokens.isLight) 24 else 38),
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, 110)
+                    ),
+                    LinearLayout.LayoutParams(-2, -2)
+                )
+                card.addView(label(ev.listing.institution, 12f, true, accentTextColor).apply {
+                    setPadding(0, dp(4), 0, 0)
+                })
+                card.addView(label(ev.listing.cleanTitle, 14f, true, primaryText))
+                ev.listing.quotaText?.takeIf { it.isNotBlank() }?.let {
+                    card.addView(label("Kontenjan: $it", 11f, false, muted))
+                }
+                outer.isClickable = true
+                outer.setOnClickListener {
+                    ThemeManager.performHaptic(outer)
+                    dlg.dismiss()
+                    openRichListingDetail(ev.listing)
+                }
+                body.addView(outer, params(-1, -2, 0, 4, 0, 6))
+            }
+        }
+    }
+
+    private fun showSonGunlerSheet(listings: List<CareerRichListing>, summary: CareerUrgentSummary) {
+        UiEffects.showBottomSheet(this, "Son Günler · Acil Başvurular") { body, dlg ->
+            val countersRow = Ui.row(this)
+            countersRow.addView(
+                statCard("BUGÜN BİTEN", summary.todayCount.toString(), "Son 24 saat"),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) }
+            )
+            countersRow.addView(
+                statCard("YARIN BİTEN", summary.tomorrowCount.toString(), "Yarın kapanır"),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+            )
+            countersRow.addView(
+                statCard("3 GÜN İÇİNDE", summary.threeDayCount.toString(), "Acil takip"),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) }
+            )
+            body.addView(countersRow, params(-1, -2, 0, 0, 0, 10))
+
+            var selectedDayFilterMs: Long? = null
+            val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+            fun renderUrgentList() {
+                listBox.removeAllViews()
+                for (i in 0 until strip.childCount) {
+                    val v = strip.getChildAt(i)
+                    val tagMs = v.tag as? Long
+                    val sel = tagMs == selectedDayFilterMs
+                    v.background = Ui.pressable(
+                        this,
+                        rounded(if (sel) tokens.accentSoft else surfaceRaised, if (sel) accentColor else borderColor),
+                        12
+                    )
+                }
+                val filtered = if (selectedDayFilterMs == null) {
+                    summary.urgentListings
+                } else {
+                    summary.urgentListings.filter { it.deadlineDayMs == selectedDayFilterMs }
+                }
+                if (filtered.isEmpty()) {
+                    listBox.addView(
+                        CareerUiComponents.stateCard(
+                            this,
+                            "reminder",
+                            "Bu günde kapanan ilan yok",
+                            "Yaklaşan son başvuru tarihi tespit edilen ilan bulunmuyor. İstersen tüm kaynakları yeniden tara.",
+                            muted
+                        ),
+                        params(-1, -2, 0, 6, 0, 6)
+                    )
+                    return
+                }
+                listBox.addView(label("ACİL · SON FIRSAT (${filtered.size})", 11f, true, dangerColor))
+                filtered.forEach { item ->
+                    val rem = item.deadlineSummary.remainingDays
+                    val urgencyLabel = when {
+                        rem == 0L -> "Bugün son gün"
+                        rem == 1L -> "Yarın son gün"
+                        rem != null && rem > 1L -> "Son $rem gün"
+                        else -> item.deadlineDateText ?: "Tarih ilanda"
+                    }
+                    val urgencyTone = if (rem != null && rem <= 1L) dangerColor else warningColor
+                    val (outer, card) = CareerUiComponents.accentStripCard(this, urgencyTone, 14)
+                    val topRow = Ui.row(this)
+                    val mono = label(CareerDashboardEngine.institutionMonogram(item.institution), 11f, true, accentTextColor).apply {
+                        gravity = Gravity.CENTER
+                        background = rounded(tokens.accentSoft, borderColor)
+                    }
+                    topRow.addView(mono, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(8) })
+                    val midCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    midCol.addView(label(item.institution, 12f, true, primaryText).apply { maxLines = 1 })
+                    midCol.addView(label(item.cleanTitle, 13f, true, primaryText).apply {
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    topRow.addView(midCol, LinearLayout.LayoutParams(0, -2, 1f))
+                    item.quotaText?.takeIf { it.isNotBlank() }?.let { q ->
+                        topRow.addView(label(q, 14f, true, accentTextColor).apply {
+                            setPadding(dp(8), 0, 0, 0)
+                        })
+                    }
+                    card.addView(topRow)
+                    val metaLine = Ui.row(this).apply { setPadding(0, dp(6), 0, 0) }
+                    metaLine.addView(
+                        CareerUiComponents.statusPill(
+                            this,
+                            urgencyLabel,
+                            urgencyTone,
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(urgencyTone, if (tokens.isLight) 24 else 38),
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(urgencyTone, 110)
+                        ),
+                        LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+                    )
+                    val locAndDate = listOfNotNull(item.workLocation, item.deadlineDateText).joinToString(" · ")
+                    if (locAndDate.isNotBlank()) {
+                        metaLine.addView(label(locAndDate, 11f, false, muted), LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                    card.addView(metaLine)
+                    outer.isClickable = true
+                    outer.setOnClickListener {
+                        ThemeManager.performHaptic(outer)
+                        dlg.dismiss()
+                        openRichListingDetail(item)
+                    }
+                    listBox.addView(outer, params(-1, -2, 0, 4, 0, 6))
+                }
+            }
+
+            // 6 günlük takvim şeridi
+            body.addView(label("6 GÜNLÜK TAKVİM", 10f, true, muted))
+            val allChip = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                tag = null
+                minimumHeight = dp(56)
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                isClickable = true
+                contentDescription = "Tüm acil günler"
+                setOnClickListener {
+                    ThemeManager.performHaptic(this)
+                    selectedDayFilterMs = null
+                    renderUrgentList()
+                }
+                addView(label("Tümü", 10f, true, accentTextColor).apply { gravity = Gravity.CENTER })
+                addView(label(summary.urgentListings.size.toString(), 13f, true, primaryText).apply { gravity = Gravity.CENTER })
+            }
+            strip.addView(allChip, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+
+            summary.urgentDayBuckets.take(6).forEachIndexed { idx, bucket ->
+                val dayChip = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    tag = bucket.dayStartMs
+                    minimumHeight = dp(56)
+                    setPadding(dp(4), dp(6), dp(4), dp(6))
+                    isClickable = true
+                    contentDescription = "${bucket.fullDateLabel}, ${bucket.totalCount} son gün"
+                    setOnClickListener {
+                        ThemeManager.performHaptic(this)
+                        selectedDayFilterMs = bucket.dayStartMs
+                        renderUrgentList()
+                    }
+                    addView(label(bucket.shortDayLabel, 10f, true, muted).apply { gravity = Gravity.CENTER })
+                    addView(label(bucket.dayNumberLabel, 13f, true, primaryText).apply { gravity = Gravity.CENTER })
+                    if (bucket.totalCount > 0) {
+                        addView(makeCalendarDot(dangerColor), LinearLayout.LayoutParams(dp(5), dp(5)).apply { topMargin = dp(2) })
+                    }
+                }
+                strip.addView(dayChip, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (idx < 5) rightMargin = dp(4)
+                })
+            }
+            body.addView(strip, params(-1, -2, 0, 4, 0, 10))
+            body.addView(listBox)
+            renderUrgentList()
+        }
+    }
+
+    private fun buildTodaySummaryAndCharts(
+        listings: List<CareerRichListing>,
+        urgentSummary: CareerUrgentSummary
+    ) {
+        val overview = CareerDashboardEngine.buildTodayOverview(prefs, listings, urgentSummary)
+        val summaryCard = panel()
+        val headRow = Ui.row(this)
+        headRow.addView(label("Bugünün özeti", 15f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
+        val lastScan = prefs.getLong("career_monitor_last_scan", 0L)
+        val syncText = "${overview.readItemsTotal}/${overview.totalCandidates} ilan okundu" +
+            if (lastScan > 0L) " · ${ConditionalHttpCache.formatUpdatedClock(lastScan)}" else ""
+        headRow.addView(label(syncText, 10f, true, accentTextColor))
+        summaryCard.addView(headRow, params(-1, -2, 0, 0, 0, 8))
+
+        val metricsRow = Ui.row(this)
+        fun metricBox(title: String, value: String, subtitle: String, tone: Int, marginEndDp: Int) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                background = rounded(surfaceRaised, borderColor)
+            }
+            box.addView(label(title, 10f, true, muted).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            box.addView(label(value, 18f, true, tone).apply {
+                setPadding(0, dp(2), 0, dp(1))
+            })
+            box.addView(label(subtitle, 10f, false, muted).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            metricsRow.addView(box, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (marginEndDp > 0) rightMargin = dp(marginEndDp)
+            })
+        }
+        metricBox("Yayında", overview.activeCount.toString(), "Aktif ilan", accentTextColor, 6)
+        metricBox(
+            "7 günde kapanıyor",
+            overview.closing7DaysCount.toString(),
+            "Yaklaşan son gün",
+            if (overview.closing7DaysCount > 0) dangerColor else muted,
+            6
+        )
+        metricBox("Yeni ilan", overview.newTodayCount.toString(), "${overview.okSources}/${overview.totalSources} kaynak", successColor, 0)
+        summaryCard.addView(metricsRow)
+        pageContent.addView(summaryCard, params(-1, -2, 0, 0, 0, 10))
+
+        // İki mini Canvas grafik
+        val chartsRow = Ui.row(this)
+        val newChartCard = panel().apply { setPadding(dp(12), dp(11), dp(12), dp(10)) }
+        newChartCard.addView(label("Yeni ilanlar", 12f, true, primaryText))
+        newChartCard.addView(label("Son 7 gün", 10f, false, muted))
+        val barChart = CareerWeeklyBarChartView(this).apply {
+            contentDescription = "Son 7 gün yeni ilan çubuk grafiği"
+            setData(overview.new7DaysSeries)
+        }
+        newChartCard.addView(barChart, params(-1, dp(96), 0, 6, 0, 0))
+        chartsRow.addView(newChartCard, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+
+        val deadlineChartCard = panel().apply { setPadding(dp(12), dp(11), dp(12), dp(10)) }
+        deadlineChartCard.addView(label("Son başvurular", 12f, true, primaryText))
+        deadlineChartCard.addView(label("Önümüzdeki 14 gün", 10f, false, muted))
+        val lineChart = CareerDeadlineLineChartView(this).apply {
+            contentDescription = "Önümüzdeki 14 gün son başvuru çizgi grafiği"
+            setData(overview.deadline14DaysSeries)
+        }
+        deadlineChartCard.addView(lineChart, params(-1, dp(96), 0, 6, 0, 0))
+        chartsRow.addView(deadlineChartCard, LinearLayout.LayoutParams(0, -2, 1f))
+        pageContent.addView(chartsRow, params(-1, -2, 0, 0, 0, 12))
     }
 
     private fun showSearchFilterSheet() {
@@ -1468,7 +2383,7 @@ class CareerActivity : Activity() {
         statusCard.addView(topRow)
 
         val dailySwitch = Switch(this).apply {
-            text = "6 saatte bir otomatik tarama"
+            text = "2 saatte bir otomatik tarama (23:00–07:00 sessiz)"
             setTextColor(primaryText)
             textSize = tokens.scaledSp(14f)
             isChecked = prefs.getBoolean("career_monitor_enabled", false)
@@ -1485,7 +2400,7 @@ class CareerActivity : Activity() {
                     queueManualScan()
                     if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 74031)
-                    toast("6 saatlik otomatik takip açıldı; ilk tarama başlatıldı.")
+                    toast("2 saatlik otomatik takip açıldı; gece 23:00–07:00 sessiz özet modu etkin.")
                 } else {
                     CareerMonitorScheduler.cancel(this@CareerActivity)
                     toast("Otomatik takip durduruldu.")
@@ -1516,13 +2431,12 @@ class CareerActivity : Activity() {
         healthRow.addView(Ui.icon(this, "info", 18, Pal.ACCENT_TEXT), LinearLayout.LayoutParams(dp(18), dp(18)).apply {
             rightMargin = dp(8)
         })
-        healthRow.addView(
-            label(CareerSourceHealthStore.formatSummary(healthOk, healthTotal, lastScanTs), 12f, true, primaryText).apply {
-                setPadding(0, 0, 0, 0)
-                maxLines = 2
-            },
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
+        val healthTitle = label(CareerSourceHealthStore.formatSummary(healthOk, healthTotal, lastScanTs), 12f, true, primaryText).apply {
+            setPadding(0, 0, 0, 0)
+            maxLines = 2
+        }
+        healthSummaryLabel = healthTitle
+        healthRow.addView(healthTitle, LinearLayout.LayoutParams(0, -2, 1f))
         healthRow.addView(Ui.icon(this, "chevron_right", 18, Pal.MUTED), LinearLayout.LayoutParams(dp(18), dp(18)))
         statusCard.addView(healthRow, params(-1, -2, 0, 2, 0, 8))
 
@@ -1919,10 +2833,10 @@ class CareerActivity : Activity() {
             if (batch != null) {
                 if (batch.sourceHealth.isNotEmpty()) {
                     batch.sourceHealth.forEach { sh ->
-                        if (sh.ok) {
-                            AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", sh.name, 200, sh.itemCount, sh.statusText)
-                        } else {
-                            AppDiagnostics.recordError(applicationContext, "İş ve Kariyer", sh.name, null, sh.statusText)
+                        when {
+                            sh.disabled -> AppDiagnostics.recordDisabled(applicationContext, "İş ve Kariyer", sh.name, sh.statusText)
+                            sh.ok -> AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", sh.name, 200, sh.itemCount, sh.statusText)
+                            else -> AppDiagnostics.recordError(applicationContext, "İş ve Kariyer", sh.name, null, sh.statusText)
                         }
                     }
                 } else {
@@ -2079,6 +2993,22 @@ class CareerActivity : Activity() {
         parent.addView(horizontal, params(-1, dp(52), 0, 4, 0, 4))
     }
 
+    private fun addEducationFilterRow(parent: LinearLayout, selected: Int, onSelected: (Int) -> Unit) {
+        val horizontal = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        CareerEducationFilter.entries.forEachIndexed { index, edu ->
+            row.addView(chipButton(edu.label, selected == index) { onSelected(index) },
+                LinearLayout.LayoutParams(-2, dp(48)).apply {
+                    setMargins(dp(3), dp(2), dp(3), dp(2))
+                })
+        }
+        horizontal.addView(row)
+        parent.addView(horizontal, params(-1, dp(52), 0, 0, 0, 4))
+    }
+
     private fun renderSearchResults(failed: Boolean = false) {
         if (!::results.isInitialized) return
         results.removeAllViews()
@@ -2195,7 +3125,18 @@ class CareerActivity : Activity() {
             searchPage = 0
             renderSearchResults()
         }
-        val sectorHits = cityFilteredJobs.filter { matchesSectorFilter(it.title, it.snippet, it.url, searchSectorFilter) }
+        addEducationFilterRow(results, selectedEducationFilter) { selected ->
+            selectedEducationFilter = selected
+            searchPage = 0
+            renderSearchResults()
+        }
+        val eduFilter = CareerEducationFilter.entries.getOrElse(selectedEducationFilter) { CareerEducationFilter.ALL }
+        val cvSnapshot = if (::cv.isInitialized) cv.text.toString() else prefs.getString("career_cv", "").orEmpty()
+        val sectorHits = cityFilteredJobs.filter {
+            CareerDashboardEngine.matchesTargetMode(prefs, it, selectedTargetMode, cvSnapshot) &&
+                matchesSectorFilter(it.title, it.snippet, it.url, searchSectorFilter) &&
+                CareerDashboardEngine.matchesEducationFilter(prefs, it, eduFilter)
+        }
         results.addView(
             CareerUiComponents.segmentedControl(
                 this,
@@ -2209,7 +3150,7 @@ class CareerActivity : Activity() {
             params(-1, -2, 0, 2, 0, 6)
         )
         results.addView(label(
-            "${sectorFilterLabels[searchSectorFilter]} · $activeLocation · ${sectorHits.size} aktif aday ($futureDeadlineCount gelecek tarih · $expiredCount süresi dolan · $divertedCount Haber'e ayrıldı).",
+            "${selectedTargetMode.label} · ${sectorFilterLabels[searchSectorFilter]} · ${eduFilter.label} · $activeLocation · ${sectorHits.size} aktif aday ($futureDeadlineCount gelecek tarih · $expiredCount süresi dolan · $divertedCount Haber'e ayrıldı).",
             11f, false, muted
         ))
         if (expiredCount > 0) {
@@ -2232,21 +3173,38 @@ class CareerActivity : Activity() {
 
         if (visibleHits.isEmpty()) {
             val emptyMessage = when {
+                selectedTargetMode != CareerTargetMode.PROFILE ->
+                    "${selectedTargetMode.label} hedefi için mevcut kaynaklarda eşleşen aktif ilan bulunamadı."
                 cityFilteredJobs.isEmpty() && activeJobs.isNotEmpty() ->
                     "$activeLocation konumu için eşleşen aktif ilan bulunamadı. Konumu Türkiye yapabilir veya tüm aktif ilanlara bakabilirsin."
                 searchFilter == 1 ->
                     "Doğrudan kaynakta gelecekteki son başvuru tarihi bulunan aday yok. Tarihi ilanda olan tüm aktif adaylar için 'Tümü (Aktif)' sekmesini aç."
                 else -> "Bu kategoride gösterilecek aktif ilan adayı yok."
             }
+            val resetLabel = when {
+                selectedTargetMode != CareerTargetMode.PROFILE -> "Profilime göre moduna geç"
+                searchFilter == 1 && sectorHits.isNotEmpty() -> "Tümü (Aktif) sekmesini gör"
+                else -> null
+            }
+            val resetAction: (() -> Unit)? = when {
+                selectedTargetMode != CareerTargetMode.PROFILE -> ({
+                    selectedTargetMode = CareerTargetMode.PROFILE
+                    CareerDashboardEngine.saveTargetMode(prefs, CareerTargetMode.PROFILE)
+                    searchPage = 0
+                    renderPage(CareerTabMapper.TAB_LISTINGS, animateTransition = false)
+                })
+                searchFilter == 1 && sectorHits.isNotEmpty() -> ({
+                    searchFilter = 0
+                    searchPage = 0
+                    renderSearchResults()
+                })
+                else -> null
+            }
             results.addView(
                 CareerUiComponents.stateCard(
                     this, "career_listings", "Bu filtrede kayıt yok", emptyMessage, muted,
-                    primaryLabel = if (searchFilter == 1 && sectorHits.isNotEmpty()) "Tümü (Aktif) sekmesini gör" else null,
-                    onPrimary = if (searchFilter == 1 && sectorHits.isNotEmpty()) ({
-                        searchFilter = 0
-                        searchPage = 0
-                        renderSearchResults()
-                    }) else null
+                    primaryLabel = resetLabel,
+                    onPrimary = resetAction
                 ),
                 params(-1, -2, 0, 4, 0, 8)
             )
@@ -2260,15 +3218,21 @@ class CareerActivity : Activity() {
         ))
         if (searchDiagnostic.isNotBlank()) results.addView(label(searchDiagnostic, 10f, false, muted))
         val start = searchPage * pageSize
-        var previousGroup = ""
-        visibleHits.drop(start).take(pageSize).forEachIndexed { index, hit ->
-            val group = CareerSourceCatalog.recruitmentGroup(hit.title, hit.snippet, hit.url)
-            if (group != previousGroup) {
-                addRecruitmentGroupHeading(
-                    results, group,
-                    visibleHits.count { CareerSourceCatalog.recruitmentGroup(it.title, it.snippet, it.url) == group }
-                )
-                previousGroup = group
+        var previousDayGroup = ""
+        val pagedHits = visibleHits.drop(start).take(pageSize)
+        pagedHits.forEachIndexed { index, hit ->
+            val dayGroup = CareerDashboardEngine.dayGroupLabelForHit(prefs, hit)
+            if (dayGroup != previousDayGroup) {
+                val block = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(2), dp(7), dp(2), dp(3))
+                }
+                val grpCount = visibleHits.count { CareerDashboardEngine.dayGroupLabelForHit(prefs, it) == dayGroup }
+                block.addView(label(dayGroup.uppercase(Locale("tr", "TR")), 11f, true, accentBlue), LinearLayout.LayoutParams(0, -2, 1f))
+                block.addView(label("$grpCount ilan", 10f, true, muted))
+                results.addView(block, params(-1, -2, 0, 6, 0, 2))
+                previousDayGroup = dayGroup
             }
             val dupCount = searchDuplicateCounts[CareerSearchEngine.fingerprint(hit.title, hit.url)] ?: 1
             showHit(start + index + 1, hit, duplicateSourceCount = dupCount)
@@ -2319,6 +3283,10 @@ class CareerActivity : Activity() {
         storedVerification: String? = null,
         duplicateSourceCount: Int = 1
     ) {
+        val cleanedTitle = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
+        val cleanedSnippet = CareerTextCleaner.cleanSnippet(hit.snippet, cleanedTitle)
+        @Suppress("NAME_SHADOWING")
+        val hit = Net.Hit(cleanedTitle, hit.url, cleanedSnippet)
         val uiCategory = CareerCategoryMapper.mapToUiCategory(hit.title, hit.snippet, hit.url)
         val categoryLabel = storedCategory?.takeIf { it in CareerCategoryMapper.UI_CATEGORIES || it == CareerCategoryMapper.FALLBACK_CATEGORY }
             ?: uiCategory
@@ -2362,15 +3330,49 @@ class CareerActivity : Activity() {
         val (outerCard, card) = CareerUiComponents.accentStripCard(this, stripColor, Tok.R_CARD)
 
         var savedNow = isUrlSaved(hit.url)
+        val parsedMeta = CareerListingDetailStore.get(prefs, hit.url)
+        val displayInstitution = parsedMeta?.institution?.takeIf { it.isNotBlank() }
+            ?: when (structured) {
+                is CareerCardStructuredFields.PublicFields -> structured.institution
+                is CareerCardStructuredFields.PrivateFields -> structured.company
+            }.takeIf { it != "--" }
+            ?: CareerSourceCatalog.sourceName(hit.url).substringBefore(" – ").trim()
+        val displayQuota = parsedMeta?.quota?.takeIf { it.isNotBlank() }
+            ?: facts.quotaText?.takeIf { it.isNotBlank() }
+
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleRow.addView(label(index.toString().padStart(2, '0'), 11f, true, accentTextColor).apply {
+        titleRow.addView(label(CareerDashboardEngine.institutionMonogram(displayInstitution), 11f, true, accentTextColor).apply {
             gravity = Gravity.CENTER
             background = rounded(tokens.accentSoft, borderColor)
-        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { setMargins(0, 0, dp(8), 0) })
-        titleRow.addView(label(hit.title, 15f, true, primaryText).apply {
+        }, LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(0, 0, dp(8), 0) })
+        val titleStack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleStack.addView(label(displayInstitution, 11f, true, accentTextColor).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(1))
+        })
+        titleStack.addView(label(hit.title, 14f, true, primaryText).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+            setPadding(0, 0, 0, 0)
+        })
+        titleRow.addView(titleStack, LinearLayout.LayoutParams(0, -2, 1f))
+        if (!displayQuota.isNullOrBlank()) {
+            val quotaBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                setPadding(dp(8), 0, dp(2), 0)
+            }
+            quotaBox.addView(label(displayQuota.filter { it.isDigit() || it == '.' }.ifBlank { displayQuota }, 17f, true, accentTextColor).apply {
+                gravity = Gravity.END
+                setPadding(0, 0, 0, 0)
+            })
+            quotaBox.addView(label("kadro", 9f, false, muted).apply {
+                gravity = Gravity.END
+                setPadding(0, 0, 0, 0)
+            })
+            titleRow.addView(quotaBox, LinearLayout.LayoutParams(-2, -2))
+        }
         lateinit var bookmarkBtn: FrameLayout
         bookmarkBtn = Ui.iconBtn(
             this, "bookmark",
@@ -2520,46 +3522,288 @@ class CareerActivity : Activity() {
         storedDeadline: String?,
         onSaved: () -> Unit = {}
     ) {
+        val cleanedTitle = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
+        val cleanedSnippet = CareerTextCleaner.cleanSnippet(hit.snippet, cleanedTitle)
+        @Suppress("NAME_SHADOWING")
+        val hit = Net.Hit(cleanedTitle, hit.url, cleanedSnippet)
         val cvSnapshot = if (::cv.isInitialized) cv.text.toString() else prefs.getString("career_cv", "").orEmpty()
         val eligReport = CareerEligibility.evaluateDetailed(
             hit.title, hit.snippet, hit.url,
             CareerEligibility.profileFromCvAndPrefs(cvSnapshot, prefs)
         )
         val lifecycleStage = CareerLifecycleMapper.inferStageForListing(hit.title, hit.snippet, hit.url)
+        val meta = CareerListingDetailStore.get(prefs, hit.url)
+        val structured = CareerCardFieldExtractor.extract(hit.title, hit.snippet, hit.url)
+        val noticeText = CareerListingParser.noticeText(hit.title, hit.snippet)
+        val deadlineSummary = CareerDateRules.analyzeDeadline(
+            hit.title,
+            listOfNotNull(hit.snippet, meta?.deadlineDate?.let { "Son başvuru tarihi: $it" }).joinToString(" ")
+        )
+
+        val institutionText = meta?.institution?.takeIf { it.isNotBlank() }
+            ?: when (structured) {
+                is CareerCardStructuredFields.PublicFields -> structured.institution
+                is CareerCardStructuredFields.PrivateFields -> structured.company
+            }.takeIf { it != "--" }
+            ?: CareerSourceCatalog.sourceName(hit.url).substringBefore(" – ").trim()
+
+        val quotaText = meta?.quota?.takeIf { it.isNotBlank() }?.let { raw ->
+            val digits = raw.filter { it.isDigit() || it == '.' }
+            if (digits.isNotBlank() && !raw.contains("kişi", true)) "$digits kişi" else raw
+        } ?: facts.quotaText?.takeIf { it.isNotBlank() } ?: "Belirtilmemiş"
+
+        val recruitTypeText = meta?.recruitmentType?.takeIf { it.isNotBlank() }
+            ?: categoryLabel.takeIf { it.isNotBlank() }
+            ?: "Belirtilmemiş"
+
+        val educationText = meta?.education?.takeIf { it.isNotBlank() }
+            ?: eligReport.criteria.firstOrNull { it.label.contains("Öğrenim", true) || it.label.contains("Mezuniyet", true) }
+                ?.detail?.takeIf { it.isNotBlank() && !it.contains("tespit edilemedi", true) && !it.contains("belirtilmemiş", true) }
+            ?: "Belirtilmemiş"
+
+        fun formatSummaryDate(raw: String?): String {
+            val cleaned = raw?.trim().orEmpty()
+            if (cleaned.isBlank() || cleaned == "--") return "Belirtilmemiş"
+            val dayMs = CareerDashboardEngine.parseTurkishDateDayMillis(cleaned)
+            return if (dayMs != null) CareerDashboardEngine.formatDayWithWeekday(dayMs) else cleaned
+        }
+
+        val rawStart = meta?.startDate?.takeIf { it.isNotBlank() }
+            ?: CareerDashboardEngine.extractStartDateText(hit.title, hit.snippet)
+        val startText = formatSummaryDate(rawStart)
+
+        val rawDeadline = meta?.deadlineDate?.takeIf { it.isNotBlank() }
+            ?: CareerListingParser.deadlineDate(noticeText)?.takeIf { it.isNotBlank() }
+            ?: storedDeadline?.takeIf {
+                !it.startsWith("SÜRESİ", true) && !it.startsWith("ESKİ", true) && !it.startsWith("Tarih ilanda", true)
+            }
+        val deadlineText = formatSummaryDate(rawDeadline)
+
+        val appMethodText = meta?.applicationMethod?.takeIf { it.isNotBlank() }
+            ?: facts.applicationChannel.takeIf { it.isNotBlank() }
+            ?: "Belirtilmemiş"
+
+        val kpssText = meta?.kpssRequirement?.takeIf { it.isNotBlank() }
+            ?: facts.kpssScoreType?.takeIf { it.isNotBlank() }
+            ?: "Belirtilmemiş"
+
+        val workLocText = meta?.workLocation?.takeIf { it.isNotBlank() }
+            ?: CareerCityFilter.extractCityOrNull(hit.title, hit.snippet, hit.url)?.takeIf { it.isNotBlank() }
+            ?: "Belirtilmemiş"
+
+        val appLink = meta?.applicationLink?.takeIf { it.isNotBlank() && UrlSafety.isValidHttpsUrl(it) } ?: hit.url
+        val publishDateRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
+            ?: CareerListingParser.publicationDate(noticeText)
+        val publishSourceName = meta?.publishSource?.takeIf { it.isNotBlank() }
+            ?: CareerSourceCatalog.sourceName(hit.url)
+        val publishDisplay = buildString {
+            val formattedPub = formatSummaryDate(publishDateRaw)
+            if (formattedPub != "Belirtilmemiş") {
+                append(formattedPub)
+                append(" · ")
+            }
+            append(publishSourceName)
+        }
+
+        val statusSummaryText = when {
+            deadlineSummary.isExpired -> "Süresi doldu"
+            deadlineSummary.remainingDays == 0L -> "Bugün son gün"
+            deadlineSummary.remainingDays != null && deadlineSummary.remainingDays > 0L -> "Son ${deadlineSummary.remainingDays} gün"
+            else -> facts.applicationStatus.removePrefix("BAŞVURU DURUMU · ").ifBlank { "Resmî ilanda kontrol et" }
+        }
+        val statusSummaryColor = when {
+            deadlineSummary.isExpired -> dangerColor
+            deadlineSummary.remainingDays != null && deadlineSummary.remainingDays in 0L..3L -> warningColor
+            deadlineSummary.remainingDays != null && deadlineSummary.remainingDays > 3L -> successColor
+            else -> accentTextColor
+        }
 
         UiEffects.showBottomSheet(this, "İlan Ayrıntısı") { body, dlg ->
-            body.addView(label(hit.title, 16f, true, primaryText))
-            body.addView(label("${CareerSourceCatalog.sourceName(hit.url)} · ${facts.employerGroup}", 12f, true, accentBlue))
-            body.addView(label("${classification.label} · güven: ${classification.confidence}", 11f, true, successColor))
+            // Üst aksiyon çubuğu: geri, zil, paylaş, kaydet
+            var isSavedNow = isUrlSaved(hit.url)
+            val topActions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(8))
+            }
+            topActions.addView(
+                Ui.iconBtn(this, "back", "Geri dön", 48, 20, Pal.TEXT) { dlg.dismiss() },
+                LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(8) }
+            )
+            val headerTitleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            headerTitleCol.addView(label(institutionText, 12f, true, accentTextColor).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, 0, 0, dp(1))
+            })
+            headerTitleCol.addView(label(classification.label, 10f, true, muted).apply {
+                maxLines = 1
+                setPadding(0, 0, 0, 0)
+            })
+            topActions.addView(headerTitleCol, LinearLayout.LayoutParams(0, -2, 1f))
 
-            val infoBox = CareerUiComponents.glassPanel(this)
-            infoBox.addView(label("Duyuru türü: ${facts.noticeType}", 12f, true, primaryText))
-            infoBox.addView(label("Başvuru kanalı: ${facts.applicationChannel}", 12f, false, muted))
-            if (categoryLabel.isNotBlank()) infoBox.addView(label("Liste: $categoryLabel", 11f, true, accentBlue))
-            if (lifecycleStage != null) {
-                infoBox.addView(label("İlan yaşam döngüsü: ${lifecycleStage.label}", 11f, true, accentTextColor))
+            topActions.addView(
+                Ui.iconBtn(this, "bell", "Başvuru hatırlatması kur", 48, 20, Pal.ACCENT_TEXT) {
+                    if (!isUrlSaved(hit.url)) {
+                        saveJob(hit)
+                        isSavedNow = isUrlSaved(hit.url)
+                        onSaved()
+                    }
+                    chooseFollowUpReminder(hit.url, hit.title, lifecycleStage?.label ?: "Başvurulacak")
+                },
+                LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(4) }
+            )
+
+            val shareBtn = FrameLayout(this).apply {
+                background = Ui.pressable(this@CareerActivity, rounded(surfaceRaised, borderColor), 14)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "İlanı paylaş"
+                setOnClickListener {
+                    ThemeManager.performHaptic(this)
+                    shareListing(hit, institutionText, deadlineText, quotaText, appLink)
+                }
             }
-            if (!facts.salaryText.isNullOrBlank()) {
-                infoBox.addView(label("Açıklanan ücret/maaş: ${facts.salaryText}", 11f, true, successColor))
+            val shareIv = ImageView(this).apply {
+                setImageResource(android.R.drawable.ic_menu_share)
+                setColorFilter(primaryText, android.graphics.PorterDuff.Mode.SRC_IN)
+                scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            if (!facts.workTypeText.isNullOrBlank()) {
-                infoBox.addView(label("Çalışma biçimi: ${facts.workTypeText}", 11f, false, primaryText))
-            }
-            val stage = CareerRecruitmentTracker.detectStage(hit.title, hit.snippet)
-            if (stage != null) infoBox.addView(label("İşe alım aşaması: $stage", 11f, true, accentTextColor))
-            infoBox.addView(label(facts.applicationStatus, 11f, true, warningColor))
-            if (!storedDeadline.isNullOrBlank() &&
-                facts.explicitDeadline == null &&
-                !facts.applicationStatus.contains(storedDeadline, ignoreCase = true)
+            shareBtn.addView(shareIv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            topActions.addView(shareBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(4) })
+
+            lateinit var sheetBookmarkBtn: FrameLayout
+            sheetBookmarkBtn = Ui.iconBtn(
+                this, "bookmark",
+                if (isSavedNow) "Kayıtlı ilandan çıkar" else "İlanı kaydet",
+                48, 20,
+                if (isSavedNow) Pal.ACCENT_TEXT else Pal.MUTED
             ) {
-                infoBox.addView(label("Kayıtlı tarih notu: $storedDeadline", 11f, false, warningColor))
+                if (isUrlSaved(hit.url)) {
+                    removeSavedJob(hit.url)
+                } else {
+                    saveJob(hit)
+                }
+                isSavedNow = isUrlSaved(hit.url)
+                Ui.swapIcon(sheetBookmarkBtn, "bookmark", if (isSavedNow) Pal.ACCENT_TEXT else Pal.MUTED)
+                onSaved()
             }
-            if (!listingStatus.isNullOrBlank() && facts.applicationStatus.startsWith("BAŞVURU DURUMU")) {
-                infoBox.addView(label(listingStatus, 11f, false, muted))
-            }
-            body.addView(infoBox, params(-1, -2, 0, 6, 0, 8))
+            topActions.addView(sheetBookmarkBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(4) })
+            body.addView(topActions)
 
-            // 6 Kriterli Uygunluk Motoru Paneli
+            body.addView(label(hit.title, 16f, true, primaryText))
+            if (lifecycleStage != null) {
+                body.addView(label("Aşama: ${lifecycleStage.label} · ${facts.employerGroup}", 11f, true, accentBlue))
+            }
+
+            // 1. İLAN ÖZETİ TABLOSU
+            val summaryCard = CareerUiComponents.glassPanel(this)
+            val summaryHdr = Ui.row(this).apply { setPadding(0, 0, 0, dp(8)) }
+            summaryHdr.addView(Ui.icon(this, "star", 18, Pal.ACCENT_TEXT), LinearLayout.LayoutParams(dp(18), dp(18)).apply { rightMargin = dp(8) })
+            summaryHdr.addView(label("İlan özeti", 15f, true, primaryText))
+            summaryCard.addView(summaryHdr)
+
+            fun addSummaryRow(key: String, value: String, tone: Int = primaryText, isFirst: Boolean = false, linkTarget: String? = null) {
+                if (value.isBlank()) return
+                if (!isFirst) {
+                    val div = android.view.View(this).apply {
+                        setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(borderColor, 130))
+                    }
+                    summaryCard.addView(div, params(-1, dp(1), 0, 5, 0, 5))
+                }
+                val kvRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(3), 0, dp(3))
+                    if (linkTarget != null) {
+                        minimumHeight = dp(48)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            ThemeManager.performHaptic(this)
+                            safeOpenUrl(linkTarget, "Başvuru bağlantısı açılamadı.")
+                        }
+                    }
+                }
+                kvRow.addView(label(key, 12f, false, muted).apply {
+                    setPadding(0, 0, dp(10), 0)
+                }, LinearLayout.LayoutParams(0, -2, 0.42f))
+                kvRow.addView(label(value, 12f, true, tone).apply {
+                    gravity = Gravity.END
+                    maxLines = 3
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, -2, 0.58f))
+                summaryCard.addView(kvRow)
+            }
+
+            addSummaryRow("Başvuru durumu", statusSummaryText, statusSummaryColor, isFirst = true)
+            addSummaryRow("Kurum", institutionText)
+            addSummaryRow("Toplam kontenjan", quotaText, accentTextColor)
+            addSummaryRow("Alım türü", recruitTypeText)
+            addSummaryRow("Mezuniyet şartı", educationText)
+            addSummaryRow("Başvuru başlangıç", startText)
+            addSummaryRow("Son başvuru", deadlineText, if (deadlineText != "Belirtilmemiş") statusSummaryColor else muted)
+            addSummaryRow("Başvuru şekli", appMethodText)
+            addSummaryRow("KPSS", kpssText)
+            addSummaryRow("Görev yeri", workLocText)
+            addSummaryRow("Başvuru linki", appLink, accentBlue, linkTarget = appLink)
+            addSummaryRow("Yayın", publishDisplay, muted)
+            body.addView(summaryCard, params(-1, -2, 0, 8, 0, 10))
+
+            // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
+            val branches = meta?.branches.orEmpty()
+            if (branches.isNotEmpty()) {
+                val branchCard = CareerUiComponents.glassPanel(this)
+                val bHdr = Ui.row(this).apply { setPadding(0, 0, 0, dp(6)) }
+                bHdr.addView(label("Alım yapılacak kadrolar", 14f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
+                val bTotal = branches.sumOf { it.count }
+                bHdr.addView(label("$bTotal kadro · ${branches.size} branş", 11f, true, accentTextColor))
+                branchCard.addView(bHdr)
+
+                val maxBranch = branches.maxOf { it.count }.coerceAtLeast(1)
+                branches.take(15).forEach { b ->
+                    val bItem = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(8), dp(6), dp(8), dp(6))
+                        background = rounded(surfaceRaised, borderColor)
+                    }
+                    val topLine = Ui.row(this)
+                    topLine.addView(label(b.title, 12f, true, primaryText).apply {
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    topLine.addView(label("${b.count} kişi", 12f, true, accentTextColor))
+                    bItem.addView(topLine)
+                    if (b.locations.isNotBlank()) {
+                        bItem.addView(label(b.locations, 10f, false, muted))
+                    }
+                    val ratio = (b.count.toFloat() / maxBranch.toFloat()).coerceIn(0.08f, 1f)
+                    val track = FrameLayout(this).apply {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(borderColor, 140))
+                            cornerRadius = dp(4).toFloat()
+                        }
+                    }
+                    val fillRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    val fillView = android.view.View(this).apply {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            setColor(accentColor)
+                            cornerRadius = dp(4).toFloat()
+                        }
+                    }
+                    fillRow.addView(fillView, LinearLayout.LayoutParams(0, dp(6), ratio))
+                    if (ratio < 1f) {
+                        fillRow.addView(android.view.View(this), LinearLayout.LayoutParams(0, dp(6), 1f - ratio))
+                    }
+                    track.addView(fillRow, FrameLayout.LayoutParams(-1, dp(6)))
+                    bItem.addView(track, params(-1, dp(6), 0, 5, 0, 0))
+                    branchCard.addView(bItem, params(-1, -2, 0, 4, 0, 2))
+                }
+                body.addView(branchCard, params(-1, -2, 0, 0, 0, 10))
+            }
+
+            // 3. UYGUNLUK MOTORU + GENEL VE ÖZEL BAŞVURU ŞARTLARI
             val engineBox = CareerUiComponents.glassPanel(this)
             val engineVerdictColor = when (eligReport.verdict) {
                 EligibilityVerdict.ELIGIBLE -> successColor
@@ -2585,44 +3829,212 @@ class CareerActivity : Activity() {
                 row.addView(label(cr.detail, 11f, false, primaryText))
                 engineBox.addView(row, params(-1, -2, 0, 4, 0, 2))
             }
-            body.addView(engineBox, params(-1, -2, 0, 0, 0, 8))
+            engineBox.addView(label("Profil ön eşleşmesi: $matchScore/100 · $matchReason", 10f, false, accentBlue))
+            body.addView(engineBox, params(-1, -2, 0, 0, 0, 10))
 
-            val eligBox = CareerUiComponents.glassPanel(this).apply {
-                background = rounded(
-                    androidx.core.graphics.ColorUtils.setAlphaComponent(tokens.amberFill, if (tokens.isLight) 34 else 42),
-                    androidx.core.graphics.ColorUtils.setAlphaComponent(warningColor, 140)
-                )
+            // Genel ve özel başvuru şartları + Tüm maddeleri göster
+            val condCard = CareerUiComponents.glassPanel(this)
+            condCard.addView(label("Genel ve özel başvuru şartları", 14f, true, primaryText))
+            val highlightedBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = rounded(surfaceRaised, borderColor)
             }
-            eligBox.addView(label(eligibility, 12f, true, warningColor))
-            body.addView(eligBox, params(-1, -2, 0, 0, 0, 8))
+            highlightedBox.addView(label("• Öğrenim: $educationText", 11f, true, primaryText))
+            highlightedBox.addView(label("• Sınav / KPSS: $kpssText", 11f, true, primaryText))
+            highlightedBox.addView(label("• Ayrıca: $eligibility", 11f, false, warningColor))
+            condCard.addView(highlightedBox, params(-1, -2, 0, 6, 0, 6))
 
-            if (hit.snippet.isNotBlank()) {
-                body.addView(label("ARAMA ÖZETİ", 10f, true, muted))
-                body.addView(label(hit.snippet, 12f, false, primaryText))
+            val specialItems = ArrayList<String>()
+            facts.requirementSignals.forEach { sig -> if (sig.isNotBlank()) specialItems += sig }
+            val extraClauses = meta?.fullCleanText.orEmpty()
+                .split(Regex("(?<=\\.)\\s+|\\s*[•\\-]\\s+"))
+                .map { it.trim() }
+                .filter { it.length in 24..220 && (it.contains("şart", true) || it.contains("mezun", true) || it.contains("puan", true) || it.contains("belge", true) || it.contains("657", true)) }
+                .distinct()
+            extraClauses.forEach { c ->
+                if (specialItems.none { it.equals(c, true) }) specialItems += c
             }
-            if (facts.quotaText != null) {
-                body.addView(label("Kontenjan/sayı ifadesi: ${facts.quotaText} · resmî ilanda doğrula.", 11f, true, accentTextColor))
+            if (specialItems.isNotEmpty()) {
+                val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                var expandedConds = false
+                fun renderConds() {
+                    listContainer.removeAllViews()
+                    val visible = if (expandedConds) specialItems.take(20) else specialItems.take(4)
+                    visible.forEachIndexed { idx, clause ->
+                        listContainer.addView(label("${idx + 1}. $clause", 11f, false, primaryText).apply {
+                            setPadding(0, dp(2), 0, dp(2))
+                        })
+                    }
+                    if (specialItems.size > 4) {
+                        val toggleText = if (expandedConds) "Maddeleri daralt" else "Tüm maddeleri göster (${specialItems.size})"
+                        listContainer.addView(button(toggleText) {
+                            expandedConds = !expandedConds
+                            renderConds()
+                        }, params(-1, dp(48), 0, 6, 0, 0))
+                    }
+                }
+                renderConds()
+                condCard.addView(listContainer)
             }
-            if (facts.requirementSignals.isNotEmpty()) {
-                body.addView(label("Görülen şartlar: ${facts.requirementSignals.joinToString(" · ")}", 11f, false, muted))
-            }
-            body.addView(label("Profil ön eşleşmesi: $matchScore/100 · İşe kabul ihtimali değildir. $matchReason", 11f, false, accentBlue))
+            body.addView(condCard, params(-1, -2, 0, 0, 0, 10))
 
-            body.addView(primaryButton("İlanın tam sayfasını aç") {
-                dlg.dismiss()
-                safeOpenUrl(hit.url, "Bağlantı açılamadı.")
-            }, params(-1, dp(48), 0, 10, 0, 6))
-
-            val row = Ui.row(this)
-            row.addView(button("Kaydet") {
-                saveJob(hit)
+            // 4. İSTENEN BELGELER VE BAŞVURU ADIMLARI
+            val docsCard = CareerUiComponents.glassPanel(this)
+            docsCard.addView(label("İstenen belgeler ve başvuru adımları", 14f, true, primaryText))
+            val reqDocs = meta?.requiredDocuments.orEmpty()
+            if (reqDocs.isNotEmpty()) {
+                reqDocs.forEach { d ->
+                    docsCard.addView(label("• $d", 11f, false, primaryText).apply {
+                        setPadding(0, dp(2), 0, dp(2))
+                    })
+                }
+            } else {
+                docsCard.addView(label("Resmî ilanda belirtilen kimlik, mezuniyet belgesi ve varsa KPSS sonuç/sertifika belgelerini başvurudan önce hazırla.", 11f, false, muted))
+            }
+            docsCard.addView(label("1. Resmî ilan sayfasındaki özel şart ve nitelik kodlarını doğrula.", 11f, false, accentTextColor))
+            docsCard.addView(label("2. Başvuru şekli ($appMethodText) üzerinden istenen belgeleri yükle.", 11f, false, accentTextColor))
+            docsCard.addView(label("3. Son başvuru ($deadlineText) geçmeden başvurunu tamamla ve takip listene işle.", 11f, false, accentTextColor))
+            docsCard.addView(primaryButton("Başvuracağım · rehberi aç") {
+                markApplyingAndOpen(hit, appLink)
+                isSavedNow = isUrlSaved(hit.url)
+                Ui.swapIcon(sheetBookmarkBtn, "bookmark", if (isSavedNow) Pal.ACCENT_TEXT else Pal.MUTED)
                 onSaved()
-            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) })
-            row.addView(button("AI ile incele") {
+            }, params(-1, dp(48), 0, 8, 0, 0))
+            body.addView(docsCard, params(-1, -2, 0, 0, 0, 10))
+
+            // 5. TAMAMINI OKU (açılır/kapanır temiz ilan metni)
+            val fullTextSource = meta?.fullCleanText?.takeIf { it.isNotBlank() }
+                ?: hit.snippet.takeIf { it.isNotBlank() }
+            if (!fullTextSource.isNullOrBlank()) {
+                val fullTextCard = CareerUiComponents.glassPanel(this)
+                var fullExpanded = false
+                val fullTextBody = label(fullTextSource, 12f, false, primaryText).apply {
+                    visibility = android.view.View.GONE
+                }
+                lateinit var toggleFullBtn: Button
+                toggleFullBtn = button("Tamamını oku") {
+                    fullExpanded = !fullExpanded
+                    fullTextBody.visibility = if (fullExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                    toggleFullBtn.text = if (fullExpanded) "Tam metni gizle" else "Tamamını oku"
+                }
+                fullTextCard.addView(toggleFullBtn, params(-1, dp(48), 0, 0, 0, 0))
+                fullTextCard.addView(fullTextBody, params(-1, -2, 0, 6, 0, 0))
+                body.addView(fullTextCard, params(-1, -2, 0, 0, 0, 10))
+            }
+
+            // 6. BENZER İLANLAR
+            val similarList = CareerDashboardEngine.collectRichListings(prefs, searchHits)
+                .filter { !it.hit.url.equals(hit.url, ignoreCase = true) }
+                .sortedWith(
+                    compareByDescending<CareerRichListing> {
+                        val sameRec = !it.recruitmentType.isNullOrBlank() && it.recruitmentType.equals(recruitTypeText, true)
+                        val sameCat = CareerCategoryMapper.mapToUiCategory(it.hit.title, it.hit.snippet, it.hit.url) == categoryLabel
+                        if (sameRec) 2 else if (sameCat) 1 else 0
+                    }.thenBy { it.deadlineDayMs ?: Long.MAX_VALUE }
+                )
+                .take(5)
+            if (similarList.isNotEmpty()) {
+                val simCard = CareerUiComponents.glassPanel(this)
+                simCard.addView(label("Benzer ilanlar", 14f, true, primaryText))
+                similarList.forEach { sim ->
+                    val simRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = dp(48)
+                        setPadding(dp(8), dp(7), dp(8), dp(7))
+                        background = Ui.pressable(this@CareerActivity, rounded(surfaceRaised, borderColor), 12)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            ThemeManager.performHaptic(this)
+                            dlg.dismiss()
+                            val sFacts = sim.facts
+                            val sClass = CareerContentClassifier.classify(sim.hit.title, sim.hit.snippet, sim.hit.url)
+                            val sCat = CareerCategoryMapper.mapToUiCategory(sim.hit.title, sim.hit.snippet, sim.hit.url)
+                            val sElig = CareerEligibility.assess(sim.hit.title, sim.hit.snippet, sim.hit.url, prefs.getBoolean("career_associate_graduated", false))
+                            showHitDetailSheet(
+                                hit = sim.hit,
+                                categoryLabel = sCat,
+                                eligibility = sElig,
+                                matchScore = matchScore,
+                                matchReason = "Benzer ilan",
+                                facts = sFacts,
+                                classification = sClass,
+                                listingStatus = null,
+                                storedDeadline = sim.deadlineDateText,
+                                onSaved = onSaved
+                            )
+                        }
+                    }
+                    simRow.addView(label(CareerDashboardEngine.institutionMonogram(sim.institution), 10f, true, accentTextColor).apply {
+                        gravity = Gravity.CENTER
+                        background = rounded(tokens.accentSoft, borderColor)
+                    }, LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(8) })
+                    val simText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    simText.addView(label(sim.institution, 10f, true, accentTextColor).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, 0, 0, 0)
+                    })
+                    simText.addView(label(sim.cleanTitle, 12f, true, primaryText).apply {
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, 0, 0, 0)
+                    })
+                    simRow.addView(simText, LinearLayout.LayoutParams(0, -2, 1f))
+                    val dBadge = sim.deadlineSummary.remainingDays?.let { if (it == 0L) "Bugün" else "${it}g" } ?: "--"
+                    simRow.addView(label(dBadge, 11f, true, accentBlue))
+                    simCard.addView(simRow, params(-1, -2, 0, 4, 0, 2))
+                }
+                body.addView(simCard, params(-1, -2, 0, 0, 0, 10))
+            }
+
+            // Mevcut AI İncele düğmesi korunur
+            body.addView(button("AI ile incele") {
                 dlg.dismiss()
                 confirmReview(hit)
-            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) })
-            body.addView(row)
+            }, params(-1, dp(48), 0, 0, 0, 8))
+
+            // 7. ALT EYLEM ÇUBUĞU: Resmî ilan | Uygun muyum? | e-Devlet / İlanı aç
+            val bottomBar = Ui.row(this).apply { setPadding(0, dp(4), 0, dp(2)) }
+            bottomBar.addView(button("Resmî ilan") {
+                dlg.dismiss()
+                safeOpenUrl(hit.url, "Resmî ilan açılamadı.")
+            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
+
+            val fitPill = TextView(this).apply {
+                text = "Uygun\nmuyum?"
+                textSize = tokens.scaledSp(10f)
+                setTextColor(warningColor)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = rounded(
+                    androidx.core.graphics.ColorUtils.setAlphaComponent(tokens.amberFill, if (tokens.isLight) 42 else 52),
+                    androidx.core.graphics.ColorUtils.setAlphaComponent(warningColor, 150)
+                )
+                isClickable = true
+                isFocusable = true
+                contentDescription = "Uygunluk değerlendirmesine git"
+                setOnClickListener {
+                    ThemeManager.performHaptic(this)
+                    (body.parent as? ScrollView)?.smoothScrollTo(0, engineBox.top)
+                }
+            }
+            bottomBar.addView(fitPill, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
+
+            val primaryCtaLabel = when {
+                appLink.contains("turkiye.gov.tr", true) || appMethodText.contains("e-Devlet", true) -> "e-Devlet"
+                appLink.contains("kariyerkapisi", true) -> "Kariyer Kapısı"
+                else -> "İlanı aç"
+            }
+            bottomBar.addView(primaryButton(primaryCtaLabel) {
+                dlg.dismiss()
+                safeOpenUrl(appLink, "Bağlantı açılamadı.")
+            }, LinearLayout.LayoutParams(0, dp(48), 1.15f))
+            body.addView(bottomBar)
         }
     }
 
@@ -2634,8 +4046,17 @@ class CareerActivity : Activity() {
         var removedDuplicates = false
         for (i in 0 until data.length()) {
             val item = data.optJSONObject(i) ?: continue
-            if (item.optString("title").isBlank() || item.optString("url").isBlank()) continue
-            val candidateHit = Net.Hit(item.optString("title"), item.optString("url"), item.optString("snippet"))
+            val rawTitle = item.optString("title")
+            val rawUrl = item.optString("url")
+            if (rawTitle.isBlank() || rawUrl.isBlank()) continue
+            val cleanTitle = CareerTextCleaner.cleanTitle(rawTitle).ifBlank { rawTitle }
+            val cleanSnippet = CareerTextCleaner.cleanSnippet(item.optString("snippet"), cleanTitle)
+            if (cleanTitle != rawTitle || cleanSnippet != item.optString("snippet")) {
+                item.put("title", cleanTitle)
+                item.put("snippet", cleanSnippet)
+                removedDuplicates = true
+            }
+            val candidateHit = Net.Hit(cleanTitle, rawUrl, cleanSnippet)
             val duplicateIndex = allItems.indexOfFirst { old ->
                 CareerSearchEngine.areDuplicates(
                     Net.Hit(old.optString("title"), old.optString("url"), old.optString("snippet")),
@@ -2849,15 +4270,17 @@ class CareerActivity : Activity() {
                     params(-1, -2, 0, 4, 0, 8)
                 )
             } else {
-                val okCount = items.count { it.ok }
-                val errCount = items.count { !it.ok }
-                val staleCount = items.count { it.isStale(nowMs) }
-                val openTotal = items.sumOf { it.openListingCount }
+                val activeItems = items.filterNot { it.disabled }
+                val okCount = activeItems.count { it.ok }
+                val errCount = activeItems.count { !it.ok }
+                val disabledCount = items.count { it.disabled }
+                val staleCount = activeItems.count { it.isStale(nowMs) }
+                val openTotal = activeItems.sumOf { it.openListingCount }
                 val ts = items.maxOfOrNull { it.checkedAtMs } ?: 0L
                 val summaryBox = CareerUiComponents.glassPanel(this)
-                summaryBox.addView(label(CareerSourceHealthStore.formatSummary(okCount, items.size, ts), 13f, true, accentTextColor))
+                summaryBox.addView(label(CareerSourceHealthStore.formatSummary(okCount, activeItems.size, ts), 13f, true, accentTextColor))
                 summaryBox.addView(label(
-                    "Açık ilan: $openTotal · Hatalı kaynak: $errCount · Eski veri (>3 sa): $staleCount",
+                    "Okunan ilan: $openTotal · Hatalı: $errCount · Devre dışı: $disabledCount · Eski veri (>3 sa): $staleCount",
                     11f, false, muted
                 ))
                 body.addView(summaryBox, params(-1, -2, 0, 2, 0, 8))
@@ -2865,6 +4288,7 @@ class CareerActivity : Activity() {
                 items.forEach { src ->
                     val stale = src.isStale(nowMs)
                     val tone = when {
+                        src.disabled -> muted
                         !src.ok -> dangerColor
                         stale -> warningColor
                         else -> successColor
@@ -2872,7 +4296,12 @@ class CareerActivity : Activity() {
                     val (outer, card) = CareerUiComponents.accentStripCard(this, tone, 14)
                     val row = Ui.row(this)
                     row.addView(
-                        Ui.icon(this, if (src.ok) "check" else "info", 18, if (src.ok) Pal.GREEN else Pal.RED),
+                        Ui.icon(
+                            this,
+                            if (!src.disabled && src.ok) "check" else "info",
+                            18,
+                            if (!src.disabled && src.ok) Pal.GREEN else if (src.disabled) Pal.MUTED else Pal.RED
+                        ),
                         LinearLayout.LayoutParams(dp(18), dp(18)).apply { rightMargin = dp(8) }
                     )
                     row.addView(
@@ -2902,7 +4331,12 @@ class CareerActivity : Activity() {
 
                     addFieldLine(card, "Son Başarılı Tarama", fmtTs(src.lastSuccessAtMs), if (src.lastSuccessAtMs > 0L) successColor else muted)
                     addFieldLine(card, "Son Hata Zamanı", fmtTs(src.lastErrorAtMs), if (src.lastErrorAtMs > 0L) dangerColor else muted)
-                    addFieldLine(card, "Açık İlan Sayısı", src.openListingCount.toString(), primaryText)
+                    addFieldLine(
+                        card,
+                        "Okunan İlan Sayısı",
+                        if (src.disabled) "0 ilan (Devre dışı)" else "${src.openListingCount} ilan okundu",
+                        primaryText
+                    )
                     card.addView(label(src.statusText.ifBlank { "--" }, 11f, false, muted))
                     card.addView(button("Resmî sayfada aç") {
                         dlg.dismiss()
@@ -3046,6 +4480,12 @@ class CareerActivity : Activity() {
                 settings.allowFileAccess = false
                 settings.domStorageEnabled = false
                 settings.userAgentString = "${settings.userAgentString} AriesAndroid/1.23"
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: android.webkit.WebView?,
+                        request: android.webkit.WebResourceRequest?
+                    ): Boolean = true
+                }
                 val html = CareerOsmMapEngine.buildOsmHtml(summary.clusters, focusMalatya, !tokens.isLight)
                 addJavascriptInterface(object {
                     @android.webkit.JavascriptInterface
@@ -3058,6 +4498,16 @@ class CareerActivity : Activity() {
                     }
                 }, "AriesMapBridge")
                 loadDataWithBaseURL("https://localhost/", html, "text/html", "utf-8", null)
+            }
+            dlg.setOnDismissListener {
+                runCatching {
+                    webView.stopLoading()
+                    webView.removeJavascriptInterface("AriesMapBridge")
+                    webView.loadUrl("about:blank")
+                    webView.clearHistory()
+                    webView.removeAllViews()
+                    webView.destroy()
+                }
             }
             body.addView(webView, params(-1, dp(310), 0, 6, 0, 8))
 
@@ -3348,12 +4798,16 @@ class CareerActivity : Activity() {
         val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         monitorStatus.text = buildString {
-            append(if (enabled) "Otomatik takip: Açık (6 saatte bir · günde 4 kez)" else "Otomatik takip: Kapalı")
+            append(if (enabled) "Otomatik takip: Açık (2 saatte bir · gece 23:00–07:00 sessiz, sabah tek özet)" else "Otomatik takip: Kapalı")
             if (running) append("\nŞu anda ").append(prefs.getString("career_monitor_running_slot", "Kaynaklar")).append(" taraması sürüyor…")
             append("\nSon güncelleme: ").append(updatedClock).append(" (").append(time).append(")")
             if (last > 0L) {
                 append(" · ").append(lastType).append(" / ").append(lastSlot)
                 append("\nSon tarama: ").append(resultCount).append(" toplam kayıt · ").append(count).append(" yeni iş ilanı adayı")
+            }
+            val pendingDigest = CareerQuietHours.read(prefs)
+            if (pendingDigest != null) {
+                append("\nSabah özeti kuyruğunda: ${pendingDigest.newJobCount} yeni ilan adayı")
             }
             val ok = prefs.getInt("career_monitor_successful_queries", 0)
             val total = prefs.getInt("career_monitor_total_queries", 0)
@@ -3362,6 +4816,11 @@ class CareerActivity : Activity() {
             val friendly = CareerSearchEngine.friendlyDiagnostics(error)
             if (!friendly.isNullOrBlank()) append("\n").append(friendly)
         }
+        healthSummaryLabel?.text = CareerSourceHealthStore.formatSummary(
+            prefs.getInt(CareerSourceHealthStore.KEY_OK_COUNT, 0),
+            prefs.getInt(CareerSourceHealthStore.KEY_TOTAL_COUNT, 0),
+            last
+        )
     }
 
     private fun showSources() {
@@ -3883,6 +5342,62 @@ class CareerActivity : Activity() {
         if (currentPage == CareerTabMapper.TAB_APPLICATIONS) refreshSavedList()
     }
 
+    private fun removeSavedJob(url: String): Boolean {
+        val norm = url.trim().lowercase(Locale.ROOT)
+        val old = savedJobs()
+        val updated = JSONArray()
+        var removed = false
+        for (i in 0 until old.length()) {
+            val item = old.optJSONObject(i) ?: continue
+            if (item.optString("url").trim().lowercase(Locale.ROOT) == norm) {
+                removed = true
+                CareerMonitorScheduler.cancelApplicationFollowUp(this, item.optString("url"))
+            } else {
+                updated.put(item)
+            }
+        }
+        if (removed) {
+            prefs.edit().putString("career_jobs", updated.toString()).apply()
+            toast("İlan kaydedilenlerden çıkarıldı.")
+            if (currentPage == CareerTabMapper.TAB_APPLICATIONS) refreshSavedList()
+        }
+        return removed
+    }
+
+    private fun markApplyingAndOpen(hit: Net.Hit, targetUrl: String) {
+        if (!isUrlSaved(hit.url)) {
+            saveJob(hit)
+        }
+        updateJobStatus(hit.url, "Başvurulacak")
+        safeOpenUrl(targetUrl, "Başvuru sayfası açılamadı.")
+    }
+
+    private fun shareListing(
+        hit: Net.Hit,
+        institution: String,
+        deadlineText: String,
+        quotaText: String,
+        officialUrl: String
+    ) {
+        val bodyText = buildString {
+            appendLine(hit.title)
+            if (institution.isNotBlank()) appendLine("Kurum: $institution")
+            if (quotaText.isNotBlank() && quotaText != "Belirtilmemiş") appendLine("Kontenjan: $quotaText")
+            if (deadlineText.isNotBlank() && deadlineText != "Belirtilmemiş") appendLine("Son başvuru: $deadlineText")
+            append("Resmî ilan: $officialUrl")
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, hit.title)
+            putExtra(Intent.EXTRA_TEXT, bodyText)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(shareIntent, "İlanı paylaş"))
+        }.onFailure {
+            toast("Paylaşım penceresi açılamadı.")
+        }
+    }
+
     private fun refreshSavedList() {
         renderPage(currentPage)
     }
@@ -4122,29 +5637,33 @@ class CareerActivity : Activity() {
             2 -> allItems.filter { it.optString("status", "Kaydedildi") in queuedStatuses }
             else -> allItems.filter { it.optString("status", "Kaydedildi") !in finishedStatuses }
         }
-        val items = if (savedLifecycleFilter == 0) {
-            baseFiltered
+        val targetStage = if (savedLifecycleFilter > 0) {
+            CareerLifecycleStage.entries.getOrNull(savedLifecycleFilter - 1)
+        } else null
+        val stagePool = if (targetStage == CareerLifecycleStage.GECMIS) allItems else baseFiltered
+        val items = if (targetStage == null) {
+            stagePool
         } else {
-            val targetStage = CareerLifecycleStage.entries.getOrNull(savedLifecycleFilter - 1)
-            if (targetStage == null) baseFiltered else baseFiltered.filter {
+            stagePool.filter {
                 CareerLifecycleMapper.mapSavedStatusToStage(it.optString("status", "Kaydedildi")) == targetStage
             }
         }
         if (items.isEmpty()) {
-            val message = when (savedFilter) {
-                1 -> "Henüz başvuru aşamasına taşıdığın kayıt yok. Bir ilanı kaydedip durumunu güncelle."
-                2 -> "Kaydedilmiş bekleyen ilan yok. İlanlar sekmesinden yer imi simgesiyle kaydedebilirsin."
+            val message = when {
+                targetStage == CareerLifecycleStage.GECMIS -> "Geçmiş aşamasına taşınmış veya tamamlanmış kayıt yok."
+                savedFilter == 1 -> "Henüz başvuru aşamasına taşıdığın kayıt yok. Bir ilanı kaydedip durumunu güncelle."
+                savedFilter == 2 -> "Kaydedilmiş bekleyen ilan yok. İlanlar sekmesinden yer imi simgesiyle kaydedebilirsin."
                 else -> "Aktif başvuru veya kaydedilen ilan yok. İlanlar sekmesinden fırsatları keşfedip kaydedebilirsin."
             }
             parent.addView(
                 CareerUiComponents.stateCard(
                     ctx = this,
                     iconName = "career_apps",
-                    title = "Aktif kayıt bulunmuyor",
+                    title = if (targetStage == CareerLifecycleStage.GECMIS) "Geçmiş kayıt bulunmuyor" else "Aktif kayıt bulunmuyor",
                     message = message,
                     toneColor = accentColor,
-                    primaryLabel = if (savedFilter != 1) "İlanları keşfet" else null,
-                    onPrimary = if (savedFilter != 1) { { renderPage(CareerTabMapper.TAB_LISTINGS) } } else null
+                    primaryLabel = if (savedFilter != 1 && targetStage != CareerLifecycleStage.GECMIS) "İlanları keşfet" else null,
+                    onPrimary = if (savedFilter != 1 && targetStage != CareerLifecycleStage.GECMIS) { { renderPage(CareerTabMapper.TAB_LISTINGS) } } else null
                 ),
                 params(-1, -2, 0, 2, 0, 8)
             )
@@ -4166,6 +5685,7 @@ class CareerActivity : Activity() {
             val hasOverdueReminder = followUpAt > 0L && followUpAt <= System.currentTimeMillis()
             val stripTone = when {
                 hasOverdueReminder -> warningColor
+                status in finishedStatuses -> muted
                 status in queuedStatuses -> accentBlue
                 else -> accentColor
             }

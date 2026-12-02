@@ -460,27 +460,45 @@ object CareerEligibility {
     ): EligibilityProfile {
         val cleaned = cvText.replace(Regex("""\[[^\]]+\]"""), " ")
         val norm = normalize(cleaned)
-        val isAssocGrad = (prefs?.getBoolean("career_associate_graduated", false) == true) ||
+        val prefEdu = prefs?.getString(CareerDashboardEngine.PREF_PROFILE_EDUCATION, "").orEmpty().trim()
+        val prefDept = prefs?.getString(CareerDashboardEngine.PREF_PROFILE_DEPARTMENT, "").orEmpty().trim()
+        val prefScore = prefs?.getString(CareerDashboardEngine.PREF_PROFILE_KPSS_SCORE, "").orEmpty()
+            .trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 40.0..100.0 }
+
+        val hasBachelorGrad = prefEdu == "lisans" || prefEdu == "yuksek_lisans" ||
+            listOf("lisans mezunu", "fakulte mezunu", "muhendislik mezunu").any(norm::contains)
+        val isAssocGrad = prefEdu == "onlisans" ||
+            (prefs?.getBoolean("career_associate_graduated", false) == true) ||
             listOf("on lisans mezunu", "onlisans mezunu", "myo mezunu").any(norm::contains)
-        val hasBachelorGrad = listOf("lisans mezunu", "fakulte mezunu", "muhendislik mezunu").any(norm::contains)
         val eduLevel = when {
+            prefEdu == "yuksek_lisans" || prefEdu == "lisans" -> "lisans"
+            prefEdu == "onlisans" -> "onlisans"
+            prefEdu == "ortaogretim" -> "ortaogretim"
             hasBachelorGrad -> "lisans"
             isAssocGrad -> "onlisans"
             else -> "ortaogretim"
         }
         val kpssType = when {
-            Regex("""\bp\s*3\b""").containsMatchIn(norm) && hasBachelorGrad -> "P3"
-            Regex("""\bp\s*93\b""").containsMatchIn(norm) && isAssocGrad -> "P93"
+            eduLevel == "lisans" || (Regex("""\bp\s*3\b""").containsMatchIn(norm) && hasBachelorGrad) -> "P3"
+            eduLevel == "onlisans" || (Regex("""\bp\s*93\b""").containsMatchIn(norm) && isAssocGrad) -> "P93"
             else -> "P94"
         }
-        val scoreMatch = Regex("""(?:kpss\s*)?(?:p\s*94|p\s*93|p\s*3)\s*[:\-]?\s*(\d{2}(?:[.,]\d+)?)""")
+        val scoreMatch = prefScore ?: Regex("""(?:kpss\s*)?(?:p\s*94|p\s*93|p\s*3)\s*[:\-]?\s*(\d{2}(?:[.,]\d+)?)""")
             .find(norm)?.groupValues?.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
             ?.takeIf { it in 40.0..100.0 }
 
-        val knownMajors = listOf(
-            "elektrik", "elektronik", "pano", "otomasyon", "bakim",
-            "mekanik", "makine", "bilgisayar", "endustri", "rayli sistem"
-        ).filter(norm::contains).toSet()
+        val knownMajors = buildSet {
+            listOf(
+                "elektrik", "elektronik", "pano", "otomasyon", "bakim",
+                "mekanik", "makine", "bilgisayar", "endustri", "rayli sistem"
+            ).filter(norm::contains).forEach(::add)
+            if (prefDept.isNotBlank()) {
+                normalize(prefDept).split(Regex("""[\s,;/\-]+"""))
+                    .map { it.trim() }
+                    .filter { it.length >= 3 }
+                    .forEach(::add)
+            }
+        }
 
         val licenses = buildSet {
             Regex("""\b([abcde]|a1|a2|b1|be|ce|de)\s*sinifi\s*(?:ehliyet|surucu)""").findAll(norm)
@@ -1261,13 +1279,89 @@ object CareerSearchEngine {
             .filter { it.length > 2 && it !in duplicateNoise }
             .toSet()
 
-    /** True only for the same canonical URL or a strong title-and-content match. */
+    private fun cleanHit(hit: Net.Hit): Net.Hit {
+        val cleanTitle = CareerTextCleaner.cleanTitle(hit.title)
+        val cleanSnippet = CareerTextCleaner.cleanSnippet(hit.snippet, cleanTitle)
+        return Net.Hit(cleanTitle.ifBlank { hit.title.trim() }, hit.url, cleanSnippet)
+    }
+
+    private val genericOrgNames = setOf(
+        "bilinmeyen kaynak", "kariyer.net", "eleman.net", "secretcv", "yenibiris",
+        "isbul.net", "memur 365", "memurlar.net", "kamu ilan sistemi"
+    )
+
+    private fun extractInstitutionKey(hit: Net.Hit): String {
+        val explicitKurum = Regex("""(?:^|[·|])\s*Kurum:\s*([^·|]+)""", RegexOption.IGNORE_CASE)
+            .find(hit.snippet)?.groupValues?.getOrNull(1)?.trim()
+        val titlePrefix = when {
+            hit.title.contains(" — ") -> hit.title.substringBefore(" — ").trim()
+            hit.title.contains(" - ") -> hit.title.substringBefore(" - ").trim()
+            else -> null
+        }
+        val sourceCandidate = CareerSourceCatalog.sourceName(hit.url)
+            .substringBefore(" – ").trim()
+            .takeIf { raw ->
+                raw.isNotBlank() && genericOrgNames.none { raw.lowercase(Locale("tr", "TR")).contains(it) }
+            }
+        val chosen = explicitKurum?.takeIf { it.length >= 3 }
+            ?: titlePrefix?.takeIf { it.length >= 3 }
+            ?: sourceCandidate.orEmpty()
+        return CareerEligibility.normalizeForFingerprint(chosen)
+            .split(" ")
+            .filter { it.length >= 2 && it !in duplicateNoise }
+            .joinToString(" ")
+    }
+
+    private fun extractDateKey(hit: Net.Hit): String {
+        val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
+        return CareerListingParser.deadlineDate(notice)
+            ?: CareerListingParser.publicationDate(notice)
+            ?: ""
+    }
+
+    private fun titleWithoutInstitutionPrefix(title: String, orgKey: String): String {
+        val sep = when {
+            title.contains(" — ") -> " — "
+            title.contains(" - ") -> " - "
+            else -> return title
+        }
+        val prefix = title.substringBefore(sep).trim()
+        val normPrefix = CareerEligibility.normalizeForFingerprint(prefix)
+            .split(" ")
+            .filter { it.length >= 2 && it !in duplicateNoise }
+            .joinToString(" ")
+        return if (orgKey.isNotBlank() && (normPrefix == orgKey || orgKey.contains(normPrefix))) {
+            title.substringAfter(sep).trim().ifBlank { title }
+        } else {
+            title
+        }
+    }
+
+    private fun institutionTitleDateKey(hit: Net.Hit): String? {
+        val org = extractInstitutionKey(hit)
+        val coreTitle = titleWithoutInstitutionPrefix(hit.title, org)
+        val titleKey = duplicateTitleKey(coreTitle)
+        val date = extractDateKey(hit)
+        if (org.isBlank() || titleKey.isBlank() || date.isBlank()) return null
+        return "$org|$titleKey|$date"
+    }
+
+    /** True for same canonical URL, same institution+title+date, or strong title+content match. */
     fun areDuplicates(first: Net.Hit, second: Net.Hit): Boolean {
         if (normalizedUrl(first.url) == normalizedUrl(second.url)) return true
+        val itd1 = institutionTitleDateKey(first)
+        val itd2 = institutionTitleDateKey(second)
+        if (itd1 != null && itd1 == itd2) return true
+        val org1 = extractInstitutionKey(first)
+        val org2 = extractInstitutionKey(second)
+        val firstCore = duplicateTitleKey(titleWithoutInstitutionPrefix(first.title, org1))
+        val secondCore = duplicateTitleKey(titleWithoutInstitutionPrefix(second.title, org2))
+        if (firstCore.isNotBlank() && firstCore == secondCore && org1.isNotBlank() && org1 == org2) return true
         val firstTitle = duplicateTitleKey(first.title)
         val secondTitle = duplicateTitleKey(second.title)
-        if (firstTitle.isBlank() || firstTitle != secondTitle ||
-            firstTitle.split("|").size < 3) return false
+        if (firstTitle.isBlank() || firstTitle != secondTitle) return false
+        if (org1.isNotBlank() && org1 == org2) return true
+        if (firstTitle.split("|").size < 3) return false
         val a = duplicateTokens(first)
         val b = duplicateTokens(second)
         if (a.size < 4 || b.size < 4) return false
@@ -1286,11 +1380,13 @@ object CareerSearchEngine {
         val unique = ArrayList<Net.Hit>()
         val byUrl = HashMap<String, Int>()
         val byTitle = HashMap<String, MutableList<Int>>()
-        hits.forEach { candidate ->
+        val byItd = HashMap<String, Int>()
+        hits.map(::cleanHit).forEach { candidate ->
             val urlKey = normalizedUrl(candidate.url)
             val titleKey = duplicateTitleKey(candidate.title)
-            var duplicateIndex = byUrl[urlKey]
-            if (duplicateIndex == null && titleKey.split("|").size >= 3) {
+            val itdKey = institutionTitleDateKey(candidate)
+            var duplicateIndex = byUrl[urlKey] ?: itdKey?.let { byItd[it] }
+            if (duplicateIndex == null && titleKey.isNotBlank()) {
                 duplicateIndex = byTitle[titleKey].orEmpty().firstOrNull { index ->
                     areDuplicates(unique[index], candidate)
                 }
@@ -1299,7 +1395,8 @@ object CareerSearchEngine {
                 val index = unique.size
                 unique.add(candidate)
                 byUrl[urlKey] = index
-                if (titleKey.split("|").size >= 3) {
+                if (itdKey != null) byItd[itdKey] = index
+                if (titleKey.isNotBlank()) {
                     byTitle.getOrPut(titleKey) { ArrayList() }.add(index)
                 }
             } else {
@@ -1307,6 +1404,7 @@ object CareerSearchEngine {
                 if (resultQuality(candidate) > resultQuality(current)) {
                     unique[duplicateIndex] = candidate
                     byUrl[urlKey] = duplicateIndex
+                    if (itdKey != null) byItd[itdKey] = duplicateIndex
                 }
             }
         }
@@ -1571,7 +1669,7 @@ object CareerSearchEngine {
 
         if (cloudHits.size >= 5) {
             val batch = CareerScanBatch(
-                hits = combinedInitial.take(60),
+                hits = combinedInitial.take(120),
                 successfulQueries = initialSuccess.coerceAtLeast(1),
                 failedQueries = cloud?.failedQueries ?: 0,
                 totalQueries = initialTotal.coerceAtLeast(1),
@@ -1952,12 +2050,86 @@ object CareerRecruitmentTracker {
         return added
     }
 }
+object CareerQuietHours {
+    const val PREF_PENDING_DIGEST = "career_pending_morning_digest_v1"
+    private val istanbulTz: java.util.TimeZone = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+
+    data class PendingDigest(
+        val newJobCount: Int = 0,
+        val sampleTitles: List<String> = emptyList(),
+        val watchedNames: List<String> = emptyList(),
+        val processCount: Int = 0,
+        val updatedAtMs: Long = 0L
+    ) {
+        val hasContent: Boolean get() = newJobCount > 0 || watchedNames.isNotEmpty() || processCount > 0
+    }
+
+    fun isQuietHours(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val cal = java.util.Calendar.getInstance(istanbulTz).apply { timeInMillis = nowMillis }
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        return hour >= 23 || hour < 7
+    }
+
+    fun read(prefs: android.content.SharedPreferences): PendingDigest? {
+        val raw = prefs.getString(PREF_PENDING_DIGEST, null) ?: return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val titlesArr = obj.optJSONArray("titles") ?: JSONArray()
+        val titles = (0 until titlesArr.length()).mapNotNull { titlesArr.optString(it).trim().takeIf { s -> s.isNotBlank() } }
+        val watchedArr = obj.optJSONArray("watched") ?: JSONArray()
+        val watched = (0 until watchedArr.length()).mapNotNull { watchedArr.optString(it).trim().takeIf { s -> s.isNotBlank() } }
+        val digest = PendingDigest(
+            newJobCount = obj.optInt("newJobCount", 0),
+            sampleTitles = titles,
+            watchedNames = watched,
+            processCount = obj.optInt("processCount", 0),
+            updatedAtMs = obj.optLong("updatedAtMs", 0L)
+        )
+        return digest.takeIf { it.hasContent }
+    }
+
+    fun accumulate(
+        prefs: android.content.SharedPreferences,
+        newJobs: List<Net.Hit>,
+        watched: List<WatchedInstitutionHit>,
+        processEvents: List<CareerProcessEvent>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): PendingDigest {
+        val prev = read(prefs) ?: PendingDigest()
+        val mergedTitles = (prev.sampleTitles + newJobs.map { it.title.trim() }.filter { it.isNotBlank() })
+            .distinct()
+            .take(6)
+        val mergedWatched = (prev.watchedNames + watched.map { it.institution.displayName }.filter { it.isNotBlank() })
+            .distinct()
+            .take(8)
+        val updated = PendingDigest(
+            newJobCount = prev.newJobCount + newJobs.size,
+            sampleTitles = mergedTitles,
+            watchedNames = mergedWatched,
+            processCount = prev.processCount + processEvents.size,
+            updatedAtMs = nowMillis
+        )
+        val json = JSONObject()
+            .put("newJobCount", updated.newJobCount)
+            .put("processCount", updated.processCount)
+            .put("updatedAtMs", updated.updatedAtMs)
+            .put("titles", JSONArray().apply { updated.sampleTitles.forEach { put(it) } })
+            .put("watched", JSONArray().apply { updated.watchedNames.forEach { put(it) } })
+        prefs.edit().putString(PREF_PENDING_DIGEST, json.toString()).apply()
+        return updated
+    }
+
+    fun clear(prefs: android.content.SharedPreferences) {
+        prefs.edit().remove(PREF_PENDING_DIGEST).apply()
+    }
+}
+
 object CareerMonitorScheduler {
     const val CHANNEL_ID = "aries_career_alerts"
     private const val UNIQUE_LEGACY = "aries_daily_career_scan"
     private const val UNIQUE_MORNING = "aries_career_morning_scan"
     private const val UNIQUE_EVENING = "aries_career_evening_scan"
     private const val UNIQUE_PERIODIC_6H = "aries_career_periodic_6h"
+    private const val UNIQUE_PERIODIC_2H = "aries_career_periodic_2h"
     private const val UNIQUE_MANUAL = "aries_career_manual_scan"
 
     private fun constraints(requireBatteryNotLow: Boolean = false) = androidx.work.Constraints.Builder()
@@ -1965,20 +2137,21 @@ object CareerMonitorScheduler {
         .setRequiresBatteryNotLow(requireBatteryNotLow)
         .build()
 
-    /** Runs every 6 hours (4x/day) under network + battery constraints. */
+    /** Runs every 2 hours under network + battery constraints; notifications pause 23:00-07:00 and batch into one morning digest. */
     fun schedule(context: Context) {
         val wm = androidx.work.WorkManager.getInstance(context.applicationContext)
         wm.cancelUniqueWork(UNIQUE_LEGACY)
         wm.cancelUniqueWork(UNIQUE_MORNING)
         wm.cancelUniqueWork(UNIQUE_EVENING)
-        val request = androidx.work.PeriodicWorkRequestBuilder<CareerDailyWorker>(6, TimeUnit.HOURS)
+        wm.cancelUniqueWork(UNIQUE_PERIODIC_6H)
+        val request = androidx.work.PeriodicWorkRequestBuilder<CareerDailyWorker>(2, TimeUnit.HOURS)
             .setConstraints(constraints(requireBatteryNotLow = true))
             .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .setInputData(androidx.work.workDataOf("manual_run" to false, "scan_slot" to "6 saatlik"))
-            .addTag(UNIQUE_PERIODIC_6H)
+            .setInputData(androidx.work.workDataOf("manual_run" to false, "scan_slot" to "2 saatlik"))
+            .addTag(UNIQUE_PERIODIC_2H)
             .build()
         wm.enqueueUniquePeriodicWork(
-            UNIQUE_PERIODIC_6H,
+            UNIQUE_PERIODIC_2H,
             androidx.work.ExistingPeriodicWorkPolicy.KEEP,
             request
         )
@@ -2049,6 +2222,7 @@ object CareerMonitorScheduler {
         wm.cancelUniqueWork(UNIQUE_MORNING)
         wm.cancelUniqueWork(UNIQUE_EVENING)
         wm.cancelUniqueWork(UNIQUE_PERIODIC_6H)
+        wm.cancelUniqueWork(UNIQUE_PERIODIC_2H)
         // KPSS-2026/2 takvim hatırlatmaları, ilan taraması kapalı olsa bile korunur.
     }
 
@@ -2243,6 +2417,51 @@ object CareerMonitorScheduler {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(74026, builder.build())
     }
+
+    fun notifyDigestSummary(
+        context: Context,
+        digest: CareerQuietHours.PendingDigest,
+        isMorningDigest: Boolean
+    ) {
+        if (!digest.hasContent) return
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        val open = Intent(context, CareerActivity::class.java)
+        val pending = PendingIntent.getActivity(
+            context, 74027, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        )
+        val parts = ArrayList<String>()
+        if (digest.newJobCount > 0) parts += "${digest.newJobCount} yeni ilan adayı"
+        if (digest.watchedNames.isNotEmpty()) parts += "Takip: ${digest.watchedNames.joinToString(", ")}"
+        if (digest.processCount > 0) parts += "${digest.processCount} süreç güncellemesi"
+        val title = if (isMorningDigest) "Aries · Sabah kariyer özeti" else "Aries · Kariyer tarama özeti"
+        val summaryLine = parts.joinToString(" · ")
+        val detailBody = buildString {
+            append(summaryLine)
+            if (digest.sampleTitles.isNotEmpty()) {
+                append("\n")
+                append(digest.sampleTitles.take(4).joinToString("\n") { "• $it" })
+            }
+            append("\nBaşvuru ve son tarih ayrıntılarını resmî sayfada kontrol et.")
+        }
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID)
+            else @Suppress("DEPRECATION") Notification.Builder(context)
+        builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(summaryLine)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .setStyle(Notification.BigTextStyle().bigText(detailBody))
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(74023)
+        manager.cancel(74024)
+        manager.cancel(74025)
+        manager.cancel(74026)
+        manager.notify(74027, builder.build())
+    }
 }
 
 class CareerProcessReminderWorker(context: Context, params: androidx.work.WorkerParameters) :
@@ -2433,7 +2652,7 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                 Triple(hit, eligibility, score)
             }.sortedByDescending { it.third }
 
-            ranked.take(100).forEach { (hit, eligibility, score) ->
+            ranked.take(150).forEach { (hit, eligibility, score) ->
                 val category = CareerSourceCatalog.categoryFor(hit.url)
                 val listingStatus = if (CareerSourceCatalog.isLikelyJobResult(hit.title, hit.snippet)) {
                     "İlan adayı · açık olup olmadığı ve başvuru kabulü sayfada doğrulanmalı"
@@ -2465,10 +2684,10 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
             if (batch.sourceHealth.isNotEmpty()) {
                 CareerSourceHealthStore.save(prefs, batch.sourceHealth)
                 batch.sourceHealth.forEach { sh ->
-                    if (sh.ok) {
-                        AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", sh.name, 200, sh.itemCount, sh.statusText)
-                    } else {
-                        AppDiagnostics.recordError(applicationContext, "İş ve Kariyer", sh.name, null, sh.statusText)
+                    when {
+                        sh.disabled -> AppDiagnostics.recordDisabled(applicationContext, "İş ve Kariyer", sh.name, sh.statusText)
+                        sh.ok -> AppDiagnostics.recordSuccess(applicationContext, "İş ve Kariyer", sh.name, 200, sh.itemCount, sh.statusText)
+                        else -> AppDiagnostics.recordError(applicationContext, "İş ve Kariyer", sh.name, null, sh.statusText)
                     }
                 }
             } else {
@@ -2524,14 +2743,62 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                 .apply()
 
             val watchedCompanyMatches = CareerCompanyWatchStore.matchingHits(prefs, fresh)
-            if (!manualRun && freshJobForAlerts.isNotEmpty()) {
-                CareerMonitorScheduler.notifyNewJobs(applicationContext, freshJobForAlerts.size, freshJobForAlerts.first(), slot)
-            }
-            if (!manualRun && watchedCompanyMatches.isNotEmpty()) {
-                CareerMonitorScheduler.notifyWatchedInstitutions(applicationContext, watchedCompanyMatches)
-            }
-            if (!manualRun && actionableProcessEvents.isNotEmpty()) {
-                CareerMonitorScheduler.notifyProcessUpdates(applicationContext, actionableProcessEvents)
+            if (!manualRun) {
+                val hasUpdates = freshJobForAlerts.isNotEmpty() ||
+                    watchedCompanyMatches.isNotEmpty() ||
+                    actionableProcessEvents.isNotEmpty()
+                if (CareerQuietHours.isQuietHours(now)) {
+                    if (hasUpdates) {
+                        CareerQuietHours.accumulate(
+                            prefs, freshJobForAlerts, watchedCompanyMatches, actionableProcessEvents, now
+                        )
+                    }
+                } else {
+                    val pendingMorning = CareerQuietHours.read(prefs)
+                    if (pendingMorning != null) {
+                        val mergedDigest = CareerQuietHours.accumulate(
+                            prefs, freshJobForAlerts, watchedCompanyMatches, actionableProcessEvents, now
+                        )
+                        CareerQuietHours.clear(prefs)
+                        CareerMonitorScheduler.notifyDigestSummary(
+                            applicationContext, mergedDigest, isMorningDigest = true
+                        )
+                    } else if (hasUpdates) {
+                        val categoryCount = listOf(
+                            freshJobForAlerts.isNotEmpty(),
+                            watchedCompanyMatches.isNotEmpty(),
+                            actionableProcessEvents.isNotEmpty()
+                        ).count { it }
+                        if (categoryCount > 1) {
+                            val batchDigest = CareerQuietHours.PendingDigest(
+                                newJobCount = freshJobForAlerts.size,
+                                sampleTitles = freshJobForAlerts.take(5).map { it.title },
+                                watchedNames = watchedCompanyMatches.map { it.institution.displayName }.distinct(),
+                                processCount = actionableProcessEvents.size,
+                                updatedAtMs = now
+                            )
+                            CareerMonitorScheduler.notifyDigestSummary(
+                                applicationContext, batchDigest, isMorningDigest = false
+                            )
+                        } else {
+                            if (freshJobForAlerts.isNotEmpty()) {
+                                CareerMonitorScheduler.notifyNewJobs(
+                                    applicationContext, freshJobForAlerts.size, freshJobForAlerts.first(), slot
+                                )
+                            }
+                            if (watchedCompanyMatches.isNotEmpty()) {
+                                CareerMonitorScheduler.notifyWatchedInstitutions(
+                                    applicationContext, watchedCompanyMatches
+                                )
+                            }
+                            if (actionableProcessEvents.isNotEmpty()) {
+                                CareerMonitorScheduler.notifyProcessUpdates(
+                                    applicationContext, actionableProcessEvents
+                                )
+                            }
+                        }
+                    }
+                }
             }
             androidx.work.ListenableWorker.Result.success()
         } catch (e: Exception) {

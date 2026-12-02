@@ -44,6 +44,41 @@ class FullDiffSecretScanTest(unittest.TestCase):
         oversized_hunk = "@@ -1 +1 @@\n+" + ("x" * 13000) + "\n"
         self.assertIsNone(denetle.split_diff(preamble + oversized_hunk))
 
+    def test_deleted_secret_line_does_not_trigger_secret_block(self):
+        cleanup_diff = (
+            "diff --git a/.env b/.env\n"
+            "--- a/.env\n"
+            "+++ b/.env\n"
+            "@@ -1 +0,0 @@\n"
+            "-GROQ_API_KEY=sk-" + ("B" * 32) + "\n"
+        )
+        self.assertFalse(denetle.contains_secret(cleanup_diff))
+
+    def test_accepts_markdown_bold_onay_verdict(self):
+        fake_diff = (
+            "diff --git a/Main.kt b/Main.kt\n"
+            "--- a/Main.kt\n"
+            "+++ b/Main.kt\n"
+            "@@ -1 +1 @@\n"
+            "+val ok = true\n"
+        )
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return (
+                    b'{"choices":[{"message":{"content":"Incelendi.\\n**ONAY**\\n"}}]}'
+                )
+
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-only-placeholder"}):
+            result = denetle.review_diff(fake_diff, opener=lambda *_args, **_kw: FakeResponse())
+        self.assertTrue(result.endswith("\nONAY"))
+
 
 if __name__ == "__main__":
     unittest.main()

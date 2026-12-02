@@ -20,6 +20,102 @@ data class CareerListingFacts(
     val kpssScoreType: String? = null
 )
 
+object CareerTextCleaner {
+    private val ocrCodeDumpRegex = Regex(
+        """(?:\b[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}[-_]?[0-9]{5,}\b(?:\s*[-–,/]\s*)?){2,}|""" +
+            """\b(?:[A-Za-z]{1,4}\d{5,}|\d{5,}[A-Za-z]{1,4}|[Ss]p\d{5,}|[Bb]\d{6,})\b"""
+    )
+    private val junkSymbolsRegex = Regex("""[#*_~=|]{3,}|-{4,}|_{3,}""")
+    private val camelBoundaryRegex = Regex("""([a-zçğıöşü])([A-ZÇĞİÖŞÜ])""")
+    private val letterDigitBoundaryRegex = Regex("""(?<!\b[Pp])(?<!\b[AaBbCcDdEe])([a-zçğıöşüA-ZÇĞİÖŞÜ]{3,})(\d{2,})""")
+    private val digitLetterBoundaryRegex = Regex("""(\d{2,})([a-zçğıöşüA-ZÇĞİÖŞÜ]{3,})""")
+    private val punctuationSpaceRegex = Regex("""([,;])([A-Za-zÇĞİÖŞÜçğıöşü])""")
+    private val colonSpaceRegex = Regex("""([A-Za-zÇĞİÖŞÜçğıöşü]):([A-Za-zÇĞİÖŞÜçğıöşü0-9])""")
+
+    fun cleanText(raw: String): String {
+        if (raw.isBlank()) return ""
+        var text = raw
+            .replace('\u00A0', ' ')
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+        // Protect URLs while cleaning spacing/code tokens
+        val urls = ArrayList<String>()
+        text = Regex("""https?://\S+""").replace(text) { match ->
+            val idx = urls.size
+            urls += match.value
+            " __URL_${idx}__ "
+        }
+        text = ocrCodeDumpRegex.replace(text, " ")
+        text = junkSymbolsRegex.replace(text, " ")
+        text = camelBoundaryRegex.replace(text, "$1 $2")
+        text = letterDigitBoundaryRegex.replace(text, "$1 $2")
+        text = digitLetterBoundaryRegex.replace(text, "$1 $2")
+        text = punctuationSpaceRegex.replace(text, "$1 $2")
+        text = colonSpaceRegex.replace(text, "$1: $2")
+        // Collapse repeated separators left after stripping OCR tokens
+        text = text.replace(Regex("""(?:\s*[-–·|]\s*){2,}"""), " · ")
+            .replace(Regex("""^[\s\-–·|,;:]+|[\s\-–·|,;:]+$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        urls.forEachIndexed { idx, url ->
+            text = text.replace("__URL_${idx}__", url)
+        }
+        return deduplicateRepeatedPhrases(text)
+    }
+
+    fun cleanTitle(raw: String): String {
+        val cleaned = cleanText(raw)
+        if (cleaned.isBlank()) return ""
+        // Remove exact half duplication: "X Duyurusu X Duyurusu" or "X - X"
+        val words = cleaned.split(" ").filter { it.isNotBlank() }
+        if (words.size >= 4 && words.size % 2 == 0) {
+            val half = words.size / 2
+            val firstHalf = words.take(half).joinToString(" ")
+            val secondHalf = words.drop(half).joinToString(" ")
+            if (firstHalf.equals(secondHalf, ignoreCase = true)) {
+                return firstHalf
+            }
+        }
+        val sepParts = cleaned.split(Regex("""\s+[—\-|·]\s+""")).map { it.trim() }.filter { it.isNotBlank() }
+        if (sepParts.size >= 2) {
+            val distinctParts = ArrayList<String>()
+            sepParts.forEach { part ->
+                if (distinctParts.none { it.equals(part, ignoreCase = true) }) {
+                    distinctParts += part
+                }
+            }
+            if (distinctParts.size != sepParts.size) {
+                return distinctParts.joinToString(" · ")
+            }
+        }
+        return cleaned
+    }
+
+    fun cleanSnippet(rawSnippet: String, title: String = ""): String {
+        var cleaned = cleanText(rawSnippet)
+        val cleanTitleText = cleanTitle(title)
+        if (cleanTitleText.length >= 10 && cleaned.startsWith(cleanTitleText, ignoreCase = true)) {
+            cleaned = cleaned.substring(cleanTitleText.length).trimStart(' ', '-', '—', '·', ':', '|')
+        }
+        return cleaned
+    }
+
+    private fun deduplicateRepeatedPhrases(text: String): String {
+        if (text.length < 16) return text
+        val segments = text.split(" · ").map { it.trim() }.filter { it.isNotBlank() }
+        if (segments.size > 1) {
+            val unique = ArrayList<String>()
+            segments.forEach { seg ->
+                if (unique.none { it.equals(seg, ignoreCase = true) }) {
+                    unique += seg
+                }
+            }
+            return unique.joinToString(" · ")
+        }
+        return text
+    }
+}
+
 object CareerListingIntelligence {
     private fun normalize(value: String): String = value.lowercase(Locale("tr", "TR"))
         .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')

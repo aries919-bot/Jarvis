@@ -403,4 +403,41 @@ class FinanceDataTest {
         assertEquals(1.0, restored["THYAO.IS"]!!.quote.changePercent!!, 0.01)
         assertEquals(3, restored["THYAO.IS"]!!.series1M.size)
     }
+
+    @Test
+    fun parseYahooChart_parsesXu100IndexSeriesAndNullPointsSafely() {
+        // SENTETİK ÖRNEK: XU100.IS 1 yıllık/uzun aralıklı seri ve aralardaki null değerler filtrelenmeli
+        val json = """
+            {
+              "chart": {
+                "result": [
+                  {
+                    "meta": {
+                      "currency": "TRY",
+                      "symbol": "XU100.IS",
+                      "shortName": "BIST 100",
+                      "regularMarketPrice": 10250.40,
+                      "regularMarketPreviousClose": 10100.00,
+                      "regularMarketTime": 1795957200
+                    },
+                    "timestamp": [1764421200, 1780000000, 1795957200],
+                    "indicators": {
+                      "quote": [
+                        { "close": [9200.0, null, 10250.40] }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val xu100 = FinanceData.parseYahooChart("XU100.IS", json)
+        assertEquals("XU100.IS", xu100.quote.symbol)
+        assertEquals("BIST 100 Endeksi", xu100.name)
+        assertEquals(10250.40, xu100.quote.current, 0.01)
+        assertEquals(10100.00, xu100.quote.previousClose!!, 0.01)
+        assertEquals(2, xu100.series1M.size)
+        assertTrue(xu100.series1M.last().timestampSeconds - xu100.series1M.first().timestampSeconds > 150L * 86_400L)
+    }
 }

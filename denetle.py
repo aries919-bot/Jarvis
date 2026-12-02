@@ -21,8 +21,20 @@ SECRET_PATTERNS = (
 )
 
 
+def _added_or_context_diff_text(diff):
+    kept = []
+    for line in diff.splitlines():
+        if line.startswith(("diff --git ", "index ", "--- ", "+++ ", "@@ ")):
+            continue
+        if line.startswith("-"):
+            continue
+        kept.append(line[1:] if line.startswith("+") else line)
+    return "\n".join(kept)
+
+
 def contains_secret(diff):
-    return any(pattern.search(diff) for pattern in SECRET_PATTERNS)
+    scanned = _added_or_context_diff_text(diff)
+    return any(pattern.search(scanned) for pattern in SECRET_PATTERNS)
 
 
 def _split_large_file_section(section, max_chars):
@@ -115,6 +127,14 @@ def _model_review(part, part_no, part_count, opener=None):
     return content.strip()
 
 
+def _final_verdict(text):
+    for line in reversed(text.splitlines()):
+        normalized = line.strip().strip("*").strip()
+        if normalized:
+            return normalized
+    return ""
+
+
 def review_diff(diff, opener=None):
     # Full diff is scanned before any outbound model request.
     if not isinstance(diff, str) or not diff.strip():
@@ -129,7 +149,7 @@ def review_diff(diff, opener=None):
         for index, part in enumerate(parts, 1):
             answer = _model_review(part, index, len(parts), opener=opener)
             results.append(answer)
-            if answer.splitlines()[-1].strip() != "ONAY":
+            if _final_verdict(answer) != "ONAY":
                 return "\n\n".join(results) + "\nRED"
     except Exception as exc:
         return "RED: denetim hatası (" + type(exc).__name__ + ")"
@@ -145,7 +165,7 @@ def main():
         return 1
     result = review_diff(diff)
     print(result)
-    return 0 if result.splitlines()[-1] == "ONAY" else 1
+    return 0 if _final_verdict(result) == "ONAY" else 1
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
         <domain includeSubdomains="true">osym.gov.tr</domain>
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="@raw/globalsign_root_r46" />
+            <certificates src="user" />
         </trust-anchors>
     </domain-config>
 </network-security-config>

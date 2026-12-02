@@ -1,6 +1,9 @@
 package com.cem.jarvis
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -15,7 +18,8 @@ data class DiagnosticSourceEntry(
     val httpCode: Int?,
     val itemCount: Int,
     val ok: Boolean,
-    val message: String
+    val message: String,
+    val disabled: Boolean = false
 )
 
 data class DiagnosticErrorEntry(
@@ -91,7 +95,8 @@ class DiagnosticsBuffer(private val maxErrors: Int = 50) {
             httpCode = httpCode,
             itemCount = prev?.itemCount ?: 0,
             ok = false,
-            message = safeReason
+            message = safeReason,
+            disabled = false
         )
         errors.add(
             0,
@@ -108,15 +113,69 @@ class DiagnosticsBuffer(private val maxErrors: Int = 50) {
     }
 
     @Synchronized
+    fun recordDisabled(
+        group: String,
+        sourceName: String,
+        message: String = "Devre dışı",
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val key = "${group.trim()}::${sourceName.trim()}"
+        val prev = sources[key]
+        sources[key] = DiagnosticSourceEntry(
+            group = group.trim(),
+            sourceName = sourceName.trim(),
+            lastSuccessAtMs = prev?.lastSuccessAtMs ?: 0L,
+            lastAttemptAtMs = nowMs,
+            httpCode = null,
+            itemCount = 0,
+            ok = false,
+            message = DiagnosticsSanitizer.maskReason(message.ifBlank { "Devre dışı" }, 120),
+            disabled = true
+        )
+    }
+
+    @Synchronized
     fun snapshotSources(): List<DiagnosticSourceEntry> = sources.values.toList()
 
     @Synchronized
     fun snapshotErrors(): List<DiagnosticErrorEntry> = errors.toList()
 
     @Synchronized
+    fun snapshotErrorsWithin(
+        windowMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<DiagnosticErrorEntry> {
+        if (windowMs <= 0L) return emptyList()
+        return errors
+            .filter { entry ->
+                val age = nowMs - entry.timestampMs
+                entry.timestampMs > 0L && age in 0L..windowMs
+            }
+            .sortedByDescending { it.timestampMs }
+    }
+
+    @Synchronized
     fun clear() {
         sources.clear()
         errors.clear()
+    }
+
+    private fun isRemovedGoogleNewsFeed(group: String, sourceName: String, message: String): Boolean {
+        val removedNames = setOf(
+            "Gündem",
+            "Türkiye",
+            "Kamu & İŞKUR",
+            "KPSS & Memur",
+            "Belediye Staj & Kura"
+        )
+        val normName = sourceName.trim()
+        val normMsg = message.lowercase(Locale.ROOT)
+        if (normName in removedNames && (group.equals("Haberler", true) || group.equals("İş ve Kariyer", true))) {
+            return true
+        }
+        return normName.contains("Google Haber", ignoreCase = true) ||
+            normName.contains("news.google", ignoreCase = true) ||
+            normMsg.contains("news.google")
     }
 
     @Synchronized
@@ -129,7 +188,8 @@ class DiagnosticsBuffer(private val maxErrors: Int = 50) {
                 val o = arr.optJSONObject(i) ?: continue
                 val g = o.optString("group").trim()
                 val s = o.optString("sourceName").trim()
-                if (g.isEmpty() || s.isEmpty()) continue
+                val rawMsg = o.optString("message", "")
+                if (g.isEmpty() || s.isEmpty() || isRemovedGoogleNewsFeed(g, s, rawMsg)) continue
                 val code = if (o.has("httpCode") && !o.isNull("httpCode")) o.optInt("httpCode") else null
                 sources["$g::$s"] = DiagnosticSourceEntry(
                     group = g,
@@ -139,7 +199,8 @@ class DiagnosticsBuffer(private val maxErrors: Int = 50) {
                     httpCode = code,
                     itemCount = o.optInt("itemCount", 0),
                     ok = o.optBoolean("ok", false),
-                    message = DiagnosticsSanitizer.maskReason(o.optString("message", ""), 120)
+                    message = DiagnosticsSanitizer.maskReason(rawMsg, 120),
+                    disabled = o.optBoolean("disabled", false)
                 )
             }
         }
@@ -147,12 +208,16 @@ class DiagnosticsBuffer(private val maxErrors: Int = 50) {
             val arr = JSONArray(errorsJson.orEmpty().ifBlank { "[]" })
             for (i in 0 until minOf(arr.length(), maxErrors)) {
                 val o = arr.optJSONObject(i) ?: continue
+                val g = o.optString("group", "--")
+                val s = o.optString("sourceName", "--")
+                val reason = o.optString("reason", "")
+                if (isRemovedGoogleNewsFeed(g, s, reason)) continue
                 errors.add(
                     DiagnosticErrorEntry(
                         timestampMs = o.optLong("timestampMs", 0L),
-                        group = o.optString("group", "--"),
-                        sourceName = o.optString("sourceName", "--"),
-                        reason = DiagnosticsSanitizer.maskReason(o.optString("reason", ""), 180)
+                        group = g,
+                        sourceName = s,
+                        reason = DiagnosticsSanitizer.maskReason(reason, 180)
                     )
                 )
             }
@@ -173,6 +238,7 @@ class DiagnosticsBuffer(private val maxErrors: Int = 50) {
                     .put("itemCount", entry.itemCount)
                     .put("ok", entry.ok)
                     .put("message", entry.message)
+                    .put("disabled", entry.disabled)
             )
         }
         return arr.toString()
@@ -197,16 +263,29 @@ class DiagnosticsBuffer(private val maxErrors: Int = 50) {
 object AppDiagnostics {
     const val PREF_SOURCES = "aries_diag_sources_v1"
     const val PREF_ERRORS = "aries_diag_errors_v1"
+    const val TWENTY_FOUR_HOURS_MS = 24L * 60L * 60L * 1000L
 
     private val lock = Any()
     private val buffer = DiagnosticsBuffer(maxErrors = 50)
     @Volatile
     private var loaded = false
+    private val _updateTick = MutableStateFlow(0L)
+    val updateTick: StateFlow<Long> = _updateTick.asStateFlow()
 
     private fun ensureLoaded(context: Context) {
         if (loaded) return
         val prefs = context.applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
-        buffer.loadFromJson(prefs.getString(PREF_SOURCES, null), prefs.getString(PREF_ERRORS, null))
+        val rawSources = prefs.getString(PREF_SOURCES, null)
+        val rawErrors = prefs.getString(PREF_ERRORS, null)
+        buffer.loadFromJson(rawSources, rawErrors)
+        val cleanedSources = buffer.exportSourcesJson()
+        val cleanedErrors = buffer.exportErrorsJson()
+        if ((rawSources != null && rawSources != cleanedSources) || (rawErrors != null && rawErrors != cleanedErrors)) {
+            prefs.edit()
+                .putString(PREF_SOURCES, cleanedSources)
+                .putString(PREF_ERRORS, cleanedErrors)
+                .apply()
+        }
         loaded = true
     }
 
@@ -232,6 +311,7 @@ object AppDiagnostics {
             buffer.recordSuccess(group, sourceName, httpCode, itemCount, message)
             persist(app)
         }
+        _updateTick.value += 1L
     }
 
     fun recordError(
@@ -247,6 +327,22 @@ object AppDiagnostics {
             buffer.recordError(group, sourceName, httpCode, reason)
             persist(app)
         }
+        _updateTick.value += 1L
+    }
+
+    fun recordDisabled(
+        context: Context?,
+        group: String,
+        sourceName: String,
+        message: String = "Devre dışı"
+    ) {
+        val app = context?.applicationContext ?: return
+        synchronized(lock) {
+            ensureLoaded(app)
+            buffer.recordDisabled(group, sourceName, message)
+            persist(app)
+        }
+        _updateTick.value += 1L
     }
 
     fun sources(context: Context): List<DiagnosticSourceEntry> {
@@ -265,6 +361,17 @@ object AppDiagnostics {
         }
     }
 
+    fun errorsLast24Hours(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<DiagnosticErrorEntry> {
+        val app = context.applicationContext
+        synchronized(lock) {
+            ensureLoaded(app)
+            return buffer.snapshotErrorsWithin(TWENTY_FOUR_HOURS_MS, nowMs)
+        }
+    }
+
     fun clear(context: Context) {
         val app = context.applicationContext
         synchronized(lock) {
@@ -275,6 +382,7 @@ object AppDiagnostics {
                 .remove(PREF_ERRORS)
                 .apply()
         }
+        _updateTick.value += 1L
     }
 
     fun formatTime(ms: Long): String {
@@ -294,10 +402,19 @@ object AppDiagnostics {
                 appendLine("- Henüz kayıtlı kaynak yok.")
             } else {
                 srcList.forEach { s ->
-                    val status = if (s.ok) "BAŞARILI" else "HATA"
+                    val status = when {
+                        s.disabled -> "DEVRE DIŞI"
+                        s.ok -> "BAŞARILI"
+                        else -> "HATA"
+                    }
                     val code = s.httpCode?.toString() ?: "--"
                     val okTime = formatTime(s.lastSuccessAtMs)
-                    appendLine("- [${s.group}] ${s.sourceName}: $status · HTTP $code · ${s.itemCount} öğe · Son başarı: $okTime · ${s.message}")
+                    val readLabel = if (s.group == "İş ve Kariyer") {
+                        "${s.itemCount} ilan okundu"
+                    } else {
+                        "${s.itemCount} öğe okundu"
+                    }
+                    appendLine("- [${s.group}] ${s.sourceName}: $status · HTTP $code · $readLabel · Son başarı: $okTime · ${s.message}")
                 }
             }
             appendLine()

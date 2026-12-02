@@ -328,6 +328,45 @@ object KpssEngine {
                 isOfficialOsym = true
             )
         }
+
+        // ÖSYM Sınav Takvimi sayfası çoğu satırı <table> içinde bağlantısız ya da aynı URL ile sunar;
+        // ilgili bölümü ayrıştırıp sınav takvimi öğelerini ekle.
+        if (baseUrl.contains("SinavTakvimi", ignoreCase = true) || out.isEmpty()) {
+            val rowSeen = out.map { it.title.lowercase(trLocale) }.toMutableSet()
+            for (tr in doc.select("table tr")) {
+                if (out.size >= maxItems) break
+                val cells = tr.select("td").map { NewsFeedParser.stripHtml(it.text()) }.filter { it.isNotBlank() }
+                if (cells.size < 2) continue
+                val examTitle = cells.firstOrNull { c ->
+                    c.length >= 4 && !Regex("""^\d{1,2}[./-]\d{1,2}[./-]\d{4}""").containsMatchIn(c)
+                } ?: continue
+                if (NewsFeedParser.isGarbageHeadline(examTitle) || NewsFeedParser.isStaticInstitutionOrTable(examTitle)) continue
+                val rowText = cells.joinToString(" · ")
+                val examDateMs = NewsDateParser.extractEmbeddedDateMs(rowText)
+                val rowLink = tr.selectFirst("a[href]")?.absUrl("href")
+                    ?.let { UrlSafety.sanitizeHttpsUrl(it) }
+                    ?.takeIf { it.contains("osym.gov.tr", ignoreCase = true) }
+                    ?: baseUrl
+                val key = examTitle.lowercase(trLocale)
+                if (!rowSeen.add(key)) continue
+                val label = if (examDateMs != null && examDateMs > 0L) {
+                    SimpleDateFormat("dd.MM.yyyy", trLocale).apply { timeZone = istanbulTz }.format(Date(examDateMs))
+                } else {
+                    CareerCadreRadar.FALLBACK_DATE_MESSAGE
+                }
+                val itemUrl = if (rowLink == baseUrl) "$baseUrl#takvim-${key.hashCode()}" else rowLink
+                out += KpssAnnouncement(
+                    id = itemUrl.hashCode().toString(),
+                    title = if (rowText.length > examTitle.length && cells.size > 1) "$examTitle (${cells.drop(1).take(2).joinToString(" · ")})" else examTitle,
+                    url = rowLink,
+                    source = sourceLabel,
+                    publishedAtMs = examDateMs,
+                    publishedLabel = label,
+                    category = "Sınav Takvimi",
+                    isOfficialOsym = true
+                )
+            }
+        }
         return out
     }
 
@@ -436,7 +475,8 @@ object KpssEngine {
                     url = pageUrl,
                     connectTimeoutMs = 8000,
                     readTimeoutMs = 15000,
-                    extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+                    extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9"),
+                    maxBytes = 4 * 1024 * 1024
                 )
                 val code = cond.code
                 if (code != 304 && code !in 200..299) {
@@ -444,7 +484,8 @@ object KpssEngine {
                     statusNotes += "$label: HTTP $code"
                     continue
                 }
-                val parsed = parseOsymHtml(cond.body, pageUrl, label)
+                val maxParse = if (pageUrl.contains("SinavTakvimi", ignoreCase = true)) 60 else 25
+                val parsed = parseOsymHtml(cond.body, pageUrl, label, maxItems = maxParse)
                 collected.addAll(parsed)
                 if (parsed.isNotEmpty() || cond.fromConditionalCache) osymOk = true
                 AppDiagnostics.recordSuccess(

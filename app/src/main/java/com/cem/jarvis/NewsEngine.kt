@@ -54,7 +54,9 @@ data class NewsFeedSource(
     val id: String,
     val name: String,
     val url: String,
-    val tab: NewsTab
+    val tab: NewsTab,
+    val disabled: Boolean = false,
+    val disabledReason: String = ""
 )
 
 data class NewsItem(
@@ -844,13 +846,17 @@ object NewsEngine {
             id = "aa_career",
             name = "AA · Kamu & KPSS",
             url = "https://www.aa.com.tr/tr/rss/default?cat=guncel",
-            tab = NewsTab.CAREER
+            tab = NewsTab.CAREER,
+            disabled = true,
+            disabledReason = "Devre dışı · Kamu & KPSS filtresinde 0 öğe döndüğü için kapatıldı"
         ),
         NewsFeedSource(
             id = "ntv_career",
             name = "NTV · Türkiye & İstihdam",
             url = "https://www.ntv.com.tr/turkiye.rss",
-            tab = NewsTab.CAREER
+            tab = NewsTab.CAREER,
+            disabled = true,
+            disabledReason = "Devre dışı · HTTP 403 / 0 öğe nedeniyle kapatıldı"
         )
     )
 
@@ -939,8 +945,17 @@ object NewsEngine {
         }
 
         try {
-            val sources = sourcesFor(tab)
-            val tasks = sources.map { source ->
+            val allSources = sourcesFor(tab)
+            val activeSources = allSources.filterNot { it.disabled }
+            allSources.filter { it.disabled }.forEach { disabledSrc ->
+                AppDiagnostics.recordDisabled(
+                    app,
+                    "Haberler",
+                    disabledSrc.name,
+                    disabledSrc.disabledReason.ifBlank { "Devre dışı" }
+                )
+            }
+            val tasks = activeSources.map { source ->
                 Callable<Pair<List<NewsItem>, String?>> {
                     fetchSingleSource(app, cache, source)
                 }
@@ -949,7 +964,7 @@ object NewsEngine {
             var failures = 0
             var firstError: String? = null
 
-            val futures = fetchExecutor.invokeAll(tasks, 25, TimeUnit.SECONDS)
+            val futures = if (tasks.isEmpty()) emptyList() else fetchExecutor.invokeAll(tasks, 25, TimeUnit.SECONDS)
             for (future in futures) {
                 val result = runCatching { future.get() }.getOrElse { err ->
                     Pair(emptyList(), err.message ?: "Zaman aşımı")
@@ -964,7 +979,7 @@ object NewsEngine {
             val withCareer = mergeCareerLocalAnnouncements(prefs, tab, collected)
             val merged = NewsFeedParser.sortAndDeduplicate(withCareer)
 
-            if (merged.isNotEmpty() && failures < sources.size) {
+            if (merged.isNotEmpty() && failures < activeSources.size.coerceAtLeast(1)) {
                 cache.saveTabItems(tab, merged)
                 return NewsLoadResult(
                     tab = tab,
@@ -973,7 +988,7 @@ object NewsEngine {
                     fromCache = false,
                     isStaleOrOffline = failures > 0,
                     failedSources = failures,
-                    totalSources = sources.size,
+                    totalSources = activeSources.size,
                     errorMessage = if (failures > 0) "$failures kaynak geçici olarak yanıt vermedi." else null
                 )
             }
@@ -989,7 +1004,7 @@ object NewsEngine {
                     fromCache = true,
                     isStaleOrOffline = true,
                     failedSources = failures,
-                    totalSources = sources.size,
+                    totalSources = activeSources.size,
                     errorMessage = firstError ?: "Çevrimdışı önbellek gösteriliyor."
                 )
             } else {
@@ -1000,7 +1015,7 @@ object NewsEngine {
                     fromCache = false,
                     isStaleOrOffline = true,
                     failedSources = failures,
-                    totalSources = sources.size,
+                    totalSources = activeSources.size,
                     errorMessage = firstError ?: "Haber akışına ulaşılamadı."
                 )
             }
@@ -1014,6 +1029,7 @@ object NewsEngine {
         cache: NewsCacheStore,
         source: NewsFeedSource
     ): Pair<List<NewsItem>, String?> {
+        if (source.disabled) return Pair(emptyList(), null)
         val cachedForFeed = cache.readFeedItems(source.id)
         return try {
             val uri = URI(source.url)
@@ -1267,7 +1283,14 @@ class NewsSyncWorker(
             NewsSyncScheduler.notifyNewKpssNews(applicationContext, career.items)
             runCatching { KpssEngine.fetchOsymLive(applicationContext) }
             Result.success()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppDiagnostics.recordError(
+                applicationContext,
+                "Haberler",
+                "NewsSyncWorker",
+                null,
+                e.message ?: "Arka plan haber senkronizasyon hatası"
+            )
             Result.retry()
         }
     }

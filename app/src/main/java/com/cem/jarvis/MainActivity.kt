@@ -203,6 +203,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         NewsSyncScheduler.schedule(applicationContext)
         FinanceAlerts.ensureScheduledIfActive(applicationContext)
         FootballMatchScheduler.scheduleIfSelected(applicationContext)
+        CareerMonitorScheduler.scheduleIfEnabled(applicationContext)
         if (requestedPage == PAGE_HOME) sayGizli(greeting())
     }
 
@@ -998,21 +999,29 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }, LinearLayout.LayoutParams(0, -2, 1f))
         add(col, newsBtnRow)
 
-        add(col, Ui.section(this, "Borsa"))
+        add(col, Ui.section(this, "Piyasa ve Borsa"))
         val missingBox = Ui.column(this)
-        missingBox.addView(Ui.card(this, "Finnhub için anahtar eklenmemiş."))
-        val goBtn = Ui.primary(this, "Ayarlar'a git") { openSettingsApiKeys() }
-        missingBox.addView(goBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        missingBox.addView(Ui.card(this, "Döviz, altın ve BIST anahtarsız çalışır; küresel hisseler için Finnhub anahtarı eklenebilir."))
+        val missingRow = Ui.row(this)
+        missingRow.addView(Ui.primary(this, "Piyasa Merkezi") {
+            startActivity(Intent(this, FinanceActivity::class.java))
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        missingRow.addView(Ui.button(this, "Ayarlar'a git") { openSettingsApiKeys() }, LinearLayout.LayoutParams(0, -2, 1f))
+        missingBox.addView(missingRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         stockMissingContainer = missingBox
         add(col, missingBox)
 
         val readyBox = Ui.column(this)
         stockView = Ui.card(this, "İzlenen hisse yok.")
         readyBox.addView(stockView)
-        val refreshStocksBtn = Ui.button(this, "Fiyatları yenile") {
+        val readyRow = Ui.row(this)
+        readyRow.addView(Ui.primary(this, "Piyasa Merkezi") {
+            startActivity(Intent(this, FinanceActivity::class.java))
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        readyRow.addView(Ui.button(this, "Fiyatları yenile") {
             if (isOnline()) fetchWatchlist() else setStockText(NO_NET)
-        }
-        readyBox.addView(refreshStocksBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        readyBox.addView(readyRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         stockReadyContainer = readyBox
         add(col, readyBox)
         refreshAssistStockSection()
@@ -1347,6 +1356,11 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         add(col, Ui.listRow(this, "globe", "Kaynak ve Hata Tanılaması", "Piyasa, Film, Kariyer ve Haberler son durumları", null) {
             showDiagnosticsSheet()
         })
+        if (BuildConfig.DEBUG) {
+            add(col, Ui.listRow(this, "file", "Debug Log (WorkManager)", "Canlı arka plan işleri, 24 saatlik hatalar ve RAPOR.md", null) {
+                startActivity(Intent(this, DebugLogActivity::class.java))
+            })
+        }
         add(col, Ui.button(this, "Tüm uygulama verilerini temizle") {
             confirm("Sohbetler, dosyalar, hatırlatıcılar ve modül verileri silinsin mi?", {
                 store.clearAllData(keepKeys = false)
@@ -1393,10 +1407,16 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             } else {
                 for (s in sources) {
                     val codeLabel = s.httpCode?.toString() ?: "--"
-                    val sub = "HTTP $codeLabel · ${s.itemCount} öğe · Son başarı: ${AppDiagnostics.formatTime(s.lastSuccessAtMs)}\n${s.message}"
+                    val statusLabel = when {
+                        s.disabled -> "Devre dışı"
+                        s.ok -> "Başarılı"
+                        else -> "Hata"
+                    }
+                    val readLabel = if (s.group == "İş ve Kariyer") "${s.itemCount} ilan okundu" else "${s.itemCount} öğe okundu"
+                    val sub = "$statusLabel · HTTP $codeLabel · $readLabel · Son başarı: ${AppDiagnostics.formatTime(s.lastSuccessAtMs)}\n${s.message}"
                     val row = Ui.listRow(
                         this,
-                        if (s.ok) "check" else "info",
+                        if (!s.disabled && s.ok) "check" else "info",
                         "${s.group} · ${s.sourceName}",
                         sub,
                         null,
@@ -1639,6 +1659,12 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         sideList.addView(drawerItem("info", "Uygulama Hakkında") {
             closeSide(); MainUiSheets.showAboutSheet(this, ABOUT)
         })
+        if (BuildConfig.DEBUG) {
+            sideList.addView(drawerItem("file", "Debug Log") {
+                closeSide()
+                startActivity(Intent(this, DebugLogActivity::class.java))
+            })
+        }
 
         sc.addView(sideList)
         p.addView(sc, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -2094,7 +2120,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun localCommand(raw: String, s: String): Boolean {
         if (Regex("^(yardım|ne yapabilirsin|komutlar)$").containsMatchIn(s)) {
-            say("Saat, tarih, batarya, depolama, alarm, zamanlayıcı, hatırlatma, takvim, arama, mesaj, müzik, ayarlar, fener, kamera, hesaplama, görevler ve dosyalar.")
+            say("Saat, tarih, batarya, depolama, alarm, zamanlayıcı, hatırlatma, takvim, arama, mesaj, müzik, ayarlar, fener, kamera, hesaplama, görevler, dosyalar, haberler, spor haberleri, iş ve kariyer, KPSS, piyasa merkezi ve film/dizi.")
             return true
         }
 
@@ -2191,6 +2217,31 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         if (Regex("^(iş haberleri|is haberleri|iş ve kariyer haberleri|kariyer haberleri)$").containsMatchIn(s)) {
             startActivity(Intent(this, NewsActivity::class.java).putExtra(NewsActivity.EXTRA_NEWS_TAB, NewsTab.CAREER.index))
             say("İş ve kariyer haberleri açılıyor.")
+            return true
+        }
+        if (Regex("^(spor haberleri|futbol haberleri|spor|futbol)$").containsMatchIn(s)) {
+            startActivity(Intent(this, NewsActivity::class.java).putExtra(NewsActivity.EXTRA_NEWS_TAB, NewsTab.SPORTS.index))
+            say("Spor ve futbol haberleri açılıyor.")
+            return true
+        }
+        if (Regex("^(iş ve kariyer|iş ilanları|is ilanlari|kariyer|kariyer merkezi)$").containsMatchIn(s)) {
+            startActivity(Intent(this, CareerActivity::class.java))
+            say("İş ve kariyer merkezi açılıyor.")
+            return true
+        }
+        if (Regex("^(kpss|kpss merkezi|kpss takvimi|ösym duyuruları)$").containsMatchIn(s)) {
+            startActivity(Intent(this, CareerActivity::class.java).putExtra(CareerActivity.EXTRA_OPEN_KPSS, true))
+            say("KPSS ve ÖSYM merkezi açılıyor.")
+            return true
+        }
+        if (Regex("^(piyasa|piyasa merkezi|döviz ve altın|altın ve döviz|borsa merkezi|bist)$").containsMatchIn(s)) {
+            startActivity(Intent(this, FinanceActivity::class.java))
+            say("Piyasa merkezi açılıyor.")
+            return true
+        }
+        if (Regex("^(film ve dizi|film dizi|filmler|diziler)( aç)?$").containsMatchIn(s)) {
+            startActivity(Intent(this, com.cem.jarvis.media.FilmDiziActivity::class.java))
+            say("Film ve dizi merkezi açılıyor.")
             return true
         }
         if (Regex("^haberleri (oku|getir|göster)$").containsMatchIn(s)) {
