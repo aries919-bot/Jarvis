@@ -7,14 +7,6 @@ plugins {
 android {
     namespace = "com.cem.jarvis"
     compileSdk = 34
-    signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
     defaultConfig {
         applicationId = "com.cem.jarvis"
         minSdk = 24
@@ -35,7 +27,6 @@ android {
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
         }
     }
 }
