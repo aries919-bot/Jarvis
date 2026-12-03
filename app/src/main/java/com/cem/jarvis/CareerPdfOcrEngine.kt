@@ -95,7 +95,7 @@ object CareerPdfOcrEngine {
                 initialUrl = url,
                 connectTimeoutMs = 9000,
                 readTimeoutMs = 18000,
-                extraHeaders = mapOf("Accept" to "application/pdf,*/*")
+                extraHeaders = if (url.contains("kamuilan.sbb.gov.tr")) mapOf("Accept" to "application/pdf,*/*", "Referer" to "https://kamuilan.sbb.gov.tr/") else mapOf("Accept" to "application/pdf,*/*")
             )
             if (conn.responseCode !in 200..299) {
                 return PdfOcrResult(
