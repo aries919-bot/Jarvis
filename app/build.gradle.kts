@@ -25,8 +25,20 @@ android {
         buildConfig = true
     }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+    signingConfigs {
+        val ksPath = System.getenv("KEYSTORE_PATH")
+        if (ksPath != null && file(ksPath).exists()) {
+            create("fixed") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASS")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASS")
+            }
+        }
+    }
     buildTypes {
         debug {
+            signingConfigs.findByName("fixed")?.let { signingConfig = it }
         }
     }
 }
