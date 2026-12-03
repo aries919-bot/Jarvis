@@ -1,0 +1,82 @@
+package com.cem.jarvis
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Test metinleri sentetiktir; gerçek bir ilandan alınmamıştır. */
+class CareerDocumentFactsTest {
+
+    private val sample = """
+        Genel Müdürlüğümüze bağlı Sakarya Bölge Müdürlüğümüzde daimi işçi alımı yapılacaktır.
+        Adaylar, başvurularını Sakarya Çalışma ve İş Kurumu İl Müdürlüğünden veya İş Kurumu (İŞKUR)
+        internet sitesi üzerinden online olarak yapacaktır.
+        İşçiler ortaöğretim (lise ve dengi) düzeyinde noter kurası ile belirlenecektir.
+        Adaylar diploma aslı, nüfus cüzdan fotokopisi, ikamet ve askerlik durum belgesi ile adli sicil kaydını teslim eder.
+        Elektrik-Elektronik Teknolojisi Alanı;
+        -Elektrik Tesisatları
+        Raylı Sistemler Teknolojisi Alanının;
+    """.trimIndent()
+
+    private fun facts() = CareerDocumentFacts.apply(null, "https://example.invalid/ilan", "Örnek Alım", sample)
+
+    @Test
+    fun documentFillsSummaryFields() {
+        val meta = facts()
+        assertTrue(meta.education.orEmpty().startsWith("Ortaöğretim / Lise"))
+        assertTrue(meta.education.orEmpty().contains("Elektrik-Elektronik Teknolojisi"))
+        assertTrue(meta.education.orEmpty().contains("Raylı Sistemler Teknolojisi"))
+        assertEquals("Belgede KPSS yok · noter kurası", meta.kpssRequirement)
+        assertEquals("İŞKUR (online veya il müdürlüğü)", meta.applicationMethod)
+        assertEquals("Sakarya", meta.workLocation)
+        assertEquals("Sürekli işçi", meta.recruitmentType)
+        assertTrue(meta.requiredDocuments.contains("Adli sicil kaydı"))
+        assertTrue(meta.requiredDocuments.contains("Askerlik durum belgesi"))
+    }
+
+    @Test
+    fun missingFieldsKeepPreviousValues() {
+        val base = CareerParsedListingMetadata(url = "https://example.invalid/ilan", title = "Örnek", quota = "10", workLocation = "Ankara")
+        val meta = CareerDocumentFacts.apply(base, base.url, base.title, "Bu metinde ilgili alan yok.")
+        assertEquals("10", meta.quota)
+        assertEquals("Ankara", meta.workLocation)
+        assertEquals(null, meta.education)
+    }
+
+    @Test
+    fun otherProfessionAndCityReachSearchQueries() {
+        for (category in 0..9) {
+            val queries = CareerSearchEngine.queryList(category, "hemşire", "Trabzon")
+            assertTrue("kategori $category", queries.isNotEmpty())
+            assertFalse("kategori $category", queries.any { it.contains("elektri") || it.contains("teknisyen") })
+        }
+        val general = CareerSearchEngine.queryList(0, "hemşire", "Trabzon")
+        assertTrue(general.any { it.contains("hemşire") && it.contains("Trabzon") })
+    }
+
+    @Test
+    fun electricRoleKeepsOriginalQueries() {
+        assertTrue(CareerSearchEngine.queryList(5, "elektrik teknisyeni", "Malatya").any { it.contains("elektrik teknikeri") })
+    }
+
+    @Test
+    fun otherProfessionMatchesListing() {
+        val report = CareerEligibility.evaluateDetailed(
+            "Hemşire Alımı", "Hemşirelik bölümü mezunu olmak.", "",
+            EligibilityProfile(majorKeywords = setOf("hemsirelik"))
+        )
+        assertEquals(CriterionState.MET, report.criteria.first { it.label.contains("Bölüm") }.state)
+    }
+
+    @Test
+    fun freeTextResidenceIsNotAFalseBlock() {
+        fun state(residence: String) = CareerExpandedEligibility.evaluate(
+            title = "İşçi Alımı", snippet = "Kontenjan 5", url = "https://example.invalid/ilan", fullBodyText = sample + " il/ilçe düzeyinde",
+            profile = ExtendedCandidateProfile(residenceCity = residence), nowYear = 2026
+        ).criteria.first { it.area == "İkamet / Görev Yeri" }.state
+        assertEquals(CriterionState.PARTIAL, state("Sakarya / Adapazarı"))
+        assertEquals(CriterionState.PARTIAL, state("Adapazarı"))
+        assertEquals(CriterionState.NOT_MET, state("Trabzon"))
+    }
+}

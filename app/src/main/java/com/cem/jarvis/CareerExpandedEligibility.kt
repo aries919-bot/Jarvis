@@ -331,15 +331,18 @@ object CareerExpandedEligibility {
             .distinct().toList()
         val cityInListing = CareerCityFilter.extractCityOrNull(title, snippet, url)
         val resNorm = CareerCategoryMapper.normalizeTurkish(profile.residenceCity)
-        val inRequiredProvince = requiredProvinces.any { CareerCategoryMapper.normalizeTurkish(it) == resNorm }
+        // Serbest metin: "Malatya / Yeşilyurt" -> Malatya. İl adı bulunamazsa kesin hüküm verilmez.
+        val userProvince = CareerCityFilter.extractCityOrNull(profile.residenceCity, "", "")
+        val inRequiredProvince = userProvince != null && userProvince in requiredProvinces
         val resState = when {
             requiresResidence && resNorm.isBlank() -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            requiredProvinces.isNotEmpty() && userProvince == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
             requiredProvinces.isNotEmpty() && !inRequiredProvince -> { hasHardBlock = true; CriterionState.NOT_MET }
             requiredProvinces.isNotEmpty() && norm.contains("ilce duzeyinde") -> CriterionState.PARTIAL
             requiredProvinces.isNotEmpty() -> CriterionState.MET
             !requiresResidence && cityInListing == null -> CriterionState.MET
-            cityInListing != null && resNorm.isNotBlank() && CareerCategoryMapper.normalizeTurkish(cityInListing) == resNorm -> CriterionState.MET
-            requiresLocal && cityInListing != null -> { hasHardBlock = true; CriterionState.NOT_MET }
+            cityInListing != null && cityInListing == userProvince -> CriterionState.MET
+            requiresLocal && cityInListing != null && userProvince != null -> { hasHardBlock = true; CriterionState.NOT_MET }
             else -> CriterionState.PARTIAL
         }
         val resDetail = when {

@@ -457,6 +457,10 @@ object CareerEligibility {
     private val minP94ScoreRegex = Regex(
         """(?:en az|asgari|taban|en dusuk|min(?:imum)?)\s*(?:kpss\s*)?(?:p\s*94\s*)?(?:puan(?:i)?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*puan?"""
     )
+    private val genericMajorWords = setOf(
+        "teknolojisi", "teknolojileri", "bolumu", "program", "programi", "meslek", "yuksekokulu",
+        "teknik", "sistemleri", "sistemler", "alani", "anadolu", "lisesi", "universitesi"
+    )
     private val qualCodeRegex = Regex("""(?<!\d)(2001|2023|2086|3290)(?!\d)""")
     private val nonAlnumSpaceRegex = Regex("""[^a-z0-9 ]""")
 
@@ -670,9 +674,11 @@ object CareerEligibility {
         val technicalMajorsInListing = listOf(
             "elektrik", "elektronik", "pano", "otomasyon", "bakim", "teknisyen", "tekniker"
         ).filter(text::contains)
-        val matchedMajors = technicalMajorsInListing.filter { kw ->
+        // Elektrik dışındaki meslekler: profildeki bölüm sözcükleri de ilanda aranır.
+        val profileMajorsInListing = profile.majorKeywords.filter { it.length >= 4 && it !in genericMajorWords && text.contains(it) }
+        val matchedMajors = (technicalMajorsInListing.filter { kw ->
             kw in profile.majorKeywords || (kw in listOf("teknisyen", "tekniker") && "elektrik" in profile.majorKeywords)
-        }
+        } + profileMajorsInListing).distinct()
         val majorCriterion = when {
             explicitNonElectricalMajors.isNotEmpty() && profile.majorKeywords.none { mk ->
                 explicitNonElectricalMajors.any { it.contains(mk) }
@@ -1340,7 +1346,7 @@ data class CareerScanBatch(
 /** DuckDuckGo results are discovery only. Returned listings must be classified and checked. */
 
 object CareerSearchEngine {
-    private fun queryList(category: Int, role: String, city: String): List<String> {
+    internal fun queryList(category: Int, role: String, city: String): List<String> {
         val year = Calendar.getInstance().get(Calendar.YEAR)
         val r = role.ifBlank { "elektrik teknisyeni pano montaj bakım üretim depo operatör satış işçi personel" }
         val c = city.ifBlank { "Türkiye" }
@@ -1452,7 +1458,7 @@ object CareerSearchEngine {
                 "site:bel.tr zabıta destek personeli temizlik şoför alımı $year $c",
                 "site:gov.tr belediye iştiraki personel alımı başvuru $year $c"
             )
-        return when (category) {
+        val selected = when (category) {
             1 -> publicKpss + kuraQueries + listOf(extra)
             2 -> publicNoKpss + kuraQueries + listOf(extra)
             3 -> privateSector.take(10) + platforms.take(5) + listOf(extra)
@@ -1463,7 +1469,21 @@ object CareerSearchEngine {
             8 -> municipal + kuraQueries.take(3) + listOf(extra)
             9 -> studentPrograms
             else -> generalQuick
-        }.distinct()
+        }
+        return selected.map { adaptQueryToRole(it, role) }.distinct()
+    }
+
+    private val electricWordRegex = Regex(
+        """(?<![\p{L}])(?:elektrikçi|elektrik|elektronik|teknisyeni|teknisyen|teknikeri|tekniker|pano|montaj|bakım|onarım)(?![\p{L}])"""
+    )
+
+    /** Kullanıcı elektrik dışı bir meslek yazdıysa sorgulardaki sabit elektrik sözcükleri o meslekle değişir. */
+    private fun adaptQueryToRole(query: String, role: String): String {
+        val wanted = role.trim()
+        if (wanted.isBlank() || wanted.contains("elektri", ignoreCase = true)) return query
+        val rest = query.replace(wanted, " ")
+        if (!electricWordRegex.containsMatchIn(rest)) return query
+        return "${rest.replace(electricWordRegex, " ")} $wanted".replace(Regex("\\s+"), " ").trim()
     }
 
     private fun normalizedUrl(url: String): String {

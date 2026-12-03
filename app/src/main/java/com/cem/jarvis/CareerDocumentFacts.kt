@@ -1,0 +1,82 @@
+package com.cem.jarvis
+
+/** Okunan resmî belge metninden ilan alanlarını çıkarır. Belgede bulunamayan alan önceki değerinde kalır. */
+object CareerDocumentFacts {
+    private val bachelorRegex = Regex("""(?<!on )\blisans (?:mezunu|duzeyinde|programi)|fakulte mezunu""")
+    private val associateRegex = Regex("""\bon ?lisans (?:mezunu|duzeyinde|programi)""")
+    private val secondaryRegex = Regex("""ortaogretim|lise ve dengi|lise mezunu""")
+    private val fieldRegex = Regex("""(?m)^\s*([^\n;:.]{5,90}?)\s+Alan(?:ı|ının)\s*;""")
+    private val iskurApplicationRegex = Regex("""basvuru\w*[^.]{0,200}?(?:calisma ve is kurumu|\biskur\b)""")
+    private val workProvinceRegex = Regex("""\b([a-z]+) (?:bolge mudurlug|calisma ve is kurumu il mudurlugu)""")
+    private val softWrapRegex = Regex("""(?<![.:;])\n(?=\p{Ll})""")
+
+    fun apply(base: CareerParsedListingMetadata?, url: String, title: String, text: String): CareerParsedListingMetadata {
+        val norm = CareerCategoryMapper.normalizeTurkish(text)
+        val start = base ?: CareerParsedListingMetadata(url = url, title = title, parsedAtMs = 0L)
+        return start.copy(
+            education = education(norm, text) ?: start.education,
+            kpssRequirement = kpss(norm) ?: start.kpssRequirement,
+            applicationMethod = applicationMethod(norm) ?: start.applicationMethod,
+            workLocation = workLocation(norm) ?: start.workLocation,
+            recruitmentType = recruitmentType(norm) ?: start.recruitmentType,
+            requiredDocuments = documents(norm).ifEmpty { start.requiredDocuments },
+            fullCleanText = text.replace("\r", "").replace(softWrapRegex, " ").trim(),
+            isDetailVerified = true
+        )
+    }
+
+    private fun education(norm: String, raw: String): String? {
+        val levels = buildList {
+            if (bachelorRegex.containsMatchIn(norm)) add("Lisans")
+            if (associateRegex.containsMatchIn(norm)) add("Ön Lisans")
+            if (secondaryRegex.containsMatchIn(norm)) add("Ortaöğretim / Lise")
+        }
+        if (levels.isEmpty()) return null
+        val fields = fieldRegex.findAll(raw).map { it.groupValues[1].trim() }.distinct().take(8).toList()
+        return levels.joinToString(", ") + if (fields.isEmpty()) "" else " · Alanlar: " + fields.joinToString(", ")
+    }
+
+    private fun kpss(norm: String): String? {
+        val types = listOf("P94" to """\bp ?94\b""", "P93" to """\bp ?93\b""", "P3" to """\bp ?3\b""")
+            .filter { Regex(it.second).containsMatchIn(norm) }.map { it.first }
+        return when {
+            listOf("kpss sarti aranmaz", "kpss sartsiz", "kpsssiz", "kpss puani aranmaz").any(norm::contains) -> "KPSS şartı aranmıyor"
+            types.isNotEmpty() -> types.joinToString("/")
+            norm.contains("kpss") -> "KPSS geçiyor; puan türünü belgeden kontrol et"
+            norm.contains("noter kurasi ile belirlen") -> "Belgede KPSS yok · noter kurası"
+            else -> null
+        }
+    }
+
+    private fun applicationMethod(norm: String): String? = when {
+        norm.contains("kariyer kapisi") || norm.contains("isealimkariyerkapisi") -> "e-Devlet / Kariyer Kapısı"
+        iskurApplicationRegex.containsMatchIn(norm) ->
+            if (norm.contains("online") || norm.contains("internet sitesi uzerinden")) "İŞKUR (online veya il müdürlüğü)" else "İŞKUR"
+        else -> null
+    }
+
+    private fun workLocation(norm: String): String? =
+        workProvinceRegex.findAll(norm)
+            .mapNotNull { CareerCityFilter.extractCityOrNull(it.groupValues[1], "", "") }
+            .distinct().toList()
+            .takeIf { it.isNotEmpty() }?.joinToString(", ")
+
+    private fun recruitmentType(norm: String): String? = when {
+        norm.contains("surekli isci") || norm.contains("daimi isci") -> "Sürekli işçi"
+        norm.contains("sozlesmeli personel") -> "Sözleşmeli personel"
+        else -> null
+    }
+
+    private fun documents(norm: String): List<String> {
+        if (!norm.contains("teslim") && !norm.contains("istenen belgeler")) return emptyList()
+        return listOf(
+            "Diploma (aslı ve fotokopisi)" to """diploma asli|diploma fotokopisi|ogrenim belgesi""",
+            "Nüfus cüzdanı fotokopisi" to """nufus cuzdan""",
+            "İkametgâh (yerleşim yeri) belgesi" to """ikamet(?:gah)?(?: ve askerlik durum)? belgesi|yerlesim yeri belgesi""",
+            "Askerlik durum belgesi" to """askerlik(?: durum)? belgesi""",
+            "Adli sicil kaydı" to """adli sicil""",
+            "KPSS sonuç belgesi" to """kpss sonuc belgesi""",
+            "Çalışabilir sağlık raporu" to """calisabilir oldugunu belgeleyen rapor|saglik raporu"""
+        ).filter { Regex(it.second).containsMatchIn(norm) }.map { it.first }
+    }
+}

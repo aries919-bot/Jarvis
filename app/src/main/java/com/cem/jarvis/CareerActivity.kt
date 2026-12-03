@@ -4443,6 +4443,7 @@ class CareerActivity : Activity() {
         classification: CareerContentClassification,
         listingStatus: String?,
         storedDeadline: String?,
+        documentText: String? = null,
         onSaved: () -> Unit = {}
     ) {
         val cleanedTitle = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
@@ -4455,7 +4456,11 @@ class CareerActivity : Activity() {
             CareerEligibility.profileFromCvAndPrefs(cvSnapshot, prefs)
         )
         val lifecycleStage = CareerLifecycleMapper.inferStageForListing(hit.title, hit.snippet, hit.url)
-        val meta = CareerListingDetailStore.get(prefs, hit.url)
+        val storedMeta = CareerListingDetailStore.get(prefs, hit.url)
+        // Resmî belge okunduysa özet, şart ve belge kartları önce belgedeki bilgiyi kullanır.
+        val meta = if (documentText.isNullOrBlank()) storedMeta
+        else CareerDocumentFacts.apply(storedMeta, hit.url, hit.title, documentText)
+        val isRemoteDocument = hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true)
         val structured = CareerCardFieldExtractor.extract(hit.title, hit.snippet, hit.url)
         val noticeText = CareerListingParser.noticeText(hit.title, hit.snippet)
         val deadlineSummary = CareerDateRules.analyzeDeadline(
@@ -4470,7 +4475,11 @@ class CareerActivity : Activity() {
             }.takeIf { it != "--" }
             ?: CareerSourceCatalog.sourceName(hit.url).substringBefore(" – ").trim()
 
-        val missingDetailFallback = if (meta == null || !meta.isDetailVerified) "Okunamadı, resmî ilana bak" else "Belirtilmemiş"
+        val missingDetailFallback = when {
+            !documentText.isNullOrBlank() -> "Belgede bulunamadı"
+            meta == null || !meta.isDetailVerified -> "Okunamadı, resmî ilana bak"
+            else -> "Belirtilmemiş"
+        }
 
         val quotaText = meta?.quota?.takeIf { it.isNotBlank() }?.let { raw ->
             val digits = raw.filter { it.isDigit() || it == '.' }
@@ -4616,7 +4625,23 @@ class CareerActivity : Activity() {
             topActions.addView(sheetBookmarkBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(4) })
             body.addView(topActions)
 
+            fun reopenWithDocument(text: String) {
+                dlg.dismiss()
+                showHitDetailSheet(
+                    hit, categoryLabel, eligibility, matchScore, matchReason,
+                    facts, classification, listingStatus, storedDeadline, text, onSaved
+                )
+            }
+
             body.addView(label(hit.title, 16f, true, primaryText))
+            val documentStatus = label(
+                when {
+                    !documentText.isNullOrBlank() -> "Bilgiler resmî belgeden okundu; başvurudan önce ilandan teyit et."
+                    isRemoteDocument -> "Resmî belge okunuyor, bilgiler birazdan güncellenecek…"
+                    else -> ""
+                }, 11f, false, accentBlue
+            )
+            if (documentText != null || isRemoteDocument) body.addView(documentStatus)
             if (lifecycleStage != null) {
                 body.addView(label("Aşama: ${lifecycleStage.label} · ${facts.employerGroup}", 11f, true, accentBlue))
             }
@@ -4755,11 +4780,12 @@ class CareerActivity : Activity() {
                 engineBox.addView(row, params(-1, -2, 0, 4, 0, 2))
             }
             engineBox.addView(label("Profil ön eşleşmesi: $matchScore/100 · $matchReason", 10f, false, accentBlue))
-            body.addView(engineBox, params(-1, -2, 0, 0, 0, 10))
+            // Belge okunduysa yalnız özet metne bakan bu kart gizlenir; 9 kriter kartı belgeyi kullanır.
+            if (documentText.isNullOrBlank()) body.addView(engineBox, params(-1, -2, 0, 0, 0, 10))
 
             // 3b. GENİŞLETİLMİŞ UYGUNLUK (9 KRİTER) + PDF / OCR + ÖZET PDF
             val expandedBoxSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            var currentExtraBody = meta?.fullCleanText.orEmpty()
+            var currentExtraBody = documentText ?: meta?.fullCleanText.orEmpty()
             lateinit var refreshExpandedExtras: (String) -> Unit
             refreshExpandedExtras = { extraText ->
                 currentExtraBody = extraText
@@ -4778,8 +4804,8 @@ class CareerActivity : Activity() {
                     workLocText = workLocText,
                     onLaunchPdfPicker = {
                         launchPdfPickerForListing(hit.url, hit.title) { pdfRes ->
-                            if (pdfRes.text.isNotBlank()) {
-                                refreshExpandedExtras(pdfRes.text)
+                            if (pdfRes.text.isNotBlank() && dlg.isShowing) {
+                                reopenWithDocument(pdfRes.text)
                             }
                             CareerFeatureSheets.showPdfOcrResultSheet(this, hit.title, pdfRes)
                         }
@@ -4792,7 +4818,7 @@ class CareerActivity : Activity() {
                                     val pdfRes = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, hit.title)
                                     runOnUiThread {
                                         if (!isFinishing && !isDestroyed && dlg.isShowing) {
-                                            if (pdfRes.text.isNotBlank()) refreshExpandedExtras(pdfRes.text)
+                                            if (pdfRes.text.isNotBlank()) reopenWithDocument(pdfRes.text)
                                             CareerFeatureSheets.showPdfOcrResultSheet(this, hit.title, pdfRes)
                                         }
                                     }
@@ -4810,18 +4836,23 @@ class CareerActivity : Activity() {
             }
             refreshExpandedExtras(currentExtraBody)
             body.addView(expandedBoxSlot)
-            if (currentExtraBody.isBlank() && !ioExecutor.isShutdown) {
-                runCatching {
-                    ioExecutor.execute {
-                        val storedBody = runCatching {
-                            CareerLocalStore.getListingBodyText(applicationContext, hit.url, hit.title)
-                        }.getOrNull().orEmpty()
-                        if (storedBody.isNotBlank()) {
-                            runOnUiThread {
-                                if (!isFinishing && !isDestroyed && dlg.isShowing) {
-                                    refreshExpandedExtras(storedBody)
-                                }
-                            }
+            if (documentText == null) {
+                safeExecute {
+                    var text = runCatching {
+                        CareerLocalStore.getListingBodyText(applicationContext, hit.url, hit.title)
+                    }.getOrNull().orEmpty()
+                    var failure: String? = null
+                    if (text.isBlank() && isRemoteDocument) {
+                        val result = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, hit.title)
+                        text = result.text
+                        failure = result.errorNote
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !dlg.isShowing) return@runOnUiThread
+                        if (text.isNotBlank()) {
+                            reopenWithDocument(text)
+                        } else if (isRemoteDocument) {
+                            documentStatus.text = "Resmî belge okunamadı. ${failure.orEmpty()}"
                         }
                     }
                 }
@@ -4837,7 +4868,9 @@ class CareerActivity : Activity() {
             }
             highlightedBox.addView(label("• Öğrenim: $educationText", 11f, true, primaryText))
             highlightedBox.addView(label("• Sınav / KPSS: $kpssText", 11f, true, primaryText))
-            highlightedBox.addView(label("• Ayrıca: $eligibility", 11f, false, warningColor))
+            if (documentText.isNullOrBlank()) {
+                highlightedBox.addView(label("• Ayrıca: $eligibility", 11f, false, warningColor))
+            }
             condCard.addView(highlightedBox, params(-1, -2, 0, 6, 0, 6))
 
             val specialItems = ArrayList<String>()
