@@ -126,6 +126,7 @@ class CareerActivity : Activity() {
     private lateinit var listingsDashboardSlot: LinearLayout
     private val cvSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var cvSaveRunnable: Runnable? = null
+    private var cvAnalyzeRunnable: Runnable? = null
     private var kpssResult: KpssFetchResult? = null
     private var isLoadingKpss = false
     private var searchUpdatedAtMs: Long = 0L
@@ -3044,22 +3045,24 @@ class CareerActivity : Activity() {
             val analysis = CareerCvMetrics.analyze(rawText)
             ringView.progress = analysis.completionPercent / 100f
             ringView.centerText = "%${analysis.completionPercent}"
-            val missingCount = analysis.missingPlaceholders.size
-            if (missingCount == 0 && analysis.wordCount >= 35) {
+            val missingPlaceholderCount = analysis.missingPlaceholders.size
+            val missingSectionCount = analysis.missingSections.size
+            val totalMissingCount = missingPlaceholderCount + missingSectionCount
+            if (totalMissingCount == 0 && analysis.wordCount >= 35) {
                 ringSummary.text = "%${analysis.completionPercent} tamamlandı · ${analysis.wordCount} kelime"
                 ringSummary.setTextColor(successColor)
             } else {
-                ringSummary.text = "${analysis.wordCount} kelime · $missingCount eksik alan"
+                ringSummary.text = "${analysis.wordCount} kelime · $totalMissingCount eksik/kontrol alanı"
                 ringSummary.setTextColor(accentTextColor)
             }
-            counter.text = "Kelime: ${analysis.wordCount} · Köşeli parantezli alan: $missingCount"
+            counter.text = "Kelime: ${analysis.wordCount} · Yer tutucu: $missingPlaceholderCount · Eksik başlık: $missingSectionCount"
 
             missingWrap.removeAllViews()
-            if (analysis.missingPlaceholders.isEmpty()) {
+            if (analysis.missingPlaceholders.isEmpty() && analysis.missingSections.isEmpty()) {
                 missingWrap.addView(
                     CareerUiComponents.statusPill(
                         this,
-                        "Eksik [alan] kalmadı",
+                        "Temel CV alanları tamam",
                         successColor,
                         androidx.core.graphics.ColorUtils.setAlphaComponent(tokens.greenFill, if (tokens.isLight) 26 else 38),
                         androidx.core.graphics.ColorUtils.setAlphaComponent(successColor, 120)
@@ -3067,7 +3070,8 @@ class CareerActivity : Activity() {
                     LinearLayout.LayoutParams(-2, -2)
                 )
             } else {
-                missingWrap.addView(label("DOKUNUP TAMAMLA", 10f, true, muted))
+                val hintLabel = if (analysis.missingPlaceholders.isNotEmpty()) "DOKUNUP TAMAMLA" else "EKSİK TEMEL BİLGİLER"
+                missingWrap.addView(label(hintLabel, 10f, true, muted))
                 val scroller = HorizontalScrollView(this).apply {
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = android.view.View.OVER_SCROLL_NEVER
@@ -3076,12 +3080,21 @@ class CareerActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                 }
-                analysis.missingPlaceholders.take(12).forEach { token ->
+                analysis.missingPlaceholders.take(10).forEach { token ->
                     val shortTitle = token.removePrefix("[").removeSuffix("]").let {
                         if (it.length > 26) it.take(24) + "…" else it
                     }
                     chipsRow.addView(chipButton(shortTitle, false) {
                         jumpToPlaceholder(token)
+                    }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
+                }
+                analysis.missingSections.take(5).forEach { sec ->
+                    chipsRow.addView(chipButton("+ $sec", false) {
+                        val addition = "\n$sec: "
+                        cv.append(addition)
+                        cv.requestFocus()
+                        cv.setSelection(cv.text.length)
+                        toast("$sec satırı eklendi; bilginizi yazabilirsiniz.")
                     }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
                 }
                 scroller.addView(chipsRow)
@@ -3091,12 +3104,25 @@ class CareerActivity : Activity() {
 
         cv.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateCounter() }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
+                cvAnalyzeRunnable?.let { cvSaveHandler.removeCallbacks(it) }
+                val analyzeTask = Runnable {
+                    if (!isFinishing && !isDestroyed && ::cv.isInitialized) {
+                        updateCounter()
+                    }
+                }
+                cvAnalyzeRunnable = analyzeTask
+                cvSaveHandler.postDelayed(analyzeTask, 450L)
+
                 cvSaveRunnable?.let { cvSaveHandler.removeCallbacks(it) }
-                val pending = Runnable { saveCv(showToast = false) }
+                val pending = Runnable {
+                    if (!isFinishing && !isDestroyed) {
+                        saveCv(showToast = false)
+                    }
+                }
                 cvSaveRunnable = pending
-                cvSaveHandler.postDelayed(pending, 400L)
+                cvSaveHandler.postDelayed(pending, 550L)
             }
         })
         updateCounter()
@@ -3468,9 +3494,10 @@ class CareerActivity : Activity() {
 
     private fun showCvMissingFields() {
         if (!::cv.isInitialized) return
-        val missing = Regex("\\[[^\\]]+\\]").findAll(cv.text.toString()).map { it.value }.distinct().toList()
-        val message = if (missing.isEmpty()) {
-            "Köşeli parantezli boş alan görünmüyor. Bilgilerinin doğru ve güncel olduğunu yine de kontrol et."
+        val analysis = CareerCvMetrics.analyze(cv.text.toString())
+        val items = analysis.missingPlaceholders + analysis.missingSections.map { "$it (eksik)" }
+        val message = if (items.isEmpty()) {
+            "Tüm temel CV bilgileri mevcut görünüyor. Yine de güncel puan ve tercihlerinizi kontrol edin."
         } else {
             "Tamamlanması gereken alanlar:\n\n" + missing.joinToString("\n") { "• " + it }
         }
@@ -4227,7 +4254,7 @@ class CareerActivity : Activity() {
         metaRow.addView(
             CareerUiComponents.statusPill(
                 this,
-                eligReport.verdict.label,
+                "Uygunluk: ${eligReport.verdict.label}",
                 verdictTone,
                 androidx.core.graphics.ColorUtils.setAlphaComponent(verdictTone, if (tokens.isLight) 24 else 36),
                 androidx.core.graphics.ColorUtils.setAlphaComponent(verdictTone, 110)
@@ -4370,10 +4397,12 @@ class CareerActivity : Activity() {
             }.takeIf { it != "--" }
             ?: CareerSourceCatalog.sourceName(hit.url).substringBefore(" – ").trim()
 
+        val missingDetailFallback = if (meta == null || !meta.isDetailVerified) "Okunamadı, resmî ilana bak" else "Belirtilmemiş"
+
         val quotaText = meta?.quota?.takeIf { it.isNotBlank() }?.let { raw ->
             val digits = raw.filter { it.isDigit() || it == '.' }
             if (digits.isNotBlank() && !raw.contains("kişi", true)) "$digits kişi" else raw
-        } ?: facts.quotaText?.takeIf { it.isNotBlank() } ?: "Belirtilmemiş"
+        } ?: facts.quotaText?.takeIf { it.isNotBlank() } ?: missingDetailFallback
 
         val recruitTypeText = meta?.recruitmentType?.takeIf { it.isNotBlank() }
             ?: categoryLabel.takeIf { it.isNotBlank() }
