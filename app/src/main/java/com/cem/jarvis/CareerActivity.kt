@@ -24,6 +24,7 @@ import java.text.SimpleDateFormat
 class CareerActivity : Activity() {
     companion object {
         const val EXTRA_OPEN_KPSS = "open_kpss"
+        private const val REQUEST_IMPORT_CV_PDF = 74041
     }
 
     private val prefs by lazy { getSharedPreferences("j", MODE_PRIVATE) }
@@ -2974,6 +2975,94 @@ class CareerActivity : Activity() {
         }
     }
 
+    private fun openCvPdfPicker() {
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(picker, REQUEST_IMPORT_CV_PDF)
+        } catch (error: android.content.ActivityNotFoundException) {
+            toast("PDF seçici açılamadı: ${error.javaClass.simpleName}")
+        }
+    }
+
+    @Deprecated("Legacy Activity result API is used by this Activity.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_IMPORT_CV_PDF || resultCode != Activity.RESULT_OK) return
+        val uri = data?.data ?: run {
+            toast("PDF seçimi tamamlanmadı.")
+            return
+        }
+        toast("PDF cihazda işleniyor…")
+        val started = safeExecute {
+            val extraction = runCatching { CareerPdfImporter.extract(applicationContext, uri) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                extraction.onSuccess { imported ->
+                    val importedText = imported.toCvText()
+                    if (importedText.isBlank()) {
+                        toast("PDF'den aktarılabilir metin çıkarılamadı.")
+                        return@onSuccess
+                    }
+                    val warningText = imported.warnings.take(5).joinToString("\n")
+                    val message = buildString {
+                        append("${imported.pages.size}/${imported.pageCount} sayfa işlendi.")
+                        if (imported.warnings.isNotEmpty()) {
+                            append("\n\nUyarılar:\n")
+                            append(warningText)
+                            if (imported.warnings.size > 5) append("\n…")
+                        }
+                        append("\n\nÖnizleme:\n")
+                        append(importedText.take(520))
+                        append("\n\nPDF metni cihazda işlenir. OCR için kullanılan Google ML Kit metin ve sonuçları Google sunucularına göndermez; SDK kullanım/performans ölçümleri iletebilir.")
+                    }
+                    AlertDialog.Builder(this@CareerActivity)
+                        .setTitle("PDF metni hazır")
+                        .setMessage(message)
+                        .setNegativeButton("Vazgeç", null)
+                        .setNeutralButton("Mevcut CV'ye ekle") { _, _ ->
+                            applyImportedPdfText(importedText, replaceExisting = false)
+                        }
+                        .setPositiveButton("CV'nin yerine koy") { _, _ ->
+                            applyImportedPdfText(importedText, replaceExisting = true)
+                        }
+                        .show()
+                }.onFailure { error ->
+                    val reason = error.message?.take(180)?.ifBlank { null }
+                        ?: "Dosya açılamadı veya PDF biçimi desteklenmiyor."
+                    AlertDialog.Builder(this@CareerActivity)
+                        .setTitle("PDF içe aktarılamadı")
+                        .setMessage(reason)
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                }
+            }
+        }
+        if (!started) toast("PDF işleme başlatılamadı. Ekranı yeniden açıp tekrar dene.")
+    }
+
+    private fun applyImportedPdfText(importedText: String, replaceExisting: Boolean) {
+        val currentText = if (::cv.isInitialized) {
+            cv.text.toString()
+        } else {
+            prefs.getString("career_cv", "").orEmpty()
+        }
+        val nextText = if (replaceExisting || currentText.isBlank()) {
+            importedText
+        } else {
+            "${currentText.trimEnd()}\n\n$importedText"
+        }
+        if (::cv.isInitialized) {
+            cv.setText(nextText)
+        } else {
+            prefs.edit().putString("career_cv", nextText).apply()
+        }
+        toast(if (replaceExisting) "CV, PDF metniyle değiştirildi." else "PDF metni CV'ye eklendi.")
+    }
+
     private fun buildCvPage() {
         val starter = buildDefaultCvText()
         val legacyStarters = setOf(
@@ -3101,6 +3190,10 @@ class CareerActivity : Activity() {
         })
         updateCounter()
         cvCard.addView(counter)
+        cvCard.addView(
+            button("PDF'den CV metni aktar") { openCvPdfPicker() },
+            params(-1, dp(48), 0, 8, 0, 0)
+        )
 
         val cvActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         cvActions.addView(
@@ -3137,7 +3230,7 @@ class CareerActivity : Activity() {
         val note = panel()
         note.addView(label("Tamamlaman gereken bilgiler", 15f, true, primaryText))
         note.addView(label(
-            "• Ad-soyad ve iletişim bilgileri\n• Mezun olduğun lisenin tam adı ve mezuniyet yılı\n• Varsa staj / iş deneyimi, kurum ve tarihler\n• Varsa sertifikalar, ehliyet ve ek belgeler\n• Varsa tamamladığın projeler ve ölçülebilir görevler",
+            "• Ad-soyad ve iletişim bilgileri\n• Mezun olduğun lisenin tam adı ve mezuniyet yılı\n• Varsa staj / iş deneyimi, kurum ve tarihler\n• Varsa sertifikalar, ehliyet ve ek belgeler\n• Varsa tamamladığın projeler ve ölçülebilir görevler\n\nPDF aktarımı: Metin ve taranmış sayfalar cihazda işlenir; OCR SDK'sı kullanım ölçümleri gönderebilir.",
             12f, false, muted
         ))
         pageContent.addView(note, params(-1, -2, 0, 0, 0, 12))
