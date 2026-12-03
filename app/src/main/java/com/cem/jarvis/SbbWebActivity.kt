@@ -14,7 +14,7 @@ class SbbWebActivity : Activity() {
         web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
-        web.webViewClient = WebViewClient()
+        web.setBackgroundColor(android.graphics.Color.WHITE); web.webViewClient = object : WebViewClient() { override fun onReceivedError(v: WebView?, r: android.webkit.WebResourceRequest?, e: android.webkit.WebResourceError?) { android.widget.Toast.makeText(this@SbbWebActivity, "Hata: " + e?.description, android.widget.Toast.LENGTH_LONG).show() }; override fun onReceivedSslError(v: WebView?, h: android.webkit.SslErrorHandler?, e: android.net.http.SslError?) { h?.cancel(); android.widget.Toast.makeText(this@SbbWebActivity, "SSL hata: " + e?.primaryError, android.widget.Toast.LENGTH_LONG).show() }; override fun onPageFinished(v: WebView?, u: String?) { android.widget.Toast.makeText(this@SbbWebActivity, "Yuklendi", android.widget.Toast.LENGTH_SHORT).show() } }
         setContentView(web)
         web.loadUrl(url, mapOf("Referer" to "https://kamuilan.sbb.gov.tr/"))
     }
