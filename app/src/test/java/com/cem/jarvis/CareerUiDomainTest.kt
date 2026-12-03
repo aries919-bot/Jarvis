@@ -207,6 +207,7 @@ class CareerUiDomainTest {
     fun institutionPrefixRejectsRecruitmentWordsAndKeepsInstitutionNames() {
         // SENTETİK: Başvuru/KPSS ifadeleri kurum adı gibi gösterilmemeli.
         assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS P93 ile Elektrik Teknikeri Alımı"))
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS-P93 ile Elektrik Teknikeri Alımı"))
         assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("EKPSS P1 ile Memur Alımı"))
         assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("Son başvuru tarihi 20.06.2026"))
 
