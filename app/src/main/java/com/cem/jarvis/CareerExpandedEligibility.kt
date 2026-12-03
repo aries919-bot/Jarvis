@@ -1,0 +1,401 @@
+package com.cem.jarvis
+
+import android.content.SharedPreferences
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.Locale
+
+enum class MilitaryOption(val id: String, val label: String) {
+    UNKNOWN("unknown", "Belirtilmedi"),
+    DONE("done", "Yaptı"),
+    DEFERRED("deferred", "Tecilli"),
+    EXEMPT("exempt", "Muaf");
+
+    companion object {
+        fun fromId(id: String?): MilitaryOption = entries.firstOrNull { it.id == id } ?: UNKNOWN
+    }
+}
+
+enum class GenderOption(val id: String, val label: String) {
+    UNKNOWN("unknown", "Belirtilmedi"),
+    MALE("male", "Erkek"),
+    FEMALE("female", "Kadın");
+
+    companion object {
+        fun fromId(id: String?): GenderOption = entries.firstOrNull { it.id == id } ?: UNKNOWN
+    }
+}
+
+enum class ExpandedVerdict(val label: String) {
+    SUITABLE("Uygun"),
+    PARTIAL("Kısmen Uygun"),
+    MISSING_DOC_CHECK("Belge Eksik / Kontrol Et"),
+    LOW_MATCH("Düşük Eşleşme (<%70)"),
+    UNREADABLE("Şart Okunamadı")
+}
+
+enum class ExtendedEduLevel(val prefCode: String, val label: String) {
+    HIGH_SCHOOL("ortaogretim", "Ortaöğretim / Lise"),
+    ASSOCIATE("onlisans", "Ön Lisans"),
+    BACHELOR("lisans", "Lisans"),
+    UNKNOWN("ortaogretim", "Belirtilmedi");
+
+    companion object {
+        fun fromCode(raw: String?): ExtendedEduLevel = when (raw?.trim()?.lowercase(Locale("tr", "TR"))) {
+            "onlisans", "önlisans" -> ASSOCIATE
+            "lisans" -> BACHELOR
+            "ortaogretim", "ortaöğretim", "lise" -> HIGH_SCHOOL
+            else -> HIGH_SCHOOL
+        }
+    }
+}
+
+data class ExtendedCandidateProfile(
+    val birthYear: Int? = null,
+    val gender: GenderOption = GenderOption.UNKNOWN,
+    val heightCm: Int? = null,
+    val weightKg: Int? = null,
+    val residenceCity: String = "",
+    val military: MilitaryOption = MilitaryOption.UNKNOWN,
+    val formalEducation: Boolean = true,
+    val educationLevel: ExtendedEduLevel = ExtendedEduLevel.ASSOCIATE,
+    val kpssYear: Int? = 2024,
+    val kpssType: String = "P93",
+    val kpssScore: Double? = null,
+    val certificatesText: String = "",
+    val departmentKeywords: List<String> = emptyList()
+)
+
+data class ExpandedCriterionCheck(
+    val area: String,
+    val state: CriterionState,
+    val detail: String
+)
+
+data class ExpandedEligibilityResult(
+    val verdict: ExpandedVerdict,
+    val scorePercent: Int,
+    val isLowMatch: Boolean,
+    val criteria: List<ExpandedCriterionCheck>,
+    val detectedQualCodes: List<String>,
+    val summary: String,
+    val disclaimerNote: String = "Uygunluk sonucu ön değerlendirmedir; OCR veya PDF metin çözümlemesiyle eksik/yanlış okunan şartları resmî ilandan kontrol edin."
+)
+
+object CareerExpandedEligibility {
+    private const val PREF_EXT_PROFILE = "career_extended_profile_v1"
+    private const val MAX_SCAN_CHARS = 20_000
+    private val ageLimitRegex = Regex("""(?:(\d{2})\s*yaş(?:ını)?\s*(?:doldurmamış|aşmamış|geçmemiş)|en\s*fazla\s*(\d{2})\s*yaş)""")
+    private val heightMinRegex = Regex("""en\s*az\s*(\d{3})\s*cm|(\d{3})\s*cm\s*ve\s*uzeri""")
+    private val qualCodeRegex = Regex("""\b([1-7]\d{3})\b""")
+    private val scoreMinRegex = Regex("""(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,3})?\s*puan""")
+
+    fun loadProfile(prefs: SharedPreferences): ExtendedCandidateProfile {
+        val raw = prefs.getString(PREF_EXT_PROFILE, null)
+        val cv = prefs.getString("career_cv", "").orEmpty()
+        val place = prefs.getString("career_place", "").orEmpty()
+        val assoc = prefs.getBoolean("career_associate_graduated", false)
+        val obj = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val baseElig = CareerEligibility.profileFromCvAndPrefs(cv, prefs)
+
+        if (obj == null) {
+            val baseEdu = ExtendedEduLevel.fromCode(baseElig.educationLevel)
+            return ExtendedCandidateProfile(
+                residenceCity = if (place.equals("Türkiye", true)) "" else place.substringBefore(',').trim(),
+                educationLevel = if (assoc && baseEdu == ExtendedEduLevel.HIGH_SCHOOL) ExtendedEduLevel.ASSOCIATE else baseEdu,
+                kpssType = when (baseEdu) {
+                    ExtendedEduLevel.HIGH_SCHOOL -> "P94"
+                    ExtendedEduLevel.BACHELOR -> "P3"
+                    else -> "P93"
+                },
+                kpssScore = baseElig.kpssScore,
+                departmentKeywords = baseElig.majorKeywords.toList()
+            )
+        }
+        return ExtendedCandidateProfile(
+            birthYear = obj.optInt("birthYear", 0).takeIf { it in 1950..2012 },
+            gender = GenderOption.fromId(obj.optString("gender")),
+            heightCm = obj.optInt("heightCm", 0).takeIf { it in 120..230 },
+            weightKg = obj.optInt("weightKg", 0).takeIf { it in 30..220 },
+            residenceCity = obj.optString("residenceCity", ""),
+            military = MilitaryOption.fromId(obj.optString("military")),
+            formalEducation = obj.optBoolean("formalEducation", true),
+            educationLevel = runCatching {
+                ExtendedEduLevel.valueOf(obj.optString("educationLevel"))
+            }.getOrDefault(if (assoc) ExtendedEduLevel.ASSOCIATE else ExtendedEduLevel.HIGH_SCHOOL),
+            kpssYear = obj.optInt("kpssYear", 2024).takeIf { it in 2020..2030 },
+            kpssType = obj.optString("kpssType", "P93").ifBlank { "P93" },
+            kpssScore = obj.optDouble("kpssScore", -1.0).takeIf { it in 0.0..100.0 },
+            certificatesText = obj.optString("certificatesText", ""),
+            departmentKeywords = baseElig.majorKeywords.toList()
+        )
+    }
+
+    fun saveProfile(prefs: SharedPreferences, p: ExtendedCandidateProfile) {
+        val obj = JSONObject()
+            .put("birthYear", p.birthYear ?: 0)
+            .put("gender", p.gender.id)
+            .put("heightCm", p.heightCm ?: 0)
+            .put("weightKg", p.weightKg ?: 0)
+            .put("residenceCity", p.residenceCity)
+            .put("military", p.military.id)
+            .put("formalEducation", p.formalEducation)
+            .put("educationLevel", p.educationLevel.name)
+            .put("kpssYear", p.kpssYear ?: 0)
+            .put("kpssType", p.kpssType)
+            .put("kpssScore", p.kpssScore ?: -1.0)
+            .put("certificatesText", p.certificatesText)
+        prefs.edit().putString(PREF_EXT_PROFILE, obj.toString()).apply()
+    }
+
+    fun evaluate(
+        title: String,
+        snippet: String,
+        url: String,
+        fullBodyText: String = "",
+        profile: ExtendedCandidateProfile,
+        nowYear: Int = Calendar.getInstance().get(Calendar.YEAR)
+    ): ExpandedEligibilityResult {
+        val combinedRaw = listOf(title, snippet, fullBodyText).filter { it.isNotBlank() }.joinToString(" ").take(MAX_SCAN_CHARS)
+        val norm = CareerCategoryMapper.normalizeTurkish(combinedRaw)
+        val baseProfile = EligibilityProfile(
+            educationLevel = profile.educationLevel.prefCode,
+            isAssociateGraduated = profile.educationLevel == ExtendedEduLevel.ASSOCIATE ||
+                profile.educationLevel == ExtendedEduLevel.BACHELOR,
+            majorKeywords = profile.departmentKeywords.toSet(),
+            kpssScoreType = profile.kpssType,
+            kpssScore = profile.kpssScore,
+            certificates = profile.certificatesText.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        )
+        val baseReport = CareerEligibility.evaluateDetailed(title, snippet, url, baseProfile)
+
+        if (combinedRaw.length < 25 || (snippet.isBlank() && fullBodyText.isBlank() && !title.contains("kpss", true))) {
+            return ExpandedEligibilityResult(
+                verdict = ExpandedVerdict.UNREADABLE,
+                scorePercent = 50,
+                isLowMatch = true,
+                criteria = listOf(
+                    ExpandedCriterionCheck("Şart Durumu", CriterionState.UNKNOWN, "İlan ayrıntı şartları okunamadı; resmî ilanı veya PDF belgesini inceleyin.")
+                ),
+                detectedQualCodes = emptyList(),
+                summary = "Şart okunamadı · Uygulama ilan koşullarını net çıkaramadı; resmî belgeyi açın."
+            )
+        }
+
+        val checks = ArrayList<ExpandedCriterionCheck>(9)
+        var hasHardBlock = false
+        var hasMissingDocOrInfo = false
+
+        // 1. Eğitim & Örgün Öğretim
+        val baseEdu = baseReport.criteria.firstOrNull { it.label.contains("Öğrenim") || it.label.contains("Mezuniyet") }
+        val requiresFormal = norm.contains("orgun ogretim")
+        val eduState = when {
+            requiresFormal && !profile.formalEducation -> { hasHardBlock = true; CriterionState.NOT_MET }
+            baseEdu != null -> {
+                if (baseEdu.state == CriterionState.NOT_MET) hasHardBlock = true
+                if (baseEdu.state == CriterionState.UNKNOWN) hasMissingDocOrInfo = true
+                baseEdu.state
+            }
+            else -> CriterionState.UNKNOWN
+        }
+        val eduDetail = if (requiresFormal && !profile.formalEducation) {
+            "İlanda örgün öğretim şartı geçiyor; profiliniz örgün olarak işaretli değil."
+        } else {
+            baseEdu?.detail ?: "Eğitim düzeyi (${profile.educationLevel.label}) ile karşılaştırıldı."
+        }
+        checks += ExpandedCriterionCheck("Eğitim", eduState, eduDetail)
+
+        // 2. KPSS
+        val kpssExempt = norm.contains("kpss sarti aranmaz") || norm.contains("kpss'siz") || norm.contains("kpsssiz") || norm.contains("kpss sartsiz")
+        val scoreMatch = scoreMinRegex.find(norm)
+        val requiredScore = scoreMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val kpssValidYear = profile.kpssYear == null || (nowYear - profile.kpssYear) <= 2
+        val kpssState = when {
+            kpssExempt -> CriterionState.MET
+            !norm.contains("kpss") -> CriterionState.UNKNOWN
+            !kpssValidYear -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            requiredScore != null && profile.kpssScore == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            requiredScore != null && (profile.kpssScore ?: 0.0) < requiredScore -> { hasHardBlock = true; CriterionState.NOT_MET }
+            profile.kpssScore != null -> CriterionState.MET
+            else -> { hasMissingDocOrInfo = true; CriterionState.UNKNOWN }
+        }
+        val kpssDetail = when {
+            kpssExempt -> "KPSS şartı aranmıyor / kura alımı."
+            !kpssValidYear -> "KPSS puan yılı (${profile.kpssYear}) 2 yıllık geçerlilik sınırını aşmış olabilir."
+            requiredScore != null && profile.kpssScore != null -> "Taban ${requiredScore.toInt()} puan · Profil (${profile.kpssType}): ${profile.kpssScore}."
+            requiredScore != null -> "En az ${requiredScore.toInt()} KPSS puanı isteniyor; profil puanınızı girin."
+            else -> "KPSS puan türü ve taban puanı resmî ilandan teyit edin."
+        }
+        checks += ExpandedCriterionCheck("KPSS", kpssState, kpssDetail)
+
+        // 3. Sertifika / Belge
+        val certsNorm = CareerCategoryMapper.normalizeTurkish(profile.certificatesText)
+        val needsDriving = norm.contains("surucu belgesi") || norm.contains("ehliyet") || norm.contains("6506") || norm.contains("6510") || norm.contains("6514")
+        val needsCert = norm.contains("sertifika") || norm.contains("src") || norm.contains("myk") || norm.contains("ustalik") || norm.contains("6225")
+        val certState = when {
+            !needsDriving && !needsCert -> CriterionState.MET
+            certsNorm.isBlank() -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            (needsDriving && (certsNorm.contains("ehliyet") || certsNorm.contains("sinif") || certsNorm.contains("surucu"))) ||
+                (needsCert && (certsNorm.contains("sertifika") || certsNorm.contains("myk") || certsNorm.contains("bilgisayar") || certsNorm.contains("src"))) -> CriterionState.MET
+            else -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+        }
+        val certDetail = when {
+            !needsDriving && !needsCert -> "Ek sertifika veya sürücü belgesi şartı metinde öne çıkmadı."
+            certState == CriterionState.MET -> "Belge/sertifika alanınızla uyumlu görünüyor (${profile.certificatesText})."
+            else -> "İlanda sertifika/ehliyet şartı geçiyor; belge bilgilerinizi profile ekleyin veya kontrol edin."
+        }
+        checks += ExpandedCriterionCheck("Sertifika / Belge", certState, certDetail)
+
+        // 4. Yaş
+        val candidateAge = profile.birthYear?.let { nowYear - it }
+        val isResearchAssistant = norm.contains("arastirma gorevlisi")
+        val matchedAgeLimit = ageLimitRegex.find(norm)?.let { m ->
+            (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+        } ?: if (isResearchAssistant) 35 else null
+        val ageState = when {
+            matchedAgeLimit == null -> CriterionState.MET
+            candidateAge == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            candidateAge < matchedAgeLimit -> CriterionState.MET
+            else -> { hasHardBlock = true; CriterionState.NOT_MET }
+        }
+        val ageDetail = when {
+            matchedAgeLimit == null -> "Belirli bir üst yaş sınırı metinde tespit edilmedi."
+            candidateAge == null -> "${if (isResearchAssistant) "Araştırma görevlisi 35 yaş" else "$matchedAgeLimit yaş"} sınırı var; doğum yılınızı profile ekleyin."
+            candidateAge < matchedAgeLimit -> "Yaşınız ($candidateAge) $matchedAgeLimit yaş sınırına uygun."
+            else -> "Yaşınız ($candidateAge) ilandaki $matchedAgeLimit yaş sınırını aşıyor."
+        }
+        checks += ExpandedCriterionCheck("Yaş", ageState, ageDetail)
+
+        // 5. İkamet / Görev Yeri
+        val requiresResidence = norm.contains("ikamet") || norm.contains("oturma sarti")
+        val cityInListing = CareerCityFilter.extractCityOrNull(title, snippet, url)
+        val resNorm = CareerCategoryMapper.normalizeTurkish(profile.residenceCity)
+        val resState = when {
+            !requiresResidence && cityInListing == null -> CriterionState.MET
+            requiresResidence && resNorm.isBlank() -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            cityInListing != null && resNorm.isNotBlank() && CareerCategoryMapper.normalizeTurkish(cityInListing) == resNorm -> CriterionState.MET
+            requiresResidence && cityInListing != null && resNorm.isNotBlank() -> { hasHardBlock = true; CriterionState.NOT_MET }
+            else -> CriterionState.PARTIAL
+        }
+        val resDetail = when {
+            requiresResidence -> "İlanda ikamet şartı var${cityInListing?.let { " ($it)" } ?: ""}; kayıtlı iliniz: ${profile.residenceCity.ifBlank { "Belirtilmedi" }}."
+            cityInListing != null -> "Görev yeri: $cityInListing (ikamet zorunluluğu görülmedi)."
+            else -> "Görev yeri Türkiye geneli veya ilanda belirtilmiş."
+        }
+        checks += ExpandedCriterionCheck("İkamet / Görev Yeri", resState, resDetail)
+
+        // 6. Cinsiyet
+        val onlyMale = norm.contains("1101") || norm.contains("sadece erkek") || norm.contains("erkek aday")
+        val onlyFemale = norm.contains("1103") || norm.contains("sadece kadin") || norm.contains("kadin aday")
+        val genderState = when {
+            !onlyMale && !onlyFemale -> CriterionState.MET
+            profile.gender == GenderOption.UNKNOWN -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            onlyMale && profile.gender == GenderOption.MALE -> CriterionState.MET
+            onlyFemale && profile.gender == GenderOption.FEMALE -> CriterionState.MET
+            else -> { hasHardBlock = true; CriterionState.NOT_MET }
+        }
+        val genderDetail = when {
+            !onlyMale && !onlyFemale -> "Cinsiyet kısıtı yok."
+            profile.gender == GenderOption.UNKNOWN -> "İlanda cinsiyet şartı var; profilinize cinsiyet bilgisi ekleyin."
+            genderState == CriterionState.MET -> "Cinsiyet şartıyla (${profile.gender.label}) uyumlu."
+            else -> "İlan yalnızca ${if (onlyMale) "erkek" else "kadın"} adaylar için görünüyor."
+        }
+        checks += ExpandedCriterionCheck("Cinsiyet", genderState, genderDetail)
+
+        // 7. Boy / Kilo
+        val needsHeightWeight = norm.contains("boy ve kilo") || norm.contains("boy kilo") ||
+            (norm.contains("boy") && norm.contains("cm") && (norm.contains("infaz") || norm.contains("bekci") || norm.contains("polislik") || norm.contains("guvenlik")))
+        val minHeight = heightMinRegex.find(norm)?.let { m ->
+            (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+        }
+        val hwState = when {
+            !needsHeightWeight -> CriterionState.MET
+            profile.heightCm == null || profile.weightKg == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            minHeight != null && profile.heightCm < minHeight -> { hasHardBlock = true; CriterionState.NOT_MET }
+            else -> CriterionState.MET
+        }
+        val hwDetail = when {
+            !needsHeightWeight -> "Boy / kilo şartı tespit edilmedi."
+            profile.heightCm == null || profile.weightKg == null -> "İlanda boy/kilo aralığı şartı var; profilde yoksa resmî ilandan kontrol edin."
+            hwState == CriterionState.MET -> "Boy/kilo (${profile.heightCm} cm / ${profile.weightKg} kg) uygundur; resmi ölçüm esas alınır."
+            else -> "Boyunuz (${profile.heightCm} cm) ilandaki en az $minHeight cm şartının altında."
+        }
+        checks += ExpandedCriterionCheck("Boy / Kilo", hwState, hwDetail)
+
+        // 8. Askerlik
+        val needsMilitary = norm.contains("askerlik") && (norm.contains("yapmis") || norm.contains("iliskisi olmamak") || norm.contains("tecilli"))
+        val milState = when {
+            !needsMilitary -> CriterionState.MET
+            profile.gender == GenderOption.FEMALE -> CriterionState.MET
+            profile.military == MilitaryOption.UNKNOWN -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            profile.military == MilitaryOption.DONE || profile.military == MilitaryOption.EXEMPT -> CriterionState.MET
+            norm.contains("yapmis") && profile.military == MilitaryOption.DEFERRED -> { hasHardBlock = true; CriterionState.NOT_MET }
+            else -> CriterionState.MET
+        }
+        checks += ExpandedCriterionCheck(
+            "Askerlik",
+            milState,
+            if (!needsMilitary) "Askerlik özel engeli görülmedi." else "Askerlik durumu: ${profile.military.label}."
+        )
+
+        // 9. ÖSYM Nitelik Kodları & Özel Koşullar
+        val detectedCodes = qualCodeRegex.findAll(combinedRaw).map { it.groupValues[1] }
+            .filter { it.toIntOrNull() in 1100..7999 && it.toIntOrNull() !in 2020..2030 }
+            .distinct().take(12).toList()
+        val hasSpecialWord = norm.contains("ozel sart") || norm.contains("nitelik") || detectedCodes.isNotEmpty()
+        val qualState = when {
+            detectedCodes.isNotEmpty() || hasSpecialWord -> CriterionState.PARTIAL
+            else -> CriterionState.MET
+        }
+        val qualDetail = if (detectedCodes.isNotEmpty()) {
+            "Tespit edilen nitelik kodları: ${detectedCodes.joinToString(", ")}. Resmî tablodan mezuniyet uyumunu kontrol edin."
+        } else {
+            "Özel/kurumsal koşullar metinden özetlendi."
+        }
+        checks += ExpandedCriterionCheck("Nitelik & Özel Koşullar", qualState, qualDetail)
+
+        // Calculate score percentage across all 9 checks
+        var earned = 0
+        for (c in checks) {
+            earned += when (c.state) {
+                CriterionState.MET -> 100
+                CriterionState.PARTIAL -> 68
+                CriterionState.UNKNOWN -> 60
+                CriterionState.NOT_MET -> 0
+            }
+        }
+        val scorePercent = (earned / checks.size.coerceAtLeast(1)).coerceIn(0, 100)
+        val isLow = scorePercent < 70 || hasHardBlock
+
+        val verdict = when {
+            hasHardBlock && scorePercent < 55 -> ExpandedVerdict.LOW_MATCH
+            scorePercent < 70 -> ExpandedVerdict.LOW_MATCH
+            hasMissingDocOrInfo && (needsCert || needsDriving) && certsNorm.isBlank() -> ExpandedVerdict.MISSING_DOC_CHECK
+            hasMissingDocOrInfo || checks.any { it.state == CriterionState.PARTIAL || it.state == CriterionState.UNKNOWN } -> ExpandedVerdict.PARTIAL
+            else -> ExpandedVerdict.SUITABLE
+        }
+
+        val summaryText = when (verdict) {
+            ExpandedVerdict.SUITABLE -> "Uygun · Okunan 9 kriter profilinizle uyumlu görünüyor (%$scorePercent)."
+            ExpandedVerdict.PARTIAL -> "Kısmen Uygun · Engel şart görünmüyor ancak eksik profil/koşul var (%$scorePercent)."
+            ExpandedVerdict.MISSING_DOC_CHECK -> "Belge Eksik / Kontrol Et · İstenen sertifika/belgeyi profile ekleyin veya ilanı kontrol edin (%$scorePercent)."
+            ExpandedVerdict.LOW_MATCH -> "Düşük Eşleşme (<%70) · Eşleşme %$scorePercent, listenin sonunda gösterilir."
+            ExpandedVerdict.UNREADABLE -> "Şart okunamadı · Resmî ilanı inceleyin."
+        }
+
+        return ExpandedEligibilityResult(
+            verdict = verdict,
+            scorePercent = scorePercent,
+            isLowMatch = isLow,
+            criteria = checks,
+            detectedQualCodes = detectedCodes,
+            summary = summaryText
+        )
+    }
+
+    /** Moves cards with `<70%` match score to the bottom of the list while preserving relative order inside tiers. */
+    fun <T> orderLowMatchLast(items: List<T>, scoreSelector: (T) -> Int): List<T> {
+        val (highOrNormal, lowMatch) = items.partition { scoreSelector(it) >= 70 }
+        return highOrNormal + lowMatch
+    }
+}
