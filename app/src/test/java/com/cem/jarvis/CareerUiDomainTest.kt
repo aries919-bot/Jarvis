@@ -2,6 +2,7 @@ package com.cem.jarvis
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.text.SimpleDateFormat
@@ -235,4 +236,38 @@ class CareerUiDomainTest {
         assertEquals(laterSecondary.url, sorted[1].url)
         assertEquals(undatedOfficial.url, sorted[2].url)
     }
+    @Test
+    fun institutionExtractorRejectsKpssScorePrefixesAsInstitutionNames() {
+        // SENTETİK: puan türleri ve sınav şartları kurum adı değildir.
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS P93 ile Elektrik Teknikeri Alımı"))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS P94 50 puan şartıyla 12 personel alımı"))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS'siz 12 teknik personel alımı"))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSSsiz 12 teknik personel alımı"))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle(""))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS"))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("12 personel alımı"))
+
+        // Gerçek kurum kısaltmaları sayıdan önce geldiğinde korunmalıdır.
+        assertEquals("DSİ", CareerCardFieldExtractor.extractInstitutionFromTitle("DSİ 25 sürekli işçi alımı"))
+        assertEquals("TÜBA", CareerCardFieldExtractor.extractInstitutionFromTitle("TÜBA 5 sürekli personel alımı"))
+    }
+
+    @Test
+    fun institutionPrefixRejectsRecruitmentWordsAndKeepsInstitutionNames() {
+        // SENTETİK: Başvuru/KPSS ifadeleri kurum adı gibi gösterilmemeli.
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS P93 ile Elektrik Teknikeri Alımı"))
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS-P93 ile Elektrik Teknikeri Alımı"))
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("EKPSS P1 ile Memur Alımı"))
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("Son başvuru tarihi 20.06.2026"))
+
+        // SENTETİK: Resmî kurum son eki ve kısaltmalar korunmalı.
+        assertEquals("TÜBA", CareerCardFieldExtractor.extractInstitutionFromTitle("TÜBA 5 sürekli işçi alımı"))
+        assertEquals("DSİ", CareerCardFieldExtractor.extractInstitutionFromTitle("DSİ 25 sürekli işçi alımı"))
+        assertEquals(
+            "Acil Durum Yönetimi Başkanlığı",
+            CareerCardFieldExtractor.extractInstitutionFromTitle("Acil Durum Yönetimi Başkanlığı 10 personel alımı")
+        )
+    }
+
+
 }
