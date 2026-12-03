@@ -11,6 +11,7 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
@@ -143,7 +144,7 @@ object CareerDocumentImporter {
             copyUriToCache(context, uri, cacheFile)
             ensurePdfBox(context)
 
-            PDDocument.load(cacheFile).use { document ->
+            PDDocument.load(cacheFile, MemoryUsageSetting.setupMixed(8L * 1024L * 1024L)).use { document ->
                 val pageCount = document.numberOfPages
                 if (pageCount <= 0) {
                     return CareerDocumentImportOutcome.Failure("PDF içinde okunabilir sayfa bulunamadı.")
