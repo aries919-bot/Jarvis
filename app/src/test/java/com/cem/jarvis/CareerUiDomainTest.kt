@@ -242,6 +242,7 @@ class CareerUiDomainTest {
         assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS P93 ile Elektrik Teknikeri Alımı"))
         assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS P94 50 puan şartıyla 12 personel alımı"))
         assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS'siz 12 teknik personel alımı"))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("KPSSsiz 12 teknik personel alımı"))
 
         // Gerçek kurum kısaltmaları sayıdan önce geldiğinde korunmalıdır.
         assertEquals("DSİ", CareerCardFieldExtractor.extractInstitutionFromTitle("DSİ 25 sürekli işçi alımı"))

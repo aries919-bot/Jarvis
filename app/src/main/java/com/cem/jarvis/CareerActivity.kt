@@ -7003,6 +7003,150 @@ class CareerActivity : Activity() {
         ExternalLinks.openExternalHttpsUrl(this, rawUrl, errorMsg)
     }
 
+
+    private fun launchPdfImport(requestCode: Int) {
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(picker, requestCode)
+        } catch (_: android.content.ActivityNotFoundException) {
+            toast("PDF seçmek için uyumlu bir dosya yöneticisi bulunamadı.")
+        } catch (_: SecurityException) {
+            toast("PDF seçme izni alınamadı.")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CV_PDF && requestCode != REQUEST_KPSS_GUIDE_PDF) return
+        if (resultCode != Activity.RESULT_OK) return
+        val uri = data?.data
+        if (uri == null) {
+            toast("Seçilen belgeye erişilemedi.")
+            return
+        }
+
+        val accepted = safeExecute {
+            val outcome = CareerDocumentImporter.readPdf(applicationContext, uri)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                when (outcome) {
+                    is CareerDocumentImportOutcome.Failure -> toast(outcome.message)
+                    is CareerDocumentImportOutcome.Success -> {
+                        if (requestCode == REQUEST_CV_PDF) {
+                            showCvDocumentPreview(outcome)
+                        } else {
+                            showKpssGuideImportConfirmation(outcome)
+                        }
+                    }
+                }
+            }
+        }
+        if (!accepted) toast("Belge işleme görevi başlatılamadı. Sayfayı yeniden açıp dene.")
+    }
+
+    private fun importMethodLabel(method: CareerDocumentImportOutcome.Method): String =
+        when (method) {
+            CareerDocumentImportOutcome.Method.PDF_TEXT_LAYER -> "PDF metin katmanı"
+            CareerDocumentImportOutcome.Method.ON_DEVICE_OCR -> "Cihaz içi OCR"
+            CareerDocumentImportOutcome.Method.MIXED -> "PDF metni + cihaz içi OCR"
+        }
+
+    private fun showCvDocumentPreview(result: CareerDocumentImportOutcome.Success) {
+        if (!::cv.isInitialized) {
+            toast("CV ekranı açık değil; belgeyi CV sekmesinden yeniden seç.")
+            return
+        }
+        val warnings = result.warnings.joinToString("\n")
+        val details = buildString {
+            append("Sayfa: " + result.processedPages + "/" + result.pageCount)
+            append("\nYöntem: " + importMethodLabel(result.method))
+            if (result.truncated || result.text.length > MAX_IMPORTED_CV_CHARS) {
+                append("\nMetin sınır nedeniyle kısaltılacak.")
+            }
+            if (warnings.isNotBlank()) append("\n\nUyarı: " + warnings)
+            append("\n\nMetin mevcut CV içeriğinin sonuna eklenecek. Kaydetmeden önce düzenleyebilirsin.")
+            append("\n\nBelge yalnızca cihazda işlendi.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Belge metni hazır")
+            .setMessage(details)
+            .setNegativeButton("Vazgeç", null)
+            .setPositiveButton("CV’ye ekle") { _, _ ->
+                val current = cv.text.toString().trim()
+                val marker = "\n\n--- PDF aktarımı · " + importMethodLabel(result.method) + " ---\n"
+                val combined = if (current.isBlank()) result.text else current + marker + result.text
+                cv.setText(combined.take(MAX_IMPORTED_CV_CHARS))
+                saveCv(showToast = false)
+                toast("Belge metni CV’ye eklendi ve cihazına kaydedildi.")
+            }
+            .show()
+    }
+
+    private fun showKpssGuideImportConfirmation(result: CareerDocumentImportOutcome.Success) {
+        val warnings = result.warnings.joinToString("\n")
+        val method = importMethodLabel(result.method)
+        val message = buildString {
+            append("Sayfa: " + result.processedPages + "/" + result.pageCount + "\nYöntem: " + method)
+            if (result.truncated) append("\nMetin sınır nedeniyle kısaltıldı.")
+            if (warnings.isNotBlank()) append("\n\n" + warnings)
+            append("\n\nPDF metni yalnızca bu cihazda saklanır. Kaynak ve nitelik kodları otomatik doğrulanmaz.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Kılavuz metni çıkarıldı")
+            .setMessage(message)
+            .setNegativeButton("Vazgeç", null)
+            .setPositiveButton("Cihaza kaydet") { _, _ ->
+                prefs.edit()
+                    .putString(PREF_KPSS_GUIDE_TEXT, result.text.take(MAX_KPSS_GUIDE_CHARS))
+                    .putLong("kpss_imported_guide_at", System.currentTimeMillis())
+                    .putString("kpss_imported_guide_method", method)
+                    .apply()
+                renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
+                showKpssGuideCodeSearch()
+            }
+            .show()
+    }
+
+    private fun showKpssGuideCodeSearch() {
+        val guideText = prefs.getString(PREF_KPSS_GUIDE_TEXT, null).orEmpty()
+        if (guideText.isBlank()) {
+            toast("Önce bir KPSS kılavuz PDF’si aktar.")
+            return
+        }
+        val codeInput = EditText(this).apply {
+            hint = "Dört haneli nitelik kodu"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(4))
+            setSingleLine(true)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Kılavuzda nitelik kodu ara")
+            .setMessage("Yalnızca aktardığın PDF metninde arama yapılır. Sonucu ilgili sayfadaki resmî tabloyla karşılaştır.")
+            .setView(codeInput)
+            .setNegativeButton("Kapat", null)
+            .setPositiveButton("Ara") { _, _ ->
+                val matches = KpssGuideCodeSearch.search(guideText, codeInput.text.toString())
+                val message = if (matches.isEmpty()) {
+                    "Bu kod metin katmanında bulunamadı. PDF taranmışsa OCR hatası veya eksik metin olabilir."
+                } else {
+                    matches.joinToString("\n\n") { item ->
+                        "Sayfa " + (item.page?.toString() ?: "?") + "\n" + item.excerpt
+                    }
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Nitelik kodu arama sonucu")
+                    .setMessage(message)
+                    .setPositiveButton("Kapat", null)
+                    .show()
+            }
+            .show()
+    }
+
     private fun openCareerListingUrl(rawUrl: String, errorMsg: String) {
         if (!rawUrl.contains("kamuilan.sbb.gov.tr/ilanDetay", ignoreCase = true)) {
             safeOpenUrl(rawUrl, errorMsg)

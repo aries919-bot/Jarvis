@@ -39,10 +39,16 @@ jobs:
             echo "İmza anahtarı tanımlı değil; Android debug imzası kullanılacak."
           fi
       - name: Birim testleri
-        continue-on-error: true
         run: gradle testDebugUnitTest --no-daemon
+      - name: Birim test raporlarını yükle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-reports
+          path: app/build/test-results/testDebugUnitTest/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7
       - name: Android Lint kontrolu
-        continue-on-error: true
         run: gradle lintDebug --no-daemon
       - name: APK derle
         run: gradle assembleDebug --no-daemon

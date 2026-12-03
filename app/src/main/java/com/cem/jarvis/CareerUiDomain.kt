@@ -354,7 +354,7 @@ object CareerCardFieldExtractor {
     )
     private val firstDigitPrefixRegex = Regex("""^([^0-9]+?)\s*[0-9]""")
     private val nonInstitutionLeadWords = setOf(
-        "acil", "yeni", "güncel", "guncel", "kpss", "ekpss", "ilan", "duyuru",
+        "acil", "yeni", "güncel", "guncel", "kpss", "ekpss", "kpsssiz", "ekpsssiz", "ilan", "duyuru",
         "son", "tüm", "tum", "kamu", "personel", "işçi", "isci", "memur", "alımları", "alim"
     )
 
@@ -389,6 +389,8 @@ object CareerCardFieldExtractor {
             val lower = prefix.lowercase(Locale("tr", "TR"))
             if (prefix.length in 2..85 &&
                 lower !in nonInstitutionLeadWords &&
+                !lower.startsWith("kpss ") && !lower.startsWith("kpss'") && !lower.startsWith("kpss’") &&
+                !lower.startsWith("ekpss ") && !lower.startsWith("ekpss'") && !lower.startsWith("ekpss’") &&
                 genericAggregatorNames.none { lower.contains(it) }
             ) {
                 return prefix
