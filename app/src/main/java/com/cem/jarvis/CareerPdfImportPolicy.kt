@@ -13,6 +13,8 @@ object CareerPdfImportPolicy {
 
     private val controlCharacters = Regex("[\\p{Cc}&&[^\\r\\n\\t]]")
     private val repeatedSpaces = Regex("[ \\t]{2,}")
+    private val spacesBeforeNewline = Regex("[ \\t]+\\n")
+    private val spacesAfterNewline = Regex("\\n[ \\t]+")
     private val excessiveNewlines = Regex("\\n{3,}")
 
     fun shouldUseOcr(pageText: String): Boolean =
@@ -22,6 +24,8 @@ object CareerPdfImportPolicy {
         raw.replace("\u0000", " ")
             .replace(controlCharacters, " ")
             .replace(repeatedSpaces, " ")
+            .replace(spacesBeforeNewline, "\n")
+            .replace(spacesAfterNewline, "\n")
             .replace(excessiveNewlines, "\n\n")
             .trim()
 
