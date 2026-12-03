@@ -1316,16 +1316,16 @@ object CareerSourceAdapters {
                 url = url,
                 connectTimeoutMs = connectTimeoutMs,
                 readTimeoutMs = readTimeoutMs,
-                extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9"),
+                extraHeaders = sbbAwareHeaders(url),
                 maxBytes = maxBytes
             )
-            res.code to res.body
+            sbbFix(res.code, res.body)
         } else {
             val conn = Net.openSafeHttpsConnection(
                 initialUrl = url,
                 connectTimeoutMs = connectTimeoutMs,
                 readTimeoutMs = readTimeoutMs,
-                extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+                extraHeaders = sbbAwareHeaders(url)
             )
             try {
                 val code = conn.responseCode
@@ -1333,7 +1333,7 @@ object CareerSourceAdapters {
                     runCatching { conn.errorStream?.close() }
                     code to ""
                 } else {
-                    code to conn.inputStream.use { Net.readLimitedText(it, maxBytes) }
+                    sbbFix(code, conn.inputStream.use { Net.readLimitedText(it, maxBytes) })
                 }
             } finally {
                 conn.disconnect()
@@ -1370,6 +1370,8 @@ object CareerSourceAdapters {
         }
     }
 
+    private fun sbbAwareHeaders(url: String): Map<String, String> = if (url.contains("kamuilan.sbb.gov.tr")) mapOf("Accept-Language" to "tr-TR,tr;q=0.9", "Referer" to "https://kamuilan.sbb.gov.tr/") else mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+    private fun sbbFix(code: Int, body: String): Pair<Int, String> = if (body.length < 5000 && body.contains("Aradığınız sayfa bulunamadı")) 404 to "" else code to body
     private fun fetchUrlBody(
         url: String,
         cacheKey: String,
