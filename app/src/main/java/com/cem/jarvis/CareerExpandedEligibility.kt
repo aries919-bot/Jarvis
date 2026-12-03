@@ -85,9 +85,23 @@ data class ExpandedEligibilityResult(
 object CareerExpandedEligibility {
     private const val PREF_EXT_PROFILE = "career_extended_profile_v1"
     private const val MAX_SCAN_CHARS = 20_000
-    private val ageLimitRegex = Regex("""(?:(\d{2})\s*yaş(?:ını)?\s*(?:doldurmamış|aşmamış|geçmemiş)|en\s*fazla\s*(\d{2})\s*yaş)""")
+    // Bu desen normalizeTurkish çıktısında aranır: Türkçe harf kullanılmaz ("yaş" -> "yas").
+    private val ageLimitRegex = Regex(
+        """(?<!\d)(\d{2})\s*(?:\([^)]{0,20}\)\s*)?(?:yas(?:ini)?\s*(?:henuz\s+)?(?:doldurmamis|asmamis|gecmemis|bitirmemis)|yasindan\s+gun\s+almamis)|""" +
+            """en\s*(?:fazla|cok)\s*(\d{2})\s*(?:\([^)]{0,20}\)\s*)?yas(?!al|am)"""
+    )
     private val heightMinRegex = Regex("""en\s*az\s*(\d{3})\s*cm|(\d{3})\s*cm\s*ve\s*uzeri""")
     private val qualCodeRegex = Regex("""\b([1-7]\d{3})\b""")
+    private val codeContextBeforeRegex = Regex("""(?:\bnitelik(?:\s+kod)?|\bkod(?:u|lar|lari|larindan|larina|unu|una)?)\s*[:(\-]?\s*(?:\d{4}\s*(?:,|/|-|ve|veya)?\s*)*$""")
+    private val codeContextAfterRegex = Regex("""^\)?(?:\s*(?:,|ve|veya|ile)\s*\d{4})*\s*\)?\s*(?:(?:nolu|numarali)\s+)?(?:nitelik\s+)?kod(?:lu|u\b)""")
+    private val codeListRegex = Regex("""\(\s*\d{4}(?:\s*(?:,|/|ve|veya)\s*\d{4})+\s*\)""")
+    private val dateBeforeRegex = Regex("""(?:(?<!\d)\d{1,2}[./-]|\d[.,])$""")
+    private val dateAfterRegex = Regex("""^(?:[./-]\d{1,2}(?!\d)|[.,]\d{3})""")
+    private val lawBeforeRegex = Regex("""(?:kanun|yonetmelik|karar)\w*\s+(?:no|numarasi|sayisi)\s*[:.]?\s*$""")
+    private val lawAfterRegex = Regex("""^\s*sayili""")
+    private val lawListAfterRegex = Regex("""^(?:\s*(?:,|ve|ile)\s*\d{3,4})+\s*sayili""")
+    private val unitAfterRegex = Regex("""^\s*(?:yili|yilinda|tl\b|lira|adet|kisi|m2\b|metre)""")
+    private val phoneBeforeRegex = Regex("""(?<!\d)\d{3} $""")
     private val scoreMinRegex = Regex("""(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,3})?\s*puan""")
 
     fun loadProfile(prefs: SharedPreferences): ExtendedCandidateProfile {
@@ -148,6 +162,33 @@ object CareerExpandedEligibility {
         prefs.edit().putString(PREF_EXT_PROFILE, obj.toString()).apply()
     }
 
+    /**
+     * Normalize edilmiş metindeki ÖSYM nitelik kodları. Kanun numarası, tarih, tutar ve telefon
+     * parçaları elenir. Yıla benzeyen sayılar (2001, 2023 gibi) yalnız kod bağlamında kabul edilir.
+     */
+    private fun detectQualCodes(norm: String): List<String> {
+        val listRanges = codeListRegex.findAll(norm)
+            .filter { list -> qualCodeRegex.findAll(list.value).any { it.value.toInt() !in 1900..2099 } }
+            .map { it.range }
+            .toList()
+        return qualCodeRegex.findAll(norm).filter { m ->
+            val value = m.value.toInt()
+            val before = norm.substring(maxOf(0, m.range.first - 80), m.range.first)
+            val after = norm.substring(m.range.last + 1, minOf(norm.length, m.range.last + 81))
+            when {
+                value < 1100 -> false
+                dateBeforeRegex.containsMatchIn(before) || dateAfterRegex.containsMatchIn(after) -> false
+                lawBeforeRegex.containsMatchIn(before) || lawAfterRegex.containsMatchIn(after) -> false
+                codeContextBeforeRegex.containsMatchIn(before) || codeContextAfterRegex.containsMatchIn(after) -> true
+                listRanges.any { m.range.first in it } -> true
+                value in 1900..2099 -> false
+                else -> !lawListAfterRegex.containsMatchIn(after) &&
+                    !unitAfterRegex.containsMatchIn(after) &&
+                    !phoneBeforeRegex.containsMatchIn(before)
+            }
+        }.map { it.value }.distinct().toList()
+    }
+
     fun evaluate(
         title: String,
         snippet: String,
@@ -183,6 +224,7 @@ object CareerExpandedEligibility {
         }
 
         val checks = ArrayList<ExpandedCriterionCheck>(9)
+        val qualCodes = detectQualCodes(norm)
         var hasHardBlock = false
         var hasMissingDocOrInfo = false
 
@@ -230,8 +272,8 @@ object CareerExpandedEligibility {
 
         // 3. Sertifika / Belge
         val certsNorm = CareerCategoryMapper.normalizeTurkish(profile.certificatesText)
-        val needsDriving = norm.contains("surucu belgesi") || norm.contains("ehliyet") || norm.contains("6506") || norm.contains("6510") || norm.contains("6514")
-        val needsCert = norm.contains("sertifika") || norm.contains("src") || norm.contains("myk") || norm.contains("ustalik") || norm.contains("6225")
+        val needsDriving = norm.contains("surucu belgesi") || norm.contains("ehliyet") || qualCodes.any { it == "6506" || it == "6510" || it == "6514" }
+        val needsCert = norm.contains("sertifika") || norm.contains("src") || norm.contains("myk") || norm.contains("ustalik") || "6225" in qualCodes
         val certState = when {
             !needsDriving && !needsCert -> CriterionState.MET
             certsNorm.isBlank() -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
@@ -256,12 +298,15 @@ object CareerExpandedEligibility {
             matchedAgeLimit == null -> CriterionState.MET
             candidateAge == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
             candidateAge < matchedAgeLimit -> CriterionState.MET
+            // Yalnız doğum yılı biliniyor: sınır yılında kesin hüküm verilmez.
+            candidateAge == matchedAgeLimit -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
             else -> { hasHardBlock = true; CriterionState.NOT_MET }
         }
         val ageDetail = when {
             matchedAgeLimit == null -> "Belirli bir üst yaş sınırı metinde tespit edilmedi."
             candidateAge == null -> "${if (isResearchAssistant) "Araştırma görevlisi 35 yaş" else "$matchedAgeLimit yaş"} sınırı var; doğum yılınızı profile ekleyin."
             candidateAge < matchedAgeLimit -> "Yaşınız ($candidateAge) $matchedAgeLimit yaş sınırına uygun."
+            candidateAge == matchedAgeLimit -> "$matchedAgeLimit yaş sınırındasınız; ilandaki yaş hesap tarihini doğum gününüzle karşılaştırın."
             else -> "Yaşınız ($candidateAge) ilandaki $matchedAgeLimit yaş sınırını aşıyor."
         }
         checks += ExpandedCriterionCheck("Yaş", ageState, ageDetail)
@@ -285,8 +330,8 @@ object CareerExpandedEligibility {
         checks += ExpandedCriterionCheck("İkamet / Görev Yeri", resState, resDetail)
 
         // 6. Cinsiyet
-        val onlyMale = norm.contains("1101") || norm.contains("sadece erkek") || norm.contains("erkek aday")
-        val onlyFemale = norm.contains("1103") || norm.contains("sadece kadin") || norm.contains("kadin aday")
+        val onlyMale = "1101" in qualCodes || norm.contains("sadece erkek") || norm.contains("erkek aday")
+        val onlyFemale = "1103" in qualCodes || norm.contains("sadece kadin") || norm.contains("kadin aday")
         val genderState = when {
             !onlyMale && !onlyFemale -> CriterionState.MET
             profile.gender == GenderOption.UNKNOWN -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
@@ -339,9 +384,7 @@ object CareerExpandedEligibility {
         )
 
         // 9. ÖSYM Nitelik Kodları & Özel Koşullar
-        val detectedCodes = qualCodeRegex.findAll(combinedRaw).map { it.groupValues[1] }
-            .filter { it.toIntOrNull() in 1100..7999 && it.toIntOrNull() !in 2020..2030 }
-            .distinct().take(12).toList()
+        val detectedCodes = qualCodes.take(12)
         val hasSpecialWord = norm.contains("ozel sart") || norm.contains("nitelik") || detectedCodes.isNotEmpty()
         val qualState = when {
             detectedCodes.isNotEmpty() || hasSpecialWord -> CriterionState.PARTIAL
