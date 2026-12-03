@@ -22,7 +22,7 @@ object ExternalLinks {
         launchFailureToast: String? = null
     ): Boolean {
         val intent = createSafeViewIntent(rawUrl) ?: return false
-        if (intent.data?.host == "kamuilan.sbb.gov.tr") { intent.putExtra(Intent.EXTRA_REFERRER, android.net.Uri.parse("https://kamuilan.sbb.gov.tr/")); intent.putExtra("com.android.browser.headers", android.os.Bundle().apply { putString("Referer", "https://kamuilan.sbb.gov.tr/") }) }
+        if (intent.data?.host == "kamuilan.sbb.gov.tr" && context is android.app.Activity) { context.startActivity(Intent(context, SbbWebActivity::class.java).putExtra("url", intent.data.toString())); return true }
         if (context !is android.app.Activity) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
