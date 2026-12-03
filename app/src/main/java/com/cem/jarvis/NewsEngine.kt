@@ -838,17 +838,27 @@ object NewsEngine {
     val careerSources = listOf(
         NewsFeedSource(
             id = "trt_career",
-            name = "TRT Haber · Kamu & İstihdam",
+            name = "TRT Haber · Son Dakika (Kamu)",
             url = "https://www.trthaber.com/sondakika.rss",
+            tab = NewsTab.CAREER
+        ),
+        NewsFeedSource(
+            id = "trt_egitim_career",
+            name = "TRT Haber · Eğitim & Sınav",
+            url = "https://www.trthaber.com/egitim_articles.rss",
+            tab = NewsTab.CAREER
+        ),
+        NewsFeedSource(
+            id = "trt_turkiye_career",
+            name = "TRT Haber · Türkiye (Kamu)",
+            url = "https://www.trthaber.com/turkiye_articles.rss",
             tab = NewsTab.CAREER
         ),
         NewsFeedSource(
             id = "aa_career",
             name = "AA · Kamu & KPSS",
             url = "https://www.aa.com.tr/tr/rss/default?cat=guncel",
-            tab = NewsTab.CAREER,
-            disabled = true,
-            disabledReason = "Devre dışı · Kamu & KPSS filtresinde 0 öğe döndüğü için kapatıldı"
+            tab = NewsTab.CAREER
         ),
         NewsFeedSource(
             id = "ntv_career",
@@ -979,7 +989,7 @@ object NewsEngine {
             val withCareer = mergeCareerLocalAnnouncements(prefs, tab, collected)
             val merged = NewsFeedParser.sortAndDeduplicate(withCareer)
 
-            if (merged.isNotEmpty() && failures < activeSources.size.coerceAtLeast(1)) {
+            if (merged.isNotEmpty() && (tab == NewsTab.CAREER || failures < activeSources.size.coerceAtLeast(1))) {
                 cache.saveTabItems(tab, merged)
                 return NewsLoadResult(
                     tab = tab,
@@ -1185,6 +1195,45 @@ object NewsEngine {
                     )
                 )
             }
+        }
+
+        // ÖSYM / KPSS önbelleğindeki tarihli resmî duyuruları da KPSS & Kamu sekmesine ekle
+        val kpssRaw = prefs.getString("kpss_cache_v1", null)
+        if (!kpssRaw.isNullOrBlank()) {
+            val kpssArr = runCatching { JSONObject(kpssRaw).optJSONArray("items") }.getOrNull()
+            if (kpssArr != null) {
+                for (i in 0 until kpssArr.length()) {
+                    val o = kpssArr.optJSONObject(i) ?: continue
+                    val title = NewsFeedParser.stripHtml(o.optString("title"))
+                    val url = NewsFeedParser.canonicalHttpsUrl(o.optString("url")) ?: continue
+                    val ts = o.optLong("publishedAtMs", 0L).takeIf { it > 0L } ?: continue
+                    if (title.isBlank() || NewsFeedParser.isGarbageHeadline(title)) continue
+                    if (!NewsFeedParser.isWithinDays(ts, nowMs, CAREER_NEWS_MAX_AGE_DAYS)) continue
+                    val src = o.optString("source").ifBlank { "ÖSYM" }
+                    val cat = o.optString("category").ifBlank { "KPSS & ÖSYM" }
+                    merged.add(
+                        NewsItem(
+                            title = title,
+                            url = url,
+                            source = src,
+                            publishedAtMs = ts,
+                            summary = "$src · $cat duyurusu",
+                            category = "KPSS & Kamu"
+                        )
+                    )
+                }
+            }
+        }
+
+        // Genel haber önbelleğindeki KPSS & Kamu ile ilgili tarihli haberleri de aktar
+        val newsCache = NewsCacheStore(prefs)
+        val extraGeneral = newsCache.readTabItems(NewsTab.GENERAL) +
+            generalSources.flatMap { newsCache.readFeedItems(it.id) }
+        for (item in extraGeneral) {
+            val ts = item.publishedAtMs ?: continue
+            if (ts <= 0L || !NewsFeedParser.isWithinDays(ts, nowMs, CAREER_NEWS_MAX_AGE_DAYS)) continue
+            if (!NewsFeedParser.isCareerRelevant(item) || isDirectJobPosting(item)) continue
+            merged.add(item.copy(category = "KPSS & Kamu"))
         }
         return merged
     }

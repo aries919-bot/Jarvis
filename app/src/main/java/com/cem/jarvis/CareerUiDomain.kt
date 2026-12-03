@@ -352,9 +352,9 @@ object CareerCardFieldExtractor {
         """^(.+?\b(?:Bakanlığı|Başkanlığı|Akademisi|Kurumu|Müdürlüğü|Genel\s+Müdürlüğü|Üniversitesi|Belediyesi|Valiliği|Kaymakamlığı|Enstitüsü|Fakültesi|Hastanesi|Komutanlığı|Müftülüğü|Rektörlüğü|Ajansı|Barosu|Odası|Tesisleri|A\.Ş\.))\b""",
         RegexOption.IGNORE_CASE
     )
-    private val firstDigitPrefixRegex = Regex("""^([^0-9]+?)\s*[0-9]""")
+    private val firstDigitPrefixRegex = Regex("""^(.+?)\s+\d+\b""")
     private val nonInstitutionLeadWords = setOf(
-        "acil", "yeni", "güncel", "guncel", "kpss", "ekpss", "ilan", "duyuru",
+        "acil", "yeni", "güncel", "guncel", "kpss", "ekpss", "ales", "ilan", "duyuru",
         "son", "tüm", "tum", "kamu", "personel", "işçi", "isci", "memur", "alımları", "alim"
     )
 
@@ -387,14 +387,47 @@ object CareerCardFieldExtractor {
                 .trimEnd('(', ',', ':', '/', ';')
                 .trim()
             val lower = prefix.lowercase(Locale("tr", "TR"))
+            val firstToken = lower.substringBefore(' ')
             if (prefix.length in 2..85 &&
                 lower !in nonInstitutionLeadWords &&
+                firstToken !in nonInstitutionLeadWords &&
+                !lower.startsWith("kpss") &&
+                !lower.startsWith("ekpss") &&
+                !lower.startsWith("ales") &&
                 genericAggregatorNames.none { lower.contains(it) }
             ) {
                 return prefix
             }
         }
         return null
+    }
+
+    private val parenTurkishDateRangeRegex = Regex(
+        """\(\s*\d{1,2}\s+[\p{L}]{3,12}(?:\s+\d{4})?\s*[-–]\s*\d{1,2}\s+[\p{L}]{3,12}(?:\s+\d{4})?\s*\)?""",
+        RegexOption.IGNORE_CASE
+    )
+    private val parenNumericDateRangeRegex = Regex(
+        """\(\s*\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s*\)?"""
+    )
+    private val trailingTurkishDateRangeRegex = Regex(
+        """(?:\s*[-–|·]\s*|\s+)\d{1,2}\s+[\p{L}]{3,12}(?:\s+\d{4})?\s*[-–]\s*\d{1,2}\s+[\p{L}]{3,12}(?:\s+\d{4})?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val trailingNumericDateRangeRegex = Regex(
+        """(?:\s*[-–|·]\s*|\s+)\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s*$"""
+    )
+
+    fun stripDateRangeFromPositionTitle(rawTitle: String): String {
+        val cleaned = rawTitle
+            .replace(parenTurkishDateRangeRegex, " ")
+            .replace(parenNumericDateRangeRegex, " ")
+            .replace(trailingTurkishDateRangeRegex, " ")
+            .replace(trailingNumericDateRangeRegex, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trimEnd('(', '-', '–', '·', ',')
+            .trim()
+        return cleaned.ifBlank { rawTitle.trim() }
     }
 
     fun extract(
@@ -420,12 +453,13 @@ object CareerCardFieldExtractor {
             }
 
         val cleanTitle = title.trim().ifBlank { "--" }
+        val cleanPositionTitle = if (cleanTitle == "--") "--" else stripDateRangeFromPositionTitle(cleanTitle)
         val titleInstitution = extractInstitutionFromTitle(cleanTitle)
         val norm = CareerCategoryMapper.normalizeTurkish("$title $snippet")
 
         if (CareerCategoryMapper.isPublicCategory(uiCategory)) {
             val institution = titleInstitution ?: sourceName ?: "--"
-            val cadreTitle = cleanTitle
+            val cadreTitle = cleanPositionTitle
             val kpss = when {
                 facts.requirementSignals.any { it.startsWith("KPSS") } ->
                     facts.requirementSignals.filter { it.startsWith("KPSS") }.joinToString(" · ")
@@ -451,7 +485,7 @@ object CareerCardFieldExtractor {
             return CareerCardStructuredFields.PrivateFields(
                 category = uiCategory,
                 company = company,
-                position = cleanTitle,
+                position = cleanPositionTitle,
                 location = location,
                 workType = workType,
                 deadlineText = deadline.label,

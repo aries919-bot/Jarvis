@@ -567,6 +567,12 @@ object KpssEngine {
         )
         if (sorted.isNotEmpty() || osymOk) {
             saveCache(app, result)
+            if (result.osymOk) {
+                app.getSharedPreferences("j", Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(OsymWatchStore.KEY_LAST_OK, result.fetchedAtMs)
+                    .apply()
+            }
         }
         return result
     }

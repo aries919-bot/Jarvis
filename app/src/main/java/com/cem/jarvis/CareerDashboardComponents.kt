@@ -652,6 +652,8 @@ class CareerWeeklyBarChartView @JvmOverloads constructor(
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private var cachedDensity = -1f
+    private var cachedDashEffect: DashPathEffect? = null
 
     fun setData(data: List<CareerChartPoint>) {
         points = data
@@ -662,6 +664,10 @@ class CareerWeeklyBarChartView @JvmOverloads constructor(
         super.onDraw(canvas)
         val t = ThemeManager.current
         val density = resources.displayMetrics.density
+        if (density != cachedDensity || cachedDashEffect == null) {
+            cachedDensity = density
+            cachedDashEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        }
         val padH = 8f * density
         val padTop = 18f * density
         val padBottom = 20f * density
@@ -671,7 +677,7 @@ class CareerWeeklyBarChartView @JvmOverloads constructor(
 
         axisPaint.color = t.line
         axisPaint.strokeWidth = 1f * density
-        axisPaint.pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        axisPaint.pathEffect = cachedDashEffect
 
         val baseY = h - padBottom
         canvas.drawLine(padH, baseY, w - padH, baseY, axisPaint)
@@ -732,6 +738,12 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val linePath = Path()
     private val fillPath = Path()
+    private var cachedDensity = -1f
+    private var cachedDashEffect: DashPathEffect? = null
+    private var cachedGradTop = Float.NaN
+    private var cachedGradBottom = Float.NaN
+    private var cachedGradTone = 0
+    private var cachedFillShader: LinearGradient? = null
 
     fun setData(data: List<CareerChartPoint>) {
         points = data
@@ -742,6 +754,10 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
         super.onDraw(canvas)
         val t = ThemeManager.current
         val density = resources.displayMetrics.density
+        if (density != cachedDensity || cachedDashEffect == null) {
+            cachedDensity = density
+            cachedDashEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        }
         val padH = 10f * density
         val padTop = 18f * density
         val padBottom = 20f * density
@@ -752,7 +768,7 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
         val baseY = h - padBottom
         axisPaint.color = t.line
         axisPaint.strokeWidth = 1f * density
-        axisPaint.pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        axisPaint.pathEffect = cachedDashEffect
         canvas.drawLine(padH, baseY, w - padH, baseY, axisPaint)
 
         val series = if (points.size >= 2) points else listOf(
@@ -787,13 +803,23 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
         }
 
         val strokeTone = t.red
+        if (cachedFillShader == null ||
+            cachedGradTop != padTop ||
+            cachedGradBottom != baseY ||
+            cachedGradTone != strokeTone
+        ) {
+            cachedGradTop = padTop
+            cachedGradBottom = baseY
+            cachedGradTone = strokeTone
+            cachedFillShader = LinearGradient(
+                0f, padTop, 0f, baseY,
+                androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 64),
+                androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 4),
+                Shader.TileMode.CLAMP
+            )
+        }
         fillPaint.style = Paint.Style.FILL
-        fillPaint.shader = LinearGradient(
-            0f, padTop, 0f, baseY,
-            androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 64),
-            androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 4),
-            Shader.TileMode.CLAMP
-        )
+        fillPaint.shader = cachedFillShader
         canvas.drawPath(fillPath, fillPaint)
 
         linePaint.style = Paint.Style.STROKE
