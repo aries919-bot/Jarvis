@@ -27,4 +27,8 @@ object CareerPdfImportPolicy {
 
     fun limitPageText(text: String, remainingCharacters: Int): String =
         text.take(remainingCharacters.coerceIn(0, MAX_PAGE_CHARACTERS))
+
+    fun cleanFileName(raw: String): String =
+        cleanPageText(raw).replace('\n', ' ').replace('\r', ' ').take(120)
+            .ifBlank { "CV-belgesi.pdf" }
 }
