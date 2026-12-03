@@ -1082,12 +1082,16 @@ object CareerListingParser {
         "basvuruya kapatildi", "basvuru kabul edilmiyor",
         "basvuru kabul edilmemektedir", "ilan kapatildi",
         "ilan yayindan kaldirildi", "pozisyon dolduruldu",
-        "pozisyon kapandi", "son basvuru tarihi gecti",
-        "iptal edildi", "iptal edilmistir", "iptal ilani", "iptal duyurusu",
-        "alim iptal", "ilan iptal", "iptal edilmis", "iptal olmustur"
+        "pozisyon kapandi", "son basvuru tarihi gecti"
     )
+    // Yalnız ilanın kendisinin iptalini bildiren ifadeler. "Atamaların iptali yoluna gidilir" veya
+    // "sınavı iptal edilmiş sayılır" gibi şart cümleleri aktif ilanı kapatmamalı.
     private val cancelledListingRegex = Regex(
-        """^(?:duyuru\s+)?iptal\b|\biptal(?:i|idir|\s+edildi|\s+edilmistir|\s+ilani|\s+duyurusu|\s+karari|\s+olmustur)\b"""
+        """^(?:duyuru\s+)?iptal\b|""" +
+            """\biptal\s+(?:edildi|edilmistir|olmustur|ilani|duyurusu|karari|edilmis\s+ilan|edilmis$)\b|""" +
+            """\biptali\s+(?:ilani|duyurusu|hakkinda)\b|""" +
+            """\b(?:ilan|ilani|ilaninin|ilanimizin|alim|alimi|aliminin)\s+iptali(?:dir)?\b|""" +
+            """\b(?:ilan|ilani|alim|alimi)\s+iptal\b(?!\s+(?:edil|etme|olun|olacak|olabil|sayil))"""
     )
 
     private const val MAX_NOTICE_CHARS = 20_000

@@ -1,0 +1,80 @@
+package com.cem.jarvis
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Test metinleri sentetiktir; gerçek bir ilandan alınmamıştır. */
+class CareerEligibilityRulesTest {
+
+    private fun evaluate(snippet: String, birthYear: Int = 1998) = CareerExpandedEligibility.evaluate(
+        title = "Sözleşmeli Personel Alımı",
+        snippet = snippet,
+        url = "https://example.invalid/ilan",
+        profile = ExtendedCandidateProfile(birthYear = birthYear, gender = GenderOption.MALE),
+        nowYear = 2026
+    )
+
+    private fun ageState(snippet: String, birthYear: Int) =
+        evaluate(snippet, birthYear).criteria.first { it.area == "Yaş" }.state
+
+    private fun isCancelled(text: String) =
+        CareerListingParser.deadlineStatus(text)?.contains("İPTAL") == true
+
+    @Test
+    fun ageLimitIsReadFromTurkishText() {
+        val phrases = listOf(
+            "Adayların 35 yaşını doldurmamış olması gerekir.",
+            "Adayların 35 (otuz beş) yaşını doldurmamış olması gerekir.",
+            "35 yaşından gün almamış olmak.",
+            "Başvuru için en fazla 35 yaşında olmak."
+        )
+        for (p in phrases) {
+            assertEquals(p, CriterionState.NOT_MET, ageState(p, 1980))
+            assertEquals(p, CriterionState.MET, ageState(p, 2000))
+            assertEquals(p, CriterionState.PARTIAL, ageState(p, 1991))
+        }
+    }
+
+    @Test
+    fun secondaryEducationCodesAreKeptInCodeContext() {
+        assertEquals(listOf("2023"), evaluate("Aranan nitelik kodu: 2023 olan adaylar başvurabilir.").detectedQualCodes)
+        assertEquals(listOf("2001", "2023"), evaluate("Nitelik kodları (2001, 2023) aranır.").detectedQualCodes)
+        assertEquals(listOf("2023", "6506"), evaluate("Teknisyen kadrosu için özel şartlar (2023, 6506).").detectedQualCodes)
+        assertEquals(listOf("2023"), evaluate("KPSS-2026/1 yerleştirmesinde 2023 nitelik kodlu kadro.").detectedQualCodes)
+    }
+
+    @Test
+    fun lawNumbersYearsAndPhonesAreNotCodes() {
+        val result = evaluate(
+            "4857 sayılı İş Kanunu ile 5393 ve 5018 sayılı kanunlar uygulanır. 2026 yılı alımıdır. " +
+                "Son başvuru 12.12.2026. Ücret 1.250 TL, kanun no: 4734. Telefon 0422 377 3000."
+        )
+        assertEquals(emptyList<String>(), result.detectedQualCodes)
+    }
+
+    @Test
+    fun codeListBeforeLawNumberKeepsOnlyCode() {
+        assertEquals(listOf("6506"), evaluate("Nitelik kodu 6506, 4857 sayılı Kanun kapsamında.").detectedQualCodes)
+    }
+
+    @Test
+    fun boilerplateCancellationClausesDoNotCloseListing() {
+        assertFalse(isCancelled("Gerçeğe aykırı beyanda bulunanların atamalarının iptali yoluna gidilir."))
+        assertFalse(isCancelled("Yanlış belge verenlerin sınavı iptal edilmiş sayılır."))
+        assertFalse(isCancelled("Şartları taşımadığı anlaşılanların sözleşmesinin iptali sağlanır."))
+        assertFalse(isCancelled("Kurum gerekli görürse ilanı iptal etme hakkını saklı tutar."))
+        assertFalse(isCancelled("Gerekli görülürse alım iptal edilebilir."))
+    }
+
+    @Test
+    fun realCancellationNoticesStillCloseListing() {
+        assertTrue(isCancelled("İPTAL İLANI Niğde Belediyesi"))
+        assertTrue(isCancelled("İptal: memur alımı"))
+        assertTrue(isCancelled("Sözleşmeli personel alım ilanı iptal edilmiştir."))
+        assertTrue(isCancelled("Sözleşmeli Personel Alım İlanının İptali"))
+        assertTrue(isCancelled("Memur Alımı İptali Hakkında Duyuru"))
+        assertTrue(isCancelled("Zabıta memuru alım ilanı iptal"))
+    }
+}
