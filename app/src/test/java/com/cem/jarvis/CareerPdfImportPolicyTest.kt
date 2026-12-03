@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// SENTETİK: PDF temizleme/OCR politikası için üretilmiş metin girdileri; gerçek ilan veya CV verisi değildir.
 class CareerPdfImportPolicyTest {
 
     @Test
