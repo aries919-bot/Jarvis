@@ -3499,7 +3499,7 @@ class CareerActivity : Activity() {
         val message = if (items.isEmpty()) {
             "Tüm temel CV bilgileri mevcut görünüyor. Yine de güncel puan ve tercihlerinizi kontrol edin."
         } else {
-            "Tamamlanması gereken alanlar:\n\n" + missing.joinToString("\n") { "• " + it }
+            "Tamamlanması gereken alanlar:\n\n" + items.joinToString("\n") { "• " + it }
         }
         AlertDialog.Builder(this).setTitle("CV kontrolü").setMessage(message)
             .setPositiveButton("Düzenle", null).show()
