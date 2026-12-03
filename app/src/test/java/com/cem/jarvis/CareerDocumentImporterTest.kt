@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** SENTETİK: Bu sınıftaki metinler gerçek ilan veya ÖSYM kılavuzundan alınmamıştır. */
 class CareerDocumentImporterTest {
     @Test
     fun textLayerDetectionHandlesTurkishTextAndScannedPages() {
