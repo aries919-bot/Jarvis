@@ -7128,7 +7128,7 @@ class CareerActivity : Activity() {
             append("\nYöntem: " + importMethodLabel(result.method))
             if (result.truncated) append("\nBelge sınır nedeniyle kısmen işlendi.")
             if (warnings.isNotBlank()) append("\n\nUyarı: " + warnings)
-            append("\n\nMetni düzenle. Onaydan sonra mevcut CV’nin sonuna eklenecek.")
+            append("\n\nMetni düzenle. Onaydan sonra mevcut CV’ye ekleyebilir veya yerine koyabilirsin.")
             append("\nBelge yalnızca cihazda işlendi.")
         }
         val previewText = EditText(this).apply {

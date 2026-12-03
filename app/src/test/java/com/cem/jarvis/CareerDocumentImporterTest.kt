@@ -17,16 +17,16 @@ class CareerDocumentImporterTest {
     }
 
     @Test
-    fun textLayerDetectionHonorsExactThirtyCharacterBoundary() {
-        assertFalse(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(29)))
-        assertTrue(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(30)))
+    fun textLayerDetectionHonorsExactFortyCharacterBoundary() {
+        assertFalse(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(39)))
+        assertTrue(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(40)))
     }
 
     @Test
     fun pageSelectionUsesExactTextLayerBoundary() {
         assertEquals(
             listOf(0),
-            CareerDocumentTextRules.pagesNeedingOcr(listOf("A".repeat(29), "A".repeat(30)))
+            CareerDocumentTextRules.pagesNeedingOcr(listOf("A".repeat(39), "A".repeat(40)))
         )
     }
 

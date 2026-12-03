@@ -313,7 +313,16 @@ object CareerDocumentImporter {
 
     private fun hasPdfHeader(file: File): Boolean {
         val buffer = ByteArray(1_024)
-        val count = FileInputStream(file).use { it.read(buffer) }
+        val count = FileInputStream(file).use { input ->
+            var bytesRead = 0
+            while (bytesRead < buffer.size) {
+                val read = input.read(buffer, bytesRead, buffer.size - bytesRead)
+                if (read < 0) break
+                if (read == 0) continue
+                bytesRead += read
+            }
+            bytesRead
+        }
         return CareerDocumentTextRules.hasPdfHeader(buffer, count)
     }
 
@@ -388,8 +397,11 @@ object CareerDocumentImporter {
                         break
                     }
                 } finally {
-                    bitmap?.recycle()
-                    page.close()
+                    try {
+                        bitmap?.recycle()
+                    } finally {
+                        page.close()
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -422,8 +434,13 @@ object CareerDocumentImporter {
         val width = (sourceWidth * scale).toInt().coerceAtLeast(1)
         val height = (sourceHeight * scale).toInt().coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-        return bitmap
+        return try {
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            bitmap
+        } catch (error: Exception) {
+            bitmap.recycle()
+            throw error
+        }
     }
 }
 
