@@ -819,7 +819,7 @@ internal object CareerFeatureSheets {
             ExpandedVerdict.SUITABLE -> t.green
             ExpandedVerdict.PARTIAL -> t.accentText
             ExpandedVerdict.MISSING_DOC_CHECK -> t.amber
-            ExpandedVerdict.LOW_MATCH -> t.red
+            ExpandedVerdict.NOT_ELIGIBLE, ExpandedVerdict.LOW_MATCH -> t.red
             ExpandedVerdict.UNREADABLE -> t.muted
         }
         val hdr = Ui.row(activity)

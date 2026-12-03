@@ -30,6 +30,7 @@ enum class ExpandedVerdict(val label: String) {
     SUITABLE("Uygun"),
     PARTIAL("Kısmen Uygun"),
     MISSING_DOC_CHECK("Belge Eksik / Kontrol Et"),
+    NOT_ELIGIBLE("Engel Şart Var"),
     LOW_MATCH("Düşük Eşleşme (<%70)"),
     UNREADABLE("Şart Okunamadı")
 }
@@ -91,6 +92,14 @@ object CareerExpandedEligibility {
             """en\s*(?:fazla|cok)\s*(\d{2})\s*(?:\([^)]{0,20}\)\s*)?yas(?!al|am)"""
     )
     private val heightMinRegex = Regex("""en\s*az\s*(\d{3})\s*cm|(\d{3})\s*cm\s*ve\s*uzeri""")
+    // Adres kaydı başvuru şartı. "İkamet belgesi teslimi" tek başına şart sayılmaz.
+    private val localResidenceRegex = Regex(
+        """il\s*/\s*ilce duzeyinde|adrese dayali nufus kayit|ikamet ediyor olmak|ikamet etmek|ikamet sarti|ikametgah sarti|oturma sarti|ilinde ikamet"""
+    )
+    private val residenceProvinceRegex = Regex(
+        """((?:[a-z]+(?:\s*,\s*|\s+ve\s+|\s+veya\s+))*[a-z]+)\s+(?:calisma ve is kurumu il mudurlugu|ilinde ikamet|il sinirlari icinde ikamet)"""
+    )
+    private val secondaryLevelRegex = Regex("""ortaogretim(?:\s*\(lise ve dengi\))? duzeyinde|egitim duzeyi\s*-\s*ortaogretim""")
     private val qualCodeRegex = Regex("""\b([1-7]\d{3})\b""")
     private val codeContextBeforeRegex = Regex("""(?:\bnitelik(?:\s+kod)?|\bkod(?:u|lar|lari|larindan|larina|unu|una)?)\s*[:(\-]?\s*(?:\d{4}\s*(?:,|/|-|ve|veya)?\s*)*$""")
     private val codeContextAfterRegex = Regex("""^\)?(?:\s*(?:,|ve|veya|ile)\s*\d{4})*\s*\)?\s*(?:(?:nolu|numarali)\s+)?(?:nitelik\s+)?kod(?:lu|u\b)""")
@@ -240,15 +249,17 @@ object CareerExpandedEligibility {
             }
             else -> CriterionState.UNKNOWN
         }
-        val eduDetail = if (requiresFormal && !profile.formalEducation) {
-            "İlanda örgün öğretim şartı geçiyor; profiliniz örgün olarak işaretli değil."
-        } else {
-            baseEdu?.detail ?: "Eğitim düzeyi (${profile.educationLevel.label}) ile karşılaştırıldı."
+        val secondaryInDocument = eduState == CriterionState.UNKNOWN && secondaryLevelRegex.containsMatchIn(norm)
+        val eduDetail = when {
+            requiresFormal && !profile.formalEducation -> "İlanda örgün öğretim şartı geçiyor; profiliniz örgün olarak işaretli değil."
+            secondaryInDocument -> "Belgede ortaöğretim (lise) düzeyi geçiyor; bölüm/dal şartını belgedeki tabloyla karşılaştırın."
+            else -> baseEdu?.detail ?: "Eğitim düzeyi (${profile.educationLevel.label}) ile karşılaştırıldı."
         }
-        checks += ExpandedCriterionCheck("Eğitim", eduState, eduDetail)
+        checks += ExpandedCriterionCheck("Eğitim", if (secondaryInDocument) CriterionState.PARTIAL else eduState, eduDetail)
 
         // 2. KPSS
-        val kpssExempt = norm.contains("kpss sarti aranmaz") || norm.contains("kpss'siz") || norm.contains("kpsssiz") || norm.contains("kpss sartsiz")
+        val kpssExempt = norm.contains("kpss sarti aranmaz") || norm.contains("kpss'siz") || norm.contains("kpsssiz") || norm.contains("kpss sartsiz") ||
+            (!norm.contains("kpss") && norm.contains("noter kurasi ile belirlen"))
         val scoreMatch = scoreMinRegex.find(norm)
         val requiredScore = scoreMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val kpssValidYear = profile.kpssYear == null || (nowYear - profile.kpssYear) <= 2
@@ -262,7 +273,7 @@ object CareerExpandedEligibility {
             else -> { hasMissingDocOrInfo = true; CriterionState.UNKNOWN }
         }
         val kpssDetail = when {
-            kpssExempt -> "KPSS şartı aranmıyor / kura alımı."
+            kpssExempt -> "Metinde KPSS şartı yok / kura alımı."
             !kpssValidYear -> "KPSS puan yılı (${profile.kpssYear}) 2 yıllık geçerlilik sınırını aşmış olabilir."
             requiredScore != null && profile.kpssScore != null -> "Taban ${requiredScore.toInt()} puan · Profil (${profile.kpssType}): ${profile.kpssScore}."
             requiredScore != null -> "En az ${requiredScore.toInt()} KPSS puanı isteniyor; profil puanınızı girin."
@@ -312,18 +323,29 @@ object CareerExpandedEligibility {
         checks += ExpandedCriterionCheck("Yaş", ageState, ageDetail)
 
         // 5. İkamet / Görev Yeri
-        val requiresResidence = norm.contains("ikamet") || norm.contains("oturma sarti")
+        val requiresLocal = localResidenceRegex.containsMatchIn(norm)
+        val requiresResidence = requiresLocal || norm.contains("ikamet")
+        val requiredProvinces = if (!requiresLocal) emptyList() else residenceProvinceRegex.findAll(norm)
+            .flatMap { it.groupValues[1].split(' ', ',').asSequence() }
+            .mapNotNull { CareerCityFilter.extractCityOrNull(it, "", "") }
+            .distinct().toList()
         val cityInListing = CareerCityFilter.extractCityOrNull(title, snippet, url)
         val resNorm = CareerCategoryMapper.normalizeTurkish(profile.residenceCity)
+        val inRequiredProvince = requiredProvinces.any { CareerCategoryMapper.normalizeTurkish(it) == resNorm }
         val resState = when {
-            !requiresResidence && cityInListing == null -> CriterionState.MET
             requiresResidence && resNorm.isBlank() -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            requiredProvinces.isNotEmpty() && !inRequiredProvince -> { hasHardBlock = true; CriterionState.NOT_MET }
+            requiredProvinces.isNotEmpty() && norm.contains("ilce duzeyinde") -> CriterionState.PARTIAL
+            requiredProvinces.isNotEmpty() -> CriterionState.MET
+            !requiresResidence && cityInListing == null -> CriterionState.MET
             cityInListing != null && resNorm.isNotBlank() && CareerCategoryMapper.normalizeTurkish(cityInListing) == resNorm -> CriterionState.MET
-            requiresResidence && cityInListing != null && resNorm.isNotBlank() -> { hasHardBlock = true; CriterionState.NOT_MET }
+            requiresLocal && cityInListing != null -> { hasHardBlock = true; CriterionState.NOT_MET }
             else -> CriterionState.PARTIAL
         }
         val resDetail = when {
-            requiresResidence -> "İlanda ikamet şartı var${cityInListing?.let { " ($it)" } ?: ""}; kayıtlı iliniz: ${profile.residenceCity.ifBlank { "Belirtilmedi" }}."
+            requiredProvinces.isNotEmpty() -> "İlan ${requiredProvinces.joinToString(", ")} adres kaydı istiyor görünüyor" +
+                "${if (norm.contains("ilce duzeyinde")) " (il/ilçe düzeyinde)" else ""}; kayıtlı iliniz: ${profile.residenceCity.ifBlank { "Belirtilmedi" }}."
+            requiresResidence -> "İlanda ikamet ifadesi var${cityInListing?.let { " ($it)" } ?: ""}; kayıtlı iliniz: ${profile.residenceCity.ifBlank { "Belirtilmedi" }}."
             cityInListing != null -> "Görev yeri: $cityInListing (ikamet zorunluluğu görülmedi)."
             else -> "Görev yeri Türkiye geneli veya ilanda belirtilmiş."
         }
@@ -411,7 +433,7 @@ object CareerExpandedEligibility {
         val isLow = scorePercent < 70 || hasHardBlock
 
         val verdict = when {
-            hasHardBlock && scorePercent < 55 -> ExpandedVerdict.LOW_MATCH
+            hasHardBlock -> ExpandedVerdict.NOT_ELIGIBLE
             scorePercent < 70 -> ExpandedVerdict.LOW_MATCH
             hasMissingDocOrInfo && (needsCert || needsDriving) && certsNorm.isBlank() -> ExpandedVerdict.MISSING_DOC_CHECK
             hasMissingDocOrInfo || checks.any { it.state == CriterionState.PARTIAL || it.state == CriterionState.UNKNOWN } -> ExpandedVerdict.PARTIAL
@@ -422,6 +444,7 @@ object CareerExpandedEligibility {
             ExpandedVerdict.SUITABLE -> "Uygun · Okunan 9 kriter profilinizle uyumlu görünüyor (%$scorePercent)."
             ExpandedVerdict.PARTIAL -> "Kısmen Uygun · Engel şart görünmüyor ancak eksik profil/koşul var (%$scorePercent)."
             ExpandedVerdict.MISSING_DOC_CHECK -> "Belge Eksik / Kontrol Et · İstenen sertifika/belgeyi profile ekleyin veya ilanı kontrol edin (%$scorePercent)."
+            ExpandedVerdict.NOT_ELIGIBLE -> "Engel Şart Var · ${checks.filter { it.state == CriterionState.NOT_MET }.joinToString(", ") { it.area }} karşılanmıyor görünüyor; resmî ilandan teyit edin."
             ExpandedVerdict.LOW_MATCH -> "Düşük Eşleşme (<%70) · Eşleşme %$scorePercent, listenin sonunda gösterilir."
             ExpandedVerdict.UNREADABLE -> "Şart okunamadı · Resmî ilanı inceleyin."
         }

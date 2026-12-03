@@ -77,4 +77,48 @@ class CareerEligibilityRulesTest {
         assertTrue(isCancelled("Memur Alımı İptali Hakkında Duyuru"))
         assertTrue(isCancelled("Zabıta memuru alım ilanı iptal"))
     }
+
+    private fun lottery(city: String, birthYear: Int = 2002) = CareerExpandedEligibility.evaluate(
+        title = "Örnek Kurum Sürekli İşçi Alımı",
+        snippet = "Kontenjan 10",
+        url = "https://example.invalid/ilan",
+        fullBodyText = "Alım il/ilçe düzeyinde yapılacaktır. Adrese Dayalı Nüfus Kayıt Sistemindeki adres dikkate alınır. " +
+            "Başvurular Sakarya Çalışma ve İş Kurumu İl Müdürlüğünden yapılır. İşçiler ortaöğretim (lise ve dengi) " +
+            "düzeyinde noter kurası ile belirlenecektir. 30 yaşını aşmamış olmak.",
+        profile = ExtendedCandidateProfile(birthYear = birthYear, gender = GenderOption.MALE, residenceCity = city),
+        nowYear = 2026
+    )
+
+    @Test
+    fun otherProvinceResidenceIsAHardBlock() {
+        val result = lottery("Malatya")
+        assertEquals(ExpandedVerdict.NOT_ELIGIBLE, result.verdict)
+        assertEquals(CriterionState.NOT_MET, result.criteria.first { it.area == "İkamet / Görev Yeri" }.state)
+    }
+
+    @Test
+    fun requiredProvinceStillNeedsDistrictCheck() {
+        val result = lottery("Sakarya")
+        assertFalse(result.verdict == ExpandedVerdict.NOT_ELIGIBLE)
+        assertEquals(CriterionState.PARTIAL, result.criteria.first { it.area == "İkamet / Görev Yeri" }.state)
+        assertEquals(CriterionState.PARTIAL, result.criteria.first { it.area == "Eğitim" }.state)
+        assertEquals(CriterionState.MET, result.criteria.first { it.area == "KPSS" }.state)
+    }
+
+    @Test
+    fun exceededAgeIsNeverReportedAsNoBlocker() {
+        assertEquals(ExpandedVerdict.NOT_ELIGIBLE, lottery("Sakarya", birthYear = 1980).verdict)
+    }
+
+    @Test
+    fun residenceDocumentAloneIsNotABlocker() {
+        val result = CareerExpandedEligibility.evaluate(
+            title = "Ankara Personel Alımı",
+            snippet = "Teslim edilecek belgeler: ikamet ve askerlik durum belgesi.",
+            url = "https://example.invalid/ilan",
+            profile = ExtendedCandidateProfile(residenceCity = "Malatya"),
+            nowYear = 2026
+        )
+        assertEquals(CriterionState.PARTIAL, result.criteria.first { it.area == "İkamet / Görev Yeri" }.state)
+    }
 }
