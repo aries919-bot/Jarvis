@@ -24,6 +24,11 @@ import java.text.SimpleDateFormat
 class CareerActivity : Activity() {
     companion object {
         const val EXTRA_OPEN_KPSS = "open_kpss"
+        private const val REQUEST_CV_PDF = 7321
+        private const val REQUEST_KPSS_GUIDE_PDF = 7322
+        private const val PREF_KPSS_GUIDE_TEXT = "kpss_imported_guide_text"
+        private const val MAX_IMPORTED_CV_CHARS = 25_000
+        private const val MAX_KPSS_GUIDE_CHARS = 120_000
     }
 
     private val prefs by lazy { getSharedPreferences("j", MODE_PRIVATE) }
@@ -1174,6 +1179,42 @@ class CareerActivity : Activity() {
             qualCard.addView(label(guide.title, 13f, true, accentBlue))
             qualCard.addView(label(guide.summary, 11f, false, muted))
         }
+        val importedGuideText = prefs.getString(PREF_KPSS_GUIDE_TEXT, null)
+        if (!importedGuideText.isNullOrBlank()) {
+            val importedMethod = prefs.getString("kpss_imported_guide_method", "PDF") ?: "PDF"
+            qualCard.addView(label(
+                "Cihaza aktarılan kılavuz: " + importedMethod + ". İçerik otomatik olarak resmî kabul edilmez.",
+                11f, false, muted
+            ))
+        }
+        qualCard.addView(button("Resmî KPSS kılavuz PDF’si aktar") {
+            launchPdfImport(REQUEST_KPSS_GUIDE_PDF)
+        }, params(-1, dp(48), 0, 8, 0, 4))
+        qualCard.addView(button("Aktarılan kılavuzda nitelik kodu ara") {
+            showKpssGuideCodeSearch()
+        }.apply { isEnabled = !importedGuideText.isNullOrBlank() },
+            params(-1, dp(48), 0, 0, 0, 4))
+        if (!importedGuideText.isNullOrBlank()) {
+            qualCard.addView(button("Aktarılan kılavuzu cihazdan sil") {
+                AlertDialog.Builder(this)
+                    .setTitle("Kılavuz silinsin mi?")
+                    .setMessage("Yalnızca Aries’in cihazda sakladığı kılavuz metni silinecek.")
+                    .setNegativeButton("Vazgeç", null)
+                    .setPositiveButton("Sil") { _, _ ->
+                        prefs.edit()
+                            .remove(PREF_KPSS_GUIDE_TEXT)
+                            .remove("kpss_imported_guide_at")
+                            .remove("kpss_imported_guide_method")
+                            .apply()
+                        renderPage(CareerTabMapper.TAB_KPSS, animateTransition = false)
+                    }
+                    .show()
+            }, params(-1, dp(48), 0, 0, 0, 2))
+        }
+        qualCard.addView(label(
+            "Aktarılan PDF’nin kaynağı otomatik doğrulanmaz. Bulunan kodları resmî ÖSYM kılavuzundaki tabloyla karşılaştır; statik kataloğa otomatik ekleme yapılmaz.",
+            11f, false, warningColor
+        ))
         pageContent.addView(qualCard, params(-1, -2, 0, 0, 0, 10))
 
         // 5. KPSS Takip Listesi & Hatırlatıcılar
@@ -3110,6 +3151,10 @@ class CareerActivity : Activity() {
         cvActions.addView(
             button("İşlemler") {
                 UiEffects.showBottomSheet(this, "CV Araçları") { body, dlg ->
+                    body.addView(button("PDF veya taranmış PDF’den CV aktar") {
+                        dlg.dismiss()
+                        launchPdfImport(REQUEST_CV_PDF)
+                    }, params(-1, dp(48), 0, 0, 0, 6))
                     body.addView(button("CV metnini panoya kopyala") {
                         dlg.dismiss()
                         copyCvText()
