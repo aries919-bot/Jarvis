@@ -24,7 +24,7 @@ class CareerPdfImportPolicyTest {
         assertEquals("Kurum Adı\n\nİlan", normalized)
         assertEquals("1234", CareerPdfImportPolicy.limitPageText("123456", 4))
         assertEquals("", CareerPdfImportPolicy.limitPageText("123456", 0))
-        assertEquals("cv-belgesi.pdf", CareerPdfImportPolicy.cleanFileName("\\u0000\\n"))
+        assertEquals("cv-belgesi.pdf", CareerPdfImportPolicy.cleanFileName("\u0000\n"))
         assertEquals("my-file.pdf", CareerPdfImportPolicy.cleanFileName("my-file.pdf"))
         assertEquals(CareerPdfImportPolicy.MAX_PAGE_CHARACTERS, CareerPdfImportPolicy.limitPageText(
             "x".repeat(CareerPdfImportPolicy.MAX_PAGE_CHARACTERS + 20),
