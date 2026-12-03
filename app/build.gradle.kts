@@ -50,6 +50,9 @@ secrets {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    // PDF text extraction (Apache-2.0) and bundled, on-device Latin OCR.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("org.json:json:20260814")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.webkit:webkit:1.18.0")
