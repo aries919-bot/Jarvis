@@ -7116,30 +7116,59 @@ class CareerActivity : Activity() {
             toast("CV ekranı açık değil; belgeyi CV sekmesinden yeniden seç.")
             return
         }
-        val warnings = result.warnings.joinToString("\n")
         val currentText = cv.text.toString().trim()
         val marker = "\n\n--- PDF aktarımı · " + importMethodLabel(result.method) + " ---\n"
-        val wouldExceedLimit = CareerCvImportRules.append(
-            currentText, result.text, marker, MAX_IMPORTED_CV_CHARS
-        ) == null
-        val details = buildString {
+        val warnings = result.warnings.joinToString("\n")
+        val info = buildString {
             append("Sayfa: " + result.processedPages + "/" + result.pageCount)
             append("\nYöntem: " + importMethodLabel(result.method))
-            if (result.truncated || wouldExceedLimit) {
-                append("\nCV metin sınırı aşılırsa mevcut içerik korunacak ve belge eklenmeyecek.")
-            }
+            if (result.truncated) append("\nBelge sınır nedeniyle kısmen işlendi.")
             if (warnings.isNotBlank()) append("\n\nUyarı: " + warnings)
-            append("\n\nMetin mevcut CV içeriğinin sonuna eklenecek. Kaydetmeden önce düzenleyebilirsin.")
-            append("\n\nBelge yalnızca cihazda işlendi.")
+            append("\n\nMetni düzenle. Onaydan sonra mevcut CV’nin sonuna eklenecek.")
+            append("\nBelge yalnızca cihazda işlendi.")
+        }
+        val previewText = EditText(this).apply {
+            setText(result.text)
+            minLines = 8
+            maxLines = 16
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            gravity = Gravity.TOP
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val previewScroll = ScrollView(this).apply {
+            addView(previewText, android.widget.FrameLayout.LayoutParams(-1, -2))
+            isFillViewport = true
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), 0)
+            addView(TextView(this@CareerActivity).apply {
+                text = info
+                textSize = 12f
+                setTextColor(muted)
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(
+                previewScroll,
+                LinearLayout.LayoutParams(-1, dp(320)).apply {
+                    topMargin = dp(12)
+                }
+            )
         }
         AlertDialog.Builder(this)
-            .setTitle("Belge metni hazır")
-            .setMessage(details)
+            .setTitle("CV’ye aktarılacak metni incele")
+            .setView(content)
             .setNegativeButton("Vazgeç", null)
             .setPositiveButton("CV’ye ekle") { _, _ ->
+                val importedText = previewText.text.toString().trim()
+                if (importedText.isBlank()) {
+                    toast("Boş metin CV’ye eklenmedi.")
+                    return@setPositiveButton
+                }
                 val combined = CareerCvImportRules.append(
-                    cv.text.toString(),
-                    result.text,
+                    currentText,
+                    importedText,
                     marker,
                     MAX_IMPORTED_CV_CHARS
                 )
@@ -7149,7 +7178,7 @@ class CareerActivity : Activity() {
                 }
                 cv.setText(combined)
                 saveCv(showToast = false)
-                toast("Belge metni CV’ye eklendi ve cihazına kaydedildi.")
+                toast("Düzenlenen belge metni CV’ye eklendi ve cihazına kaydedildi.")
             }
             .show()
     }
