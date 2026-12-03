@@ -100,7 +100,7 @@ class CareerActivity : Activity() {
     private fun safeExecute(task: () -> Unit): Boolean {
         if (isFinishing || isDestroyed || ioExecutor.isShutdown) return false
         return try {
-            safeExecute {
+            ioExecutor.execute {
                 if (!isFinishing && !isDestroyed) {
                     task()
                 }
