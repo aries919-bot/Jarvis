@@ -2,7 +2,7 @@
 
 ## PDFBox-Android 2.0.27.0
 
-Aries uses `com.tom-roush:pdfbox-android:2.0.27.0` for local PDF text extraction. The library is an Android port based on Apache PDFBox 2.0.27 and is distributed under the Apache License, Version 2.0. A copy is included at `LICENSES/Apache-2.0.txt`.
+Aries uses `com.tom-roush:pdfbox-android:2.0.27.0` for local PDF text extraction. The dependency is an Android port of Apache PDFBox. Its upstream `LICENSE.txt` is included verbatim at `LICENSES/PdfBox-Android-LICENSE.txt`, including the additional bundled component notices.
 
 Project: https://github.com/TomRoush/PdfBox-Android
 
