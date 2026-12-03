@@ -17,6 +17,25 @@ class CareerDocumentImporterTest {
     }
 
     @Test
+    fun textLayerDetectionHonorsExactThirtyCharacterBoundary() {
+        assertFalse(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(29)))
+        assertTrue(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(30)))
+    }
+
+    @Test
+    fun pageSelectionUsesExactTextLayerBoundary() {
+        assertEquals(
+            listOf(0),
+            CareerDocumentTextRules.pagesNeedingOcr(listOf("A".repeat(29), "A".repeat(30)))
+        )
+    }
+
+    @Test
+    fun cvImportAllowsExactMaximumLength() {
+        assertEquals("AB+C", CareerCvImportRules.append("AB", "C", "+", 4))
+    }
+
+    @Test
     fun ocrSelectionOnlyIncludesPagesWithoutReadableTextLayer() {
         val pages = listOf(
             "Kamu Personel Alımı Başvuru Şartları ve Kontenjan Bilgisi",
