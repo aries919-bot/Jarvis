@@ -11,10 +11,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-enum class CareerVerificationLevel(val badgeLabel: String) {
-    OFFICIAL_DIRECT("Resmî kaynak doğrulandı"),
-    TRUSTED_INDEXED("Güvenilir alan adı · kaynakta doğrula"),
-    SEARCH_UNVERIFIED("Arama sonucu, doğrulanmadı")
+enum class CareerVerificationLevel(val badgeLabel: String, val sourceBadgeLabel: String) {
+    OFFICIAL_DIRECT("Resmî kaynak doğrulandı", "Kaynak: Resmî"),
+    TRUSTED_INDEXED("Güvenilir alan adı · kaynakta doğrula", "Kaynak: Güvenilir Dizin · kaynakta doğrula"),
+    SEARCH_UNVERIFIED("Arama sonucu, doğrulanmadı", "Kaynak: Arama Dizini")
 }
 
 data class CareerSourceHealth(
@@ -521,7 +521,7 @@ data class CareerParsedListingMetadata(
         applicationLink?.takeIf { it.isNotBlank() && it != url }?.let { parts += "Başvuru linki: $it" }
         publishDate?.takeIf { it.isNotBlank() }?.let { parts += "Yayın tarihi: $it" }
         if (parts.isEmpty()) {
-            return "$sourceLabel resmî sayfasından doğrulandı · ayrıntı ve son başvuru tarihi ilanda kontrol edilmeli."
+            return if (!isDetailVerified) "Okunamadı, resmî ilana bak ($sourceLabel)." else "$sourceLabel resmî sayfasından doğrulandı · ayrıntı ve son başvuru tarihi ilanda kontrol edilmeli."
         }
         return parts.joinToString(" · ") + " · $sourceLabel resmî ilanı"
     }
