@@ -57,7 +57,7 @@
 | C1 Sunucu ilan toplayıcı + tekilleştirme JSON | DEVAM — CODE QA PASS; HAKEM/10-100/PROD RED | jarvis-cloud PR #5 (main hedefli, açık/taslak, HEAD `d78df610`, 13 dosya, Hakem 60 KB sınırı aşıldı); timestamp düzeltmesi PR #6 (C1 dalına, açık/taslak); kategori düzeltmesi PR #8 (PR #6 tabanında, açık/taslak; 2 dosya +9/-0); eski unstacked PR #7 kapatıldı. Paralel QA + Hakem [#45504819883](https://github.com/aries919-bot/Jarvis/actions/runs/45504819883): 38/38 test, 11/11 local D1, 12/12 senaryo, public date contract, category ve security diff PASS. Live: 16 toplam /10 fresh /6 stale; 9 private source fresh=114 deadline-unknown, 6 Ashby robots HTTP 401 stale, kamu e-Şube 1/42 open. Verified source/listing 1/42; production GET BLOCKED; 10/100 RED. Report `qa-reports/c1/latest.json`. |
 | C2 İlan listeleri, geçmiş, Haber/Duyuru ayrımı | PR AÇIK | sahip: chatgpt; #22 + #31; son HEAD `4ec0158`; CI #671/#116 sürüyor, gerçek telefon testi bekliyor |
 | C3 İlan şeması, AI alan çıkarımı, kullanıcı tetikli tarayıcı yedeği | DEVAM | sahip: chatgpt; #29/#30 açık taslak; #30 APK #638 + Full QA #84 yeşil; gerçek cihaz ve bağımsız insan incelemesi bekliyor |
-| C4 CV + KPSS tercih/uygunluk modülü | YAPILMADI | sahip: chatgpt; kişisel profil telefonda kalır |
+| C4 CV + KPSS tercih/uygunluk modülü | PR #99 AÇIK/TASLAK — PDF/OCR temeli | sahip: chatgpt; `is/aries-document-kpss-20261203` → `is/aries-asama2`, HEAD `0b656f1a`; CI #871: 232/232 test + Lint + APK SUCCESS; gerçek cihaz OCR/yaşam döngüsü ve tam profil-uygunluk/kod kataloğu entegrasyonu açık |
 | C5 Gelecek alım takvimi ve bildirim | YAPILMADI | sahip: chatgpt; resmî tarih ile tahmin ayrı |
 | D1 Film & Dizi | YAPILMADI | sahip: chatgpt; yalnız yasal/izinli akış |
 | E1-Veri Altın/Borsa kaynak ve JSON sunucusu | CLINE BEKLİYOR | sahip: cline; UI dosyalarını değiştirme |
@@ -1237,3 +1237,14 @@ Bunlar resmî belge/sayfada doğrulandı; exact duplicate, sourceId, şehir ve W
 - Teslim APK `Aries-1.23-Piyasa-Merkezi.apk`: 14.855.695 bayt; SHA-256 `5f420aac52293284e2cfefb26f4e923c5b06087f24de2238e27103f614d04be0`. PR head ve merge commit aynı Git tree SHA `7889fd520f7ea872c3243c0990708ad809451ab9`; teslim edilen APK merge edilen kaynak ağacından üretilmiştir.
 - Post-merge Actions #775: https://github.com/aries919-bot/Jarvis/actions/runs/45736185331 — birim test SUCCESS; APK assemble son kontrolde IN_PROGRESS, artefakt henüz yok.
 **KARAR:** E1-UI APK teslim edildi; source-tree eşleşmesi doğrulandı. Gerçek telefon/live piyasa API testi eksik; post-merge #775 artifact takibi sürüyor.
+
+
+## 03.12.2026 — C4 PDF/OCR içe aktarma temeli
+- Bu C4 işi Cem'in 03.12.2026 tarihli doğrudan geliştirme talebiyle ayrı yürütüldü; C1 kaynak/10-100 kabul eşikleri değiştirilmedi.
+- PR #99: `is/aries-document-kpss-20261203` → `is/aries-asama2`; HEAD `0b656f1a4304b1d3d639963f54cf3355884864ed`; 10 dosya, +1.239/-4. Açık/taslak, merge yok.
+- CV PDF aktarımı SAF ile seçilir; PDFBox Android metin katmanı çıkarır, taranmış sayfalarda Android PdfRenderer + bundled ML Kit Latin OCR çalışır. İşleme cihazdadır. Dosya 24 MB, 80 sayfa, 15 OCR sayfası ve 120.000 çıktı karakteriyle sınırlandırılır.
+- Çıkarılan CV metni kullanıcı tarafından önizlemede düzenlenir; onaydan sonra CV'nin sonuna eklenir. 25.000 karakter sınırı aşılırsa mevcut CV kesilmez, ekleme reddedilir. KPSS sekmesi yerel PDF metninde dört haneli nitelik kodu arayıp sayfa/alinti gösterir; kaynağı resmî veya uygunluğu kesin ilan etmez.
+- PDFBox-Android Apache-2.0 ve upstream üçüncü taraf bildirimleri lisans dosyaları olarak tutulur. Başka bir uygulamanın özel kaynak kodu, paketi veya varlıkları alınmadı.
+- Exact-head Actions #871 SUCCESS: 30 JUnit XML /232 test /0 failure /0 error /0 skipped; lint ve assembleDebug de SUCCESS. Universal debug APK 69.262.387 byte; SHA-256 `7200eeff94a30515b547001cba01711bf17ab035109bba6c009f305de97086e3`. Dört ABI için ML Kit native kitaplıkları APK boyutunu büyütüyor.
+- Açıklar: telefonda metinli/taranmış/karma PDF ve ilk OCR çalıştırması denenmedi; Activity kapanması/ekran döndürme sırasında işin iptal davranışı doğrulanmadı; tam kullanıcı profili, resmi ÖSYM nitelik kataloğu ile uygunluk eşleştirmesi ve Room migrasyonu bu PR kapsamına alınmadı. Bağımsız hakem K6 bekliyor.
+- CI: https://github.com/aries919-bot/Jarvis/actions/runs/47049922860
