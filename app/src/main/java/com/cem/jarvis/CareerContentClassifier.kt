@@ -104,6 +104,17 @@ object CareerContentClassifier {
         val normalizedTitle = normalize(boundedTitle)
         val leadOnlyNormalized = normalize(firstSentenceRaw)
         val leadNormalized = normalize("$boundedTitle $firstSentenceRaw")
+        val cancelledTitleRegex = Regex(
+            """^(?:duyuru\s+)?iptal\b|\b(?:ilan|alim|alimi|sinav|kura|atama|basvuru)\s+iptal\b|\biptal\s+(?:edildi|edilmistir|ilani|duyurusu|karari|olmustur)\b"""
+        )
+        if (cancelledTitleRegex.containsMatchIn(normalizedTitle) || cancelledTitleRegex.containsMatchIn(leadOnlyNormalized)) {
+            return CareerContentClassification(
+                CareerContentType.PROCESS_NOTICE,
+                "İptal duyurusu",
+                "İlan veya alım sürecinin iptal edildiğini bildiren duyuru; aktif iş ilanı olarak gösterilmez.",
+                "Yüksek"
+            )
+        }
         val hasLeadJobKeyword = leadJobKeywordMatchers.any { (kw, rx) ->
             rx.containsMatchIn(leadNormalized) || (kw.length >= 5 && kw in leadNormalized)
         }
