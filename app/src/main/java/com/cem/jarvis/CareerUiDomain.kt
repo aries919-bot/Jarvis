@@ -387,7 +387,9 @@ object CareerCardFieldExtractor {
                 .trimEnd('(', ',', ':', '/', ';')
                 .trim()
             val lower = prefix.lowercase(Locale("tr", "TR"))
-            val containsNonInstitutionLeadWord = lower.split(' ').any { it in nonInstitutionLeadWords }
+            val containsNonInstitutionLeadWord = Regex("""[\\p{L}]+""")
+                .findAll(lower)
+                .any { it.value in nonInstitutionLeadWords }
             if (prefix.length in 2..85 &&
                 !containsNonInstitutionLeadWord &&
                 genericAggregatorNames.none { lower.contains(it) }
