@@ -973,6 +973,35 @@ object CareerListingParser {
         """(?:son\s+başvuru(?:\s+tarihi)?|son\s+basvuru(?:\s+tarihi)?|son\s+müracaat(?:\s+tarihi)?|son\s+muracaat(?:\s+tarihi)?|başvuruların\s+son\s+günü|basvurularin\s+son\s+gunu|kayıtlarını|kayıtları|kayitlarini|kayitlari)[^0-9]{0,45}(\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{1,2}\s+[\p{L}]+\s+\d{4})""",
         RegexOption.IGNORE_CASE
     )
+    private val deadlineYearlessPattern = Regex(
+        """(?:son\s+başvuru(?:\s+tarihi)?|son\s+basvuru(?:\s+tarihi)?|son\s+müracaat(?:\s+tarihi)?|son\s+muracaat(?:\s+tarihi)?|başvuruların\s+son\s+günü|basvurularin\s+son\s+gunu)[^0-9]{0,45}(\d{1,2}\s+[\p{L}]{3,12})(?!\s*\d{4})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val numericRangePattern = Regex(
+        """(\d{1,2}[./-]\d{1,2}[./-]\d{4})\s*[-–]\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})"""
+    )
+    private val turkishFullRangePattern = Regex(
+        """(\d{1,2})\s+([\p{L}]{3,12})(?:\s+(\d{4}))?\s*[-–]\s*(\d{1,2})\s+([\p{L}]{3,12})(?:\s+(\d{4}))?""",
+        RegexOption.IGNORE_CASE
+    )
+    private val turkishSharedMonthRangePattern = Regex(
+        """(\d{1,2})\s*[-–]\s*(\d{1,2})\s+([\p{L}]{3,12})(?:\s+(\d{4}))?""",
+        RegexOption.IGNORE_CASE
+    )
+    private val turkishMonthMap = mapOf(
+        "ocak" to 1, "oca" to 1,
+        "subat" to 2, "şubat" to 2, "sub" to 2, "şub" to 2,
+        "mart" to 3, "mar" to 3,
+        "nisan" to 4, "nis" to 4,
+        "mayis" to 5, "mayıs" to 5, "may" to 5,
+        "haziran" to 6, "haz" to 6,
+        "temmuz" to 7, "tem" to 7,
+        "agustos" to 8, "ağustos" to 8, "agu" to 8, "ağu" to 8,
+        "eylul" to 9, "eylül" to 9, "eyl" to 9,
+        "ekim" to 10, "eki" to 10,
+        "kasim" to 11, "kasım" to 11, "kas" to 11,
+        "aralik" to 12, "aralık" to 12, "ara" to 12
+    )
     private val publicationDatePattern = Regex(
         """(?:ilan\s+tarihi|duyuru\s+tarihi|yayım\s+tarihi|yayim\s+tarihi|yayın\s+tarihi|yayin\s+tarihi|yayımlanma\s+tarihi|yayinlanma\s+tarihi|posted(?:\s+on)?|published(?:\s+on)?)\s*[:\-]?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{1,2}\s+[\p{L}]+\s+\d{4})""",
         RegexOption.IGNORE_CASE
@@ -1008,6 +1037,85 @@ object CareerListingParser {
             .trim()
     }
 
+    private fun parseTurkishMonth(rawMonth: String): Int? =
+        turkishMonthMap[rawMonth.trim().lowercase(Locale("tr", "TR"))]
+
+    private fun formatValidatedDate(day: Int, month: Int, year: Int): String? {
+        if (month !in 1..12 || day !in 1..31 || year !in 2000..2100) return null
+        val candidate = String.format(Locale.ROOT, "%02d.%02d.%04d", day, month, year)
+        val fmt = java.text.SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).apply { isLenient = false }
+        return if (runCatching { fmt.parse(candidate) }.getOrNull() != null) candidate else null
+    }
+
+    fun parseDayMonthWithInferredYear(
+        day: Int,
+        rawMonth: String,
+        explicitYear: Int? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String? {
+        val month = parseTurkishMonth(rawMonth) ?: return null
+        val cal = Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Istanbul"), Locale("tr", "TR")).apply {
+            timeInMillis = nowMillis
+        }
+        val curYear = cal.get(Calendar.YEAR)
+        val curMonth = cal.get(Calendar.MONTH) + 1
+        val year = explicitYear ?: when {
+            curMonth - month > 6 -> curYear + 1
+            month - curMonth > 9 -> curYear - 1
+            else -> curYear
+        }
+        return formatValidatedDate(day, month, year)
+    }
+
+    fun extractDateRange(text: String, nowMillis: Long = System.currentTimeMillis()): Pair<String?, String?> {
+        val bounded = if (text.length > MAX_NOTICE_CHARS) text.take(MAX_NOTICE_CHARS) else text
+        val numMatch = numericRangePattern.find(bounded)
+        if (numMatch != null) {
+            val s = parseDate(numMatch.groupValues[1])
+            val e = parseDate(numMatch.groupValues[2])
+            if (s != null || e != null) return s to e
+        }
+        val pubYear = publicationDate(bounded)?.substringAfterLast('.')?.toIntOrNull()
+        val fullRange = turkishFullRangePattern.findAll(bounded).firstOrNull { m ->
+            parseTurkishMonth(m.groupValues[2]) != null && parseTurkishMonth(m.groupValues[5]) != null
+        }
+        if (fullRange != null) {
+            val sDay = fullRange.groupValues[1].toIntOrNull()
+            val sMonthName = fullRange.groupValues[2]
+            val sMonthNum = parseTurkishMonth(sMonthName)
+            val sYearExplicit = fullRange.groupValues[3].toIntOrNull()
+            val eDay = fullRange.groupValues[4].toIntOrNull()
+            val eMonthName = fullRange.groupValues[5]
+            val eMonthNum = parseTurkishMonth(eMonthName)
+            val eYearExplicit = fullRange.groupValues[6].toIntOrNull()
+            if (sDay != null && eDay != null && sMonthNum != null && eMonthNum != null) {
+                val baseStartYear = sYearExplicit ?: eYearExplicit ?: pubYear
+                val startStr = parseDayMonthWithInferredYear(sDay, sMonthName, baseStartYear, nowMillis)
+                val resolvedStartYear = startStr?.substringAfterLast('.')?.toIntOrNull()
+                val endYear = eYearExplicit ?: if (resolvedStartYear != null) {
+                    if (eMonthNum < sMonthNum) resolvedStartYear + 1 else resolvedStartYear
+                } else null
+                val endStr = parseDayMonthWithInferredYear(eDay, eMonthName, endYear, nowMillis)
+                if (startStr != null || endStr != null) return startStr to endStr
+            }
+        }
+        val sharedRange = turkishSharedMonthRangePattern.findAll(bounded).firstOrNull { m ->
+            parseTurkishMonth(m.groupValues[3]) != null
+        }
+        if (sharedRange != null) {
+            val sDay = sharedRange.groupValues[1].toIntOrNull()
+            val eDay = sharedRange.groupValues[2].toIntOrNull()
+            val monthName = sharedRange.groupValues[3]
+            val explicitYear = sharedRange.groupValues[4].toIntOrNull() ?: pubYear
+            if (sDay != null && eDay != null && eDay >= sDay) {
+                val startStr = parseDayMonthWithInferredYear(sDay, monthName, explicitYear, nowMillis)
+                val endStr = parseDayMonthWithInferredYear(eDay, monthName, explicitYear, nowMillis)
+                if (startStr != null || endStr != null) return startStr to endStr
+            }
+        }
+        return null to null
+    }
+
     private fun parseDate(raw: String): String? {
         val normalized = raw.replace('/', '.').replace('-', '.').trim()
         val formats = if (normalized.any { it.isLetter() }) {
@@ -1023,8 +1131,19 @@ object CareerListingParser {
         return null
     }
 
-    fun deadlineDate(text: String): String? =
-        deadlinePattern.find(text)?.groupValues?.getOrNull(1)?.let(::parseDate)
+    fun deadlineDate(text: String, nowMillis: Long = System.currentTimeMillis()): String? {
+        deadlinePattern.find(text)?.groupValues?.getOrNull(1)?.let(::parseDate)?.let { return it }
+        val yearlessExplicit = deadlineYearlessPattern.find(text)?.groupValues?.getOrNull(1)
+        if (yearlessExplicit != null) {
+            val parts = yearlessExplicit.trim().split(whitespaceRegex)
+            val d = parts.getOrNull(0)?.toIntOrNull()
+            val m = parts.getOrNull(1)
+            if (d != null && m != null) {
+                parseDayMonthWithInferredYear(d, m, null, nowMillis)?.let { return it }
+            }
+        }
+        return extractDateRange(text, nowMillis).second
+    }
 
     /** Publication date is intentionally separate from the application deadline. */
     fun publicationDate(text: String): String? =
@@ -1060,7 +1179,7 @@ object CareerListingParser {
             return "SÜRESİ GEÇMİŞ · Kaynak metni başvurunun kapandığını veya tamamlandığını söylüyor. Bu kayıt aktif ilan olarak gösterilmemeli."
         }
 
-        val dateText = deadlineDate(text)
+        val dateText = deadlineDate(text, nowMillis)
         if (dateText == null) {
             val publishedText = publicationDate(text) ?: return null
             val publishedDate = parseDate(publishedText) ?: return null
@@ -1071,8 +1190,10 @@ object CareerListingParser {
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
             }
+            val publishedDayParser = java.text.SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).apply { isLenient = false }
+            val parsedPublished = runCatching { publishedDayParser.parse(publishedDate) }.getOrNull() ?: return null
             val publishedDay = Calendar.getInstance().apply {
-                time = java.text.SimpleDateFormat("dd.MM.yyyy", Locale("tr", "TR")).parse(publishedDate)!!
+                time = parsedPublished
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
@@ -1284,7 +1405,13 @@ object CareerSearchEngine {
                 .sorted()
             "https://$host$path" + if (retained.isEmpty()) "" else "?" + retained.joinToString("&")
         } catch (_: Exception) {
-            url.substringBefore("#").trimEnd('/').lowercase(Locale.ROOT)
+            val noFragment = url.substringBefore("#").trim()
+            val qIdx = noFragment.indexOf('?')
+            if (qIdx >= 0) {
+                noFragment.substring(0, qIdx).trimEnd('/').lowercase(Locale.ROOT) + noFragment.substring(qIdx)
+            } else {
+                noFragment.trimEnd('/').lowercase(Locale.ROOT)
+            }
         }
     }
 
@@ -1322,11 +1449,8 @@ object CareerSearchEngine {
     private fun extractInstitutionKey(hit: Net.Hit): String {
         val explicitKurum = Regex("""(?:^|[·|])\s*Kurum:\s*([^·|]+)""", RegexOption.IGNORE_CASE)
             .find(hit.snippet)?.groupValues?.getOrNull(1)?.trim()
-        val titlePrefix = when {
-            hit.title.contains(" — ") -> hit.title.substringBefore(" — ").trim()
-            hit.title.contains(" - ") -> hit.title.substringBefore(" - ").trim()
-            else -> null
-        }
+        val titlePrefix = CareerCardFieldExtractor.extractInstitutionFromTitle(hit.title)
+            ?: if (hit.title.contains(" — ")) hit.title.substringBefore(" — ").trim() else null
         val sourceCandidate = CareerSourceCatalog.sourceName(hit.url)
             .substringBefore(" – ").trim()
             .takeIf { raw ->
@@ -1349,11 +1473,7 @@ object CareerSearchEngine {
     }
 
     private fun titleWithoutInstitutionPrefix(title: String, orgKey: String): String {
-        val sep = when {
-            title.contains(" — ") -> " — "
-            title.contains(" - ") -> " - "
-            else -> return title
-        }
+        val sep = if (title.contains(" — ")) " — " else return title
         val prefix = title.substringBefore(sep).trim()
         val normPrefix = CareerEligibility.normalizeForFingerprint(prefix)
             .split(" ")

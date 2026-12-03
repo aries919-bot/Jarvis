@@ -37,38 +37,51 @@ object CareerContentClassifier {
             .trim()
     }
 
-    private val processPhrases = listOf(
-        "noter kurasi", "kura cekimi", "kura cekilisi", "kura sonucu",
-        "kura sonuclari", "kura tarihi", "kuraya katilacak",
-        "asil ve yedek", "asil aday", "yedek aday", "kurada asil",
-        "sinav sonucu", "sinav sonuclari", "mulakat sonucu",
-        "sozlu sinav", "nihai liste", "evrak teslim", "evrak kontrol",
-        "yerlestirme sonucu", "yerlestirme sonuclari", "basvuru sonucu",
-        "basvuru sonuclari", "atamaya esas", "degerlendirme sonucu",
-        "sonuc listesi", "aday listesi", "sinava girmeye hak kazanan"
+    private val definitiveResultPhrases = listOf(
+        "noter kurasi sonuc", "kura sonucu", "kura sonuclari", "kurada asil",
+        "asil ve yedek", "asil aday", "yedek aday",
+        "sinav sonucu", "sinav sonuclari", "mulakat sonucu", "mulakat sonuclari",
+        "sozlu sinav sonucu", "sozlu sinav sonuclari",
+        "yazili sinav sonucu", "yazili sinav sonuclari",
+        "nihai liste", "nihai sonuc", "nihai basari listesi",
+        "yerlestirme sonucu", "yerlestirme sonuclari",
+        "basvuru sonucu", "basvuru sonuclari",
+        "atamaya esas", "degerlendirme sonucu",
+        "sonuc listesi", "aday listesi",
+        "sinava girmeye hak kazanan", "mulakata girmeye hak kazanan",
+        "atama sonuclari"
+    )
+
+    private val proceduralStagePhrases = listOf(
+        "noter kurasi", "kura cekimi", "kura cekilisi", "kura tarihi", "kuraya katilacak",
+        "sinav tarihi", "sinava girecek", "sinav yeri", "sinav yerleri",
+        "sozlu sinav", "yazili sinav", "mulakat tarihi",
+        "evrak teslim", "evrak kontrol", "belge kontrol", "belgelerin teslim", "eksik evrak"
     )
 
     private val vacancyPatternForward = Regex(
-        """\b(?:personel|surekli isci|isci|memur|teknisyen|tekniker|muhendis|usta|operator|sofor|guvenlik gorevlisi|destek personeli|uzman erbas|astsubay|subay)\b[^.]{0,55}\b(?:alim|alimi|ilan|ilani|istihdam|alinacak|acik pozisyon)\b"""
+        """\b(?:personel|personeli|surekli isci|isci|memur|memuru|teknisyen|tekniker|muhendis|usta|operator|sofor|guvenlik gorevlisi|gorevlisi|destek personeli|uzman erbas|uzman yardimcisi|uzman|mufettis|denetmen|hemsire|hekim|avukat|astsubay|subay)\b[^.]{0,55}\b(?:alim|alimi|ilan|ilani|istihdam|alinacak|alacak|alacaktir|acik pozisyon)\b"""
     )
     private val vacancyPatternBackward = Regex(
-        """\b(?:alim|alimi|alinacak|istihdam)\b[^.]{0,55}\b(?:personel|surekli isci|isci|memur|teknisyen|tekniker|muhendis|usta|operator|sofor|uzman erbas|astsubay|subay)\b"""
+        """\b(?:alim|alimi|alinacak|alacak|alacaktir|istihdam)\b[^.]{0,55}\b(?:personel|personeli|surekli isci|isci|memur|memuru|teknisyen|tekniker|muhendis|usta|operator|sofor|uzman erbas|uzman yardimcisi|uzman|mufettis|denetmen|hemsire|hekim|avukat|astsubay|subay)\b"""
     )
 
     private val vacancyTerms = listOf(
-        "personel alimi", "isci alimi", "surekli isci alimi",
-        "memur alimi", "teknisyen alimi", "tekniker alimi",
+        "personel alimi", "personel alacak", "isci alimi", "isci alacak",
+        "surekli isci alimi", "surekli isci alacak",
+        "memur alimi", "memur alacak", "teknisyen alimi", "tekniker alimi",
         "muhendis alimi", "usta alimi", "operator alimi",
-        "guvenlik gorevlisi alimi", "uzman erbas alimi", "astsubay alimi", "subay alimi",
+        "guvenlik gorevlisi alimi", "uzman erbas alimi", "uzman yardimcisi alimi",
+        "astsubay alimi", "subay alimi", "sozlesmeli personel alimi",
         "acik pozisyon", "is ilani", "is ilanlari", "acik is ilanlari",
         "ise alim duyurusu", "isveren personel ariyor"
     )
 
     private val leadJobKeywords = listOf(
-        "alim", "alimi", "ilan", "ilani", "ilanlari", "kadro",
+        "alim", "alimi", "alacak", "alacaktir", "alinacak", "ilan", "ilani", "ilanlari", "kadro",
         "basvuru", "basvurular", "basvurusu", "pozisyon",
         "isci", "personel", "sinav", "memur", "teknisyen",
-        "tekniker", "muhendis", "sozlesmeli", "istihdam", "job", "vacancy"
+        "tekniker", "muhendis", "uzman", "sozlesmeli", "istihdam", "job", "vacancy"
     )
     private val leadJobKeywordMatchers = leadJobKeywords.map { kw ->
         kw to Regex("(?<![a-z0-9])${Regex.escape(kw)}(?![a-z0-9])")
@@ -87,10 +100,14 @@ object CareerContentClassifier {
         }
 
         val text = normalize("$boundedTitle $boundedSnippet")
-        val leadNormalized = normalize("$boundedTitle ${NewsFeedParser.firstSentence(boundedSnippet)}")
+        val firstSentenceRaw = NewsFeedParser.firstSentence(boundedSnippet)
+        val normalizedTitle = normalize(boundedTitle)
+        val leadOnlyNormalized = normalize(firstSentenceRaw)
+        val leadNormalized = normalize("$boundedTitle $firstSentenceRaw")
         val hasLeadJobKeyword = leadJobKeywordMatchers.any { (kw, rx) ->
             rx.containsMatchIn(leadNormalized) || (kw.length >= 5 && kw in leadNormalized)
         }
+        val titleStage = CareerRecruitmentTracker.detectStage(boundedTitle, "")
         val stage = CareerRecruitmentTracker.detectStage(boundedTitle, boundedSnippet)
         val studentProgram = CareerSourceCatalog.isStudentProgram(boundedTitle, boundedSnippet, url)
 
@@ -138,26 +155,11 @@ object CareerContentClassifier {
             )
         }
 
-        if ((stage != null && stage != "BAŞVURU / YENİ ALIM") ||
-            processPhrases.any(text::contains)
-        ) {
-            return CareerContentClassification(
-                CareerContentType.PROCESS_NOTICE,
-                "İşe alım süreci / kura / sonuç",
-                "Metin yeni başvuru açılışından çok daha önce başlamış bir alımın kura, sınav, evrak veya sonuç aşamasını anlatıyor.",
-                "Yüksek"
-            )
-        }
-
-        if (CareerSourceCatalog.isNewsDiscoverySource(url)) {
-            return CareerContentClassification(
-                CareerContentType.NEWS,
-                "Kamu personel haberi · resmî ilan değil",
-                "Bu bağlantı bir haber/yayın kaynağıdır. Haberde başvuru başladığı yazsa bile şartlar, son tarih ve başvuru adresi doğrudan kurumun veya işverenin kendi sayfasından doğrulanmalıdır.",
-                "Yüksek"
-            )
-        }
-
+        val hasVacancyInTitle = vacancyPatternForward.containsMatchIn(normalizedTitle) ||
+            vacancyPatternBackward.containsMatchIn(normalizedTitle) ||
+            vacancyTerms.any(normalizedTitle::contains) ||
+            listOf("alim ilani", "personel alim", "isci alim", "memur alim", "alacak", "alacaktir")
+                .any(normalizedTitle::contains)
         val hasVacancyPattern = vacancyPatternForward.containsMatchIn(text) ||
             vacancyPatternBackward.containsMatchIn(text)
         val explicitJobLanguage = hasVacancyPattern ||
@@ -171,11 +173,11 @@ object CareerContentClassifier {
         val parsedUri = runCatching { URI(url) }.getOrNull()
         val path = parsedUri?.path.orEmpty().lowercase(Locale.ROOT)
         val host = parsedUri?.host.orEmpty().lowercase(Locale.ROOT).removePrefix("www.")
-        val normalizedTitle = normalize(boundedTitle)
         val roleInTitle = listOf(
             "elektrik", "teknisyen", "tekniker", "muhendis",
             "operator", "bakim", "uretim", "sofor", "depo",
-            "personel", "isci", "guvenlik", "destek", "saha", "teknik"
+            "personel", "isci", "guvenlik", "destek", "saha", "teknik",
+            "memur", "uzman", "hemsire", "hekim", "avukat"
         ).any(normalizedTitle::contains)
         val directJobPage = (
             directJobPageRegex.containsMatchIn(path) && roleInTitle
@@ -184,8 +186,32 @@ object CareerContentClassifier {
                     path.contains("istacikisilanlari")
             ) || host == "acikisharita.iskur.gov.tr"
 
-        val isSbbDetail = host == "kamuilan.sbb.gov.tr" && path.contains("ilandetay")
-        if (isSbbDetail) {
+        val titleHasResultOrScheduleSignal = listOf(
+            "sonuc", "sonuclari", "liste", "listesi", "asil", "yedek",
+            "yerleri", "yeri", "tarihi", "tarihleri", "hak kazanan",
+            "katilacak", "noter kurasi", "kura", "evrak", "belge"
+        ).any(normalizedTitle::contains)
+        val titleIsProcessNotice = (titleStage != null && titleStage != "BAŞVURU / YENİ ALIM") &&
+            (!hasVacancyInTitle || titleHasResultOrScheduleSignal)
+        val leadIsDefinitiveResult = definitiveResultPhrases.any(leadNormalized::contains)
+        val leadIsProceduralNotice = proceduralStagePhrases.any(leadOnlyNormalized::contains) &&
+            !hasVacancyInTitle && !hasApplicationEvidence
+        val bodyIsPureProcessNotice = !hasVacancyInTitle && !hasApplicationEvidence &&
+            !directJobPage &&
+            ((stage != null && stage != "BAŞVURU / YENİ ALIM") ||
+                definitiveResultPhrases.any(text::contains) ||
+                proceduralStagePhrases.any(text::contains))
+
+        if (titleIsProcessNotice || leadIsDefinitiveResult || leadIsProceduralNotice || bodyIsPureProcessNotice) {
+            return CareerContentClassification(
+                CareerContentType.PROCESS_NOTICE,
+                "İşe alım süreci / kura / sonuç",
+                "Metin yeni başvuru açılışından çok daha önce başlamış bir alımın kura, sınav, evrak veya sonuç aşamasını anlatıyor.",
+                "Yüksek"
+            )
+        }
+
+        if (host == "kamuilan.sbb.gov.tr" && path.contains("ilandetay")) {
             return CareerContentClassification(
                 CareerContentType.JOB_LISTING,
                 "Resmî ilan · Kamu İlan Sistemi",
@@ -193,6 +219,16 @@ object CareerContentClassifier {
                 "Yüksek"
             )
         }
+
+        if (CareerSourceCatalog.isNewsDiscoverySource(url)) {
+            return CareerContentClassification(
+                CareerContentType.NEWS,
+                "Kamu personel haberi · resmî ilan değil",
+                "Bu bağlantı bir haber/yayın kaynağıdır. Haberde başvuru başladığı yazsa bile şartlar, son tarih ve başvuru adresi doğrudan kurumun veya işverenin kendi sayfasından doğrulanmalıdır.",
+                "Yüksek"
+            )
+        }
+
         if (hasLeadJobKeyword && (explicitJobLanguage || directJobPage)) {
             return CareerContentClassification(
                 CareerContentType.JOB_LISTING,

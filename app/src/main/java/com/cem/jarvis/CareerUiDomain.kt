@@ -132,7 +132,7 @@ object CareerDateRules {
     ): DeadlineSummary {
         val notice = CareerListingParser.noticeText(title, snippet)
         val rawStatus = CareerListingParser.deadlineStatus(notice, nowMillis)
-        val dateText = CareerListingParser.deadlineDate(notice)
+        val dateText = CareerListingParser.deadlineDate(notice, nowMillis)
         if (dateText == null) {
             val closed = CareerListingParser.isInactiveStatus(rawStatus)
             return DeadlineSummary(
@@ -345,8 +345,57 @@ object CareerCardFieldExtractor {
     private val genericAggregatorNames = setOf(
         "kariyer.net", "eleman.net", "secretcv", "yenibiriş", "işbul.net",
         "manpower türkiye", "jooble türkiye", "bilinmeyen kaynak",
-        "memur 365", "memurlar.net"
+        "memur 365", "memurlar.net", "kamu ilan sistemi", "kamu ilan sistemi (sbb)"
     )
+
+    private val institutionSuffixRegex = Regex(
+        """^(.+?\b(?:Bakanlığı|Başkanlığı|Akademisi|Kurumu|Müdürlüğü|Genel\s+Müdürlüğü|Üniversitesi|Belediyesi|Valiliği|Kaymakamlığı|Enstitüsü|Fakültesi|Hastanesi|Komutanlığı|Müftülüğü|Rektörlüğü|Ajansı|Barosu|Odası|Tesisleri|A\.Ş\.))\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val firstDigitPrefixRegex = Regex("""^([^0-9]+?)\s*[0-9]""")
+    private val nonInstitutionLeadWords = setOf(
+        "acil", "yeni", "güncel", "guncel", "kpss", "ekpss", "ilan", "duyuru",
+        "son", "tüm", "tum", "kamu", "personel", "işçi", "isci", "memur", "alımları", "alim"
+    )
+
+    /**
+     * Extracts institution name from listing title without breaking on " - ".
+     * Checks institution keywords (including Akademisi, Başkanlığı, Kurumu, Müdürlüğü),
+     * then falls back to the prefix before the first digit (e.g. "TÜBA 5 SÜREKLİ..." -> "TÜBA").
+     */
+    fun extractInstitutionFromTitle(rawTitle: String): String? {
+        val cleaned = rawTitle.replace(Regex("""\s+"""), " ").trim()
+        if (cleaned.length < 3) return null
+
+        val suffixMatch = institutionSuffixRegex.find(cleaned)
+        if (suffixMatch != null) {
+            val candidate = suffixMatch.groupValues[1]
+                .trim()
+                .trimEnd('(', ',', ':', '/', ';')
+                .trim()
+            if (candidate.length in 3..100 &&
+                genericAggregatorNames.none { candidate.lowercase(Locale("tr", "TR")).contains(it) }
+            ) {
+                return candidate
+            }
+        }
+
+        val digitMatch = firstDigitPrefixRegex.find(cleaned)
+        if (digitMatch != null) {
+            val prefix = digitMatch.groupValues[1]
+                .trim()
+                .trimEnd('(', ',', ':', '/', ';')
+                .trim()
+            val lower = prefix.lowercase(Locale("tr", "TR"))
+            if (prefix.length in 2..85 &&
+                lower !in nonInstitutionLeadWords &&
+                genericAggregatorNames.none { lower.contains(it) }
+            ) {
+                return prefix
+            }
+        }
+        return null
+    }
 
     fun extract(
         title: String,
@@ -371,10 +420,11 @@ object CareerCardFieldExtractor {
             }
 
         val cleanTitle = title.trim().ifBlank { "--" }
+        val titleInstitution = extractInstitutionFromTitle(cleanTitle)
         val norm = CareerCategoryMapper.normalizeTurkish("$title $snippet")
 
         if (CareerCategoryMapper.isPublicCategory(uiCategory)) {
-            val institution = sourceName ?: "--"
+            val institution = titleInstitution ?: sourceName ?: "--"
             val cadreTitle = cleanTitle
             val kpss = when {
                 facts.requirementSignals.any { it.startsWith("KPSS") } ->
@@ -395,7 +445,7 @@ object CareerCardFieldExtractor {
                 salaryText = facts.salaryText ?: "--"
             )
         } else {
-            val company = sourceName ?: "--"
+            val company = sourceName ?: titleInstitution ?: "--"
             val location = CareerCityFilter.extractCityOrNull(title, snippet, url) ?: "--"
             val workType = facts.workTypeText ?: "--"
             return CareerCardStructuredFields.PrivateFields(

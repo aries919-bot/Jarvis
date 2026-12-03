@@ -494,8 +494,19 @@ data class CareerParsedListingMetadata(
     val branches: List<CareerBranchQuota> = emptyList(),
     val requiredDocuments: List<String> = emptyList(),
     val fullCleanText: String? = null,
-    val parsedAtMs: Long = System.currentTimeMillis()
+    val parsedAtMs: Long = System.currentTimeMillis(),
+    val isDetailVerified: Boolean = true
 ) {
+    fun hasMeaningfulDetail(): Boolean =
+        isDetailVerified && (
+            !fullCleanText.isNullOrBlank() ||
+                branches.isNotEmpty() ||
+                listOfNotNull(
+                    education, kpssRequirement, applicationMethod,
+                    deadlineDate, quota, recruitmentType, workLocation
+                ).size >= 3
+            )
+
     fun toCompactSnippetSummary(sourceLabel: String = "Kamu İlan Sistemi (SBB)"): String {
         val parts = ArrayList<String>()
         institution?.takeIf { it.isNotBlank() }?.let { parts += "Kurum: $it" }
@@ -532,6 +543,7 @@ data class CareerParsedListingMetadata(
         put("publishSource", publishSource.orEmpty())
         put("fullCleanText", fullCleanText.orEmpty().take(5000))
         put("parsedAtMs", parsedAtMs)
+        put("isDetailVerified", isDetailVerified)
         val bArr = JSONArray()
         branches.forEach { b ->
             bArr.put(
@@ -563,6 +575,12 @@ data class CareerParsedListingMetadata(
             val docs = (0 until dArr.length()).mapNotNull { i ->
                 dArr.optString(i).trim().takeIf { it.isNotBlank() }
             }
+            val cleanText = obj.optString("fullCleanText").trim().takeIf { it.isNotBlank() }
+            val verified = if (obj.has("isDetailVerified")) {
+                obj.optBoolean("isDetailVerified", false)
+            } else {
+                !cleanText.isNullOrBlank()
+            }
             return CareerParsedListingMetadata(
                 url = url,
                 title = title,
@@ -580,8 +598,9 @@ data class CareerParsedListingMetadata(
                 publishSource = obj.optString("publishSource").trim().takeIf { it.isNotBlank() },
                 branches = branches,
                 requiredDocuments = docs,
-                fullCleanText = obj.optString("fullCleanText").trim().takeIf { it.isNotBlank() },
-                parsedAtMs = obj.optLong("parsedAtMs", 0L)
+                fullCleanText = cleanText,
+                parsedAtMs = obj.optLong("parsedAtMs", 0L),
+                isDetailVerified = verified
             )
         }
     }
@@ -594,7 +613,28 @@ object CareerListingDetailStore {
     private val loadLock = Any()
     @Volatile private var diskLoaded = false
 
-    private fun keyOf(url: String): String = url.substringBefore("#").trim().trimEnd('/').lowercase(Locale.ROOT)
+    private fun keyOf(url: String): String {
+        val clean = url.substringBefore("#").trim()
+        if (clean.isBlank()) return ""
+        return try {
+            val uri = URI(clean)
+            val scheme = (uri.scheme ?: "https").lowercase(Locale.ROOT)
+            val host = (uri.host ?: "").lowercase(Locale.ROOT)
+            val path = (uri.rawPath ?: "/").trimEnd('/').ifBlank { "/" }
+            val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+            "$scheme://$host$path$query"
+        } catch (_: Exception) {
+            val qIdx = clean.indexOf('?')
+            if (qIdx >= 0) {
+                clean.substring(0, qIdx).trimEnd('/').lowercase(Locale.ROOT) + clean.substring(qIdx)
+            } else {
+                clean.trimEnd('/').lowercase(Locale.ROOT)
+            }
+        }
+    }
+
+    private fun legacyLowerKeyOf(url: String): String =
+        url.substringBefore("#").trim().trimEnd('/').lowercase(Locale.ROOT)
 
     fun prewarm(prefs: SharedPreferences?) {
         if (prefs == null || diskLoaded) return
@@ -610,31 +650,46 @@ object CareerListingDetailStore {
         val k = keyOf(meta.url)
         if (k.isBlank()) return
         prewarm(prefs)
-        memory[k] = meta
-        if (prefs != null) {
-            saveMap(prefs, LinkedHashMap(memory))
+        synchronized(loadLock) {
+            val existing = memory[k]
+            if (!meta.hasMeaningfulDetail() && existing != null && existing.hasMeaningfulDetail()) return
+            memory[k] = meta
+            if (prefs != null && (meta.hasMeaningfulDetail() || existing == null)) {
+                saveMap(prefs, LinkedHashMap(memory))
+            }
         }
     }
 
     fun putAll(prefs: SharedPreferences?, items: List<CareerParsedListingMetadata>) {
         if (items.isEmpty()) return
         prewarm(prefs)
-        items.forEach { meta ->
-            val k = keyOf(meta.url)
-            if (k.isNotBlank()) memory[k] = meta
-        }
-        if (prefs != null) {
-            saveMap(prefs, LinkedHashMap(memory))
+        var changed = false
+        synchronized(loadLock) {
+            items.forEach { meta ->
+                val k = keyOf(meta.url)
+                if (k.isNotBlank()) {
+                    val existing = memory[k]
+                    if (meta.hasMeaningfulDetail() || existing == null || !existing.hasMeaningfulDetail()) {
+                        memory[k] = meta
+                        changed = true
+                    }
+                }
+            }
+            if (prefs != null && changed) {
+                saveMap(prefs, LinkedHashMap(memory))
+            }
         }
     }
 
     fun get(prefs: SharedPreferences?, url: String): CareerParsedListingMetadata? {
         val k = keyOf(url)
         if (k.isBlank()) return null
+        val legacyK = legacyLowerKeyOf(url)
         memory[k]?.let { return it }
+        memory[legacyK]?.let { return it }
         if (prefs == null || diskLoaded) return null
         prewarm(prefs)
-        return memory[k]
+        return memory[k] ?: memory[legacyK]
     }
 
     fun clearMemoryForTests() {
@@ -668,6 +723,8 @@ object CareerListingDetailStore {
  * circuit-breaker isolation, and explicit e-Devlet/auth-only handling.
  */
 object CareerSourceAdapters {
+    const val SBB_LIST_FALLBACK_URL = "https://kamuilan.sbb.gov.tr/"
+
     data class AdapterSpec(
         val id: String,
         val name: String,
@@ -744,11 +801,8 @@ object CareerSourceAdapters {
     }
 
     private fun extractDatePairs(text: String): Pair<String?, String?> {
-        val range = Regex("""(\d{1,2}[./-]\d{1,2}[./-]\d{4})\s*[-–]\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})""").find(text)
-        if (range != null) {
-            return range.groupValues[1].replace('/', '.').replace('-', '.') to
-                range.groupValues[2].replace('/', '.').replace('-', '.')
-        }
+        val parsed = CareerListingParser.extractDateRange(text)
+        if (parsed.first != null || parsed.second != null) return parsed
         val dates = Regex("""(\d{1,2}[./-]\d{1,2}[./-]\d{4})""").findAll(text)
             .map { it.groupValues[1].replace('/', '.').replace('-', '.') }
             .distinct()
@@ -811,9 +865,9 @@ object CareerSourceAdapters {
                     institution = first
                     title = "$first — $second"
                 }
-            } else if (title.contains(" — ") || title.contains(" - ")) {
-                val sep = if (title.contains(" — ")) " — " else " - "
-                institution = title.substringBefore(sep).trim().takeIf { it.length in 4..90 }
+            }
+            if (institution.isNullOrBlank()) {
+                institution = CareerCardFieldExtractor.extractInstitutionFromTitle(title)
             }
 
             if (title.length < 8 || NewsFeedParser.isGarbageHeadline(title) ||
@@ -959,24 +1013,42 @@ object CareerSourceAdapters {
         }
     }
 
+    private fun looksLikeSbbNotFound(httpCode: Int, html: String): Boolean {
+        if (httpCode == 404 || httpCode == 410) return true
+        if (html.isBlank()) return false
+        val norm = normTr(NewsFeedParser.stripHtml(html).take(1500))
+        return norm.contains("404 not found") ||
+            norm.contains("aradiginiz sayfa bulunamadi") ||
+            norm.contains("sayfa bulunamadi") ||
+            norm.contains("ilan bulunamadi")
+    }
+
     internal fun parseSbbDetailHtml(
         html: String,
         detailUrl: String,
         fallbackTitle: String = "",
-        listEntry: SbbListEntry? = null
+        listEntry: SbbListEntry? = null,
+        detailHttpCode: Int = 200
     ): CareerParsedListingMetadata {
-        if (html.isBlank()) {
+        val rawTitle = fallbackTitle.ifBlank { listEntry?.title.orEmpty() }
+        val notFound = looksLikeSbbNotFound(detailHttpCode, html)
+        if (html.isBlank() || notFound || looksLikeAuthOrCaptchaWall(html)) {
+            val resolvedInst = listEntry?.institution ?: CareerCardFieldExtractor.extractInstitutionFromTitle(rawTitle)
+            val (rStart, rEnd) = extractDatePairs(rawTitle)
+            val resolvedDeadline = listEntry?.deadlineDate ?: CareerListingParser.deadlineDate(rawTitle) ?: rEnd
             return CareerParsedListingMetadata(
                 url = detailUrl,
-                title = fallbackTitle.ifBlank { listEntry?.title.orEmpty() },
-                institution = listEntry?.institution,
-                quota = listEntry?.quota,
-                recruitmentType = listEntry?.recruitmentType,
-                workLocation = listEntry?.workLocation,
-                startDate = listEntry?.startDate,
-                deadlineDate = listEntry?.deadlineDate,
-                applicationLink = detailUrl,
-                publishSource = "Kamu İlan Sistemi (SBB)"
+                title = rawTitle,
+                institution = resolvedInst,
+                quota = listEntry?.quota ?: CareerListingIntelligence.extractQuota(rawTitle),
+                recruitmentType = listEntry?.recruitmentType ?: detectRecruitmentType(rawTitle),
+                workLocation = listEntry?.workLocation ?: CareerCityFilter.extractCityOrNull(rawTitle, "", detailUrl),
+                startDate = listEntry?.startDate ?: rStart,
+                deadlineDate = resolvedDeadline,
+                applicationLink = if (notFound) SBB_LIST_FALLBACK_URL else detailUrl,
+                publishSource = "Kamu İlan Sistemi (SBB)",
+                parsedAtMs = 0L,
+                isDetailVerified = false
             )
         }
         val doc = org.jsoup.Jsoup.parse(html, detailUrl)
@@ -1043,6 +1115,7 @@ object CareerSourceAdapters {
         val combined = "$resolvedTitle $fullCleanText ${listEntry?.rowSnippet.orEmpty()}"
 
         val kurum = findKv("kurum adi", "ilan veren kurum", "kurum", "idare", "bakanlik", "universite", "belediye")
+            ?: CareerCardFieldExtractor.extractInstitutionFromTitle(resolvedTitle)
             ?: listEntry?.institution
         val rawKontenjan = findKv("toplam kontenjan", "kontenjan", "kadro sayisi", "alim sayisi", "personel sayisi", "kisi sayisi")
         val kontenjan = rawKontenjan?.let { raw ->
@@ -1087,10 +1160,24 @@ object CareerSourceAdapters {
                 lowerText.contains("e-devlet") ||
                 lowerText.contains("resmi ilan")
             safe.takeIf { isOfficialApply }
-        }.firstOrNull()
-        val basvuruLinki = externalAppLink
-            ?: findKv("basvuru linki", "basvuru adresi")?.let { UrlSafety.sanitizeHttpsUrl(it) }
-            ?: detailUrl
+        }.firstOrNull() ?: Regex("""(?:https?://|www\.)[^\s"'<>()]+""", RegexOption.IGNORE_CASE)
+            .findAll(fullCleanText)
+            .mapNotNull { m ->
+                val candidate = if (m.value.startsWith("www.", true)) "https://${m.value}" else m.value
+                val clean = candidate.trimEnd('.', ',', ';', ')')
+                val lower = clean.lowercase(Locale.ROOT)
+                val isApplyDomain = lower.contains("turkiye.gov.tr") ||
+                    lower.contains("kariyerkapisi") ||
+                    lower.contains("cbiko.gov.tr") ||
+                    lower.contains("iskur.gov.tr")
+                if (isApplyDomain) UrlSafety.sanitizeHttpsUrl(clean) else null
+            }
+            .firstOrNull()
+        val kvLink = findKv("basvuru linki", "basvuru adresi")?.let { raw ->
+            val normalized = if (raw.trim().startsWith("www.", true)) "https://${raw.trim()}" else raw.trim()
+            UrlSafety.sanitizeHttpsUrl(normalized)
+        }
+        val basvuruLinki = externalAppLink ?: kvLink ?: detailUrl
 
         val publishDate = findKv("yayim tarihi", "yayin tarihi", "ilan tarihi")
             ?: CareerListingParser.publicationDate(combined)
@@ -1125,6 +1212,9 @@ object CareerSourceAdapters {
             ?.take(8)
             ?.let { reqDocs.addAll(it) }
 
+        val hasVerifiedBody = fullCleanText.isNotBlank() ||
+            branches.isNotEmpty() ||
+            listOfNotNull(mezuniyet, kpss, basvuruSekli, basvuruBitis, kontenjan, alimTuru).size >= 3
         return CareerParsedListingMetadata(
             url = detailUrl,
             title = resolvedTitle,
@@ -1142,7 +1232,9 @@ object CareerSourceAdapters {
             publishSource = "Kamu İlan Sistemi (SBB)",
             branches = branches.take(20),
             requiredDocuments = reqDocs,
-            fullCleanText = fullCleanText.takeIf { it.isNotBlank() }
+            fullCleanText = fullCleanText.takeIf { it.isNotBlank() },
+            parsedAtMs = if (hasVerifiedBody) System.currentTimeMillis() else 0L,
+            isDetailVerified = hasVerifiedBody
         )
     }
 
@@ -1203,45 +1295,92 @@ object CareerSourceAdapters {
         ).any(lower::contains)
     }
 
-    private fun failIfSbbFake404(body: String) { if (body.length < 5000 && body.contains("Aradığınız sayfa bulunamadı")) throw IOException("SBB 404 sayfasi") }
-    private fun sbbAwareHeaders(url: String): Map<String, String> = if (url.contains("kamuilan.sbb.gov.tr")) mapOf("Accept-Language" to "tr-TR,tr;q=0.9", "Referer" to "https://kamuilan.sbb.gov.tr/") else mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+    private fun sha256Short(raw: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun fetchUrlStatusAndBody(
+        url: String,
+        cacheKey: String,
+        context: android.content.Context?,
+        maxBytes: Int = 512 * 1024,
+        connectTimeoutMs: Int = 6000,
+        readTimeoutMs: Int = 9000
+    ): Pair<Int, String> {
+        return if (context != null) {
+            val res = ConditionalHttpCache.getWithConditionalHeaders(
+                context = context,
+                cacheKey = cacheKey,
+                url = url,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9"),
+                maxBytes = maxBytes
+            )
+            res.code to res.body
+        } else {
+            val conn = Net.openSafeHttpsConnection(
+                initialUrl = url,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                extraHeaders = mapOf("Accept-Language" to "tr-TR,tr;q=0.9")
+            )
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    runCatching { conn.errorStream?.close() }
+                    code to ""
+                } else {
+                    code to conn.inputStream.use { Net.readLimitedText(it, maxBytes) }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    /**
+     * Checks an SBB detail URL with a short timeout and falls back to SBB list page
+     * when the detail page responds 404/410 or not-found.
+     */
+    fun resolveSbbUrlWith404Fallback(
+        context: android.content.Context?,
+        targetUrl: String
+    ): Pair<String, Boolean> {
+        val safe = UrlSafety.sanitizeHttpsUrl(targetUrl) ?: return SBB_LIST_FALLBACK_URL to true
+        if (!safe.contains("kamuilan.sbb.gov.tr/ilanDetay", ignoreCase = true)) {
+            return safe to false
+        }
+        val result = runCatching {
+            fetchUrlStatusAndBody(
+                url = safe,
+                cacheKey = "career_sbb_chk_${sha256Short(safe)}",
+                context = context,
+                maxBytes = 128 * 1024,
+                connectTimeoutMs = 2500,
+                readTimeoutMs = 3000
+            )
+        }.getOrNull() ?: return safe to false
+        return if (looksLikeSbbNotFound(result.first, result.second)) {
+            SBB_LIST_FALLBACK_URL to true
+        } else {
+            safe to false
+        }
+    }
+
     private fun fetchUrlBody(
         url: String,
         cacheKey: String,
         context: android.content.Context?,
         maxBytes: Int = 512 * 1024
     ): String {
-        return if (context != null) {
-            val res = ConditionalHttpCache.getWithConditionalHeaders(
-                context = context,
-                cacheKey = cacheKey,
-                url = url,
-                connectTimeoutMs = 6000,
-                readTimeoutMs = 9000,
-                extraHeaders = sbbAwareHeaders(url)
-            )
-            if (res.code != 304 && res.code !in 200..299) {
-                throw IOException("HTTP ${res.code}")
-            }
-            res.body.also { failIfSbbFake404(it) }
-        } else {
-            val conn = Net.openSafeHttpsConnection(
-                initialUrl = url,
-                connectTimeoutMs = 6000,
-                readTimeoutMs = 9000,
-                extraHeaders = sbbAwareHeaders(url)
-            )
-            try {
-                val code = conn.responseCode
-                if (code !in 200..299) {
-                    runCatching { conn.errorStream?.close() }
-                    throw IOException("HTTP $code")
-                }
-                conn.inputStream.use { Net.readLimitedText(it, maxBytes) }.also { failIfSbbFake404(it) }
-            } finally {
-                conn.disconnect()
-            }
+        val (code, body) = fetchUrlStatusAndBody(url, cacheKey, context, maxBytes)
+        if (code != 304 && code !in 200..299) {
+            throw IOException("HTTP $code")
         }
+        return body
     }
 
     private fun collectSbbKamuIlan(
@@ -1345,32 +1484,37 @@ object CareerSourceAdapters {
         val detailMetadataList = ArrayList<CareerParsedListingMetadata>()
         val hits = ArrayList<Net.Hit>()
         var freshDetailFetches = 0
-        val maxFreshDetailFetches = 60
+        val maxFreshDetailFetches = targetListings
         val detailCacheFreshMs = 6L * 3600_000L
 
         for (entry in entries.values.take(targetListings)) {
             val cachedMeta = CareerListingDetailStore.get(prefs, entry.url)
-            val useCached = cachedMeta != null && (nowMs - cachedMeta.parsedAtMs) < detailCacheFreshMs
-            val meta = if (useCached) {
-                cachedMeta!!
+            val useCached = cachedMeta != null &&
+                cachedMeta.hasMeaningfulDetail() &&
+                cachedMeta.parsedAtMs > 0L &&
+                (nowMs - cachedMeta.parsedAtMs) < detailCacheFreshMs
+            val meta = if (cachedMeta != null && useCached) {
+                cachedMeta
             } else if (freshDetailFetches < maxFreshDetailFetches) {
                 val entryUri = runCatching { URI(entry.url) }.getOrNull()
                 val entryPath = (entryUri?.rawPath.orEmpty().ifBlank { "/" }) +
                     (entryUri?.rawQuery?.let { "?$it" }.orEmpty())
                 if (entryUri != null && RobotsTxtPolicy.isPathAllowed(robots, entryPath)) {
                     freshDetailFetches++
-                    val detailHtml = runCatching {
+                    val fetchedPair = runCatching {
                         HostRateLimiter.acquire(host, 300L)
-                        fetchUrlBody(entry.url, "career_sbb_det_${entry.url.hashCode()}", context)
-                    }.getOrNull().orEmpty()
-                    parseSbbDetailHtml(detailHtml, entry.url, entry.title, entry)
+                        fetchUrlStatusAndBody(entry.url, "career_sbb_det_${sha256Short(entry.url)}", context)
+                    }.getOrDefault(0 to "")
+                    parseSbbDetailHtml(fetchedPair.second, entry.url, entry.title, entry, detailHttpCode = fetchedPair.first)
                 } else {
                     parseSbbDetailHtml("", entry.url, entry.title, entry)
                 }
             } else {
                 parseSbbDetailHtml("", entry.url, entry.title, entry)
             }
-            detailMetadataList += meta
+            if (meta.hasMeaningfulDetail() || meta.applicationLink == SBB_LIST_FALLBACK_URL) {
+                detailMetadataList += meta
+            }
             val snippet = meta.toCompactSnippetSummary(spec.name)
             val hitTitle = meta.title.ifBlank { entry.title }
             CareerHitProvenance.record(hitTitle, entry.url, CareerVerificationLevel.OFFICIAL_DIRECT)

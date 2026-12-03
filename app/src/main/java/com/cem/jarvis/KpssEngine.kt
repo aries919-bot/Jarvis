@@ -275,6 +275,12 @@ object KpssEngine {
         "sınav takvimi", "sinav takvimi", "ortaöğretim", "ön lisans", "onlisans"
     )
 
+    private fun sha256Short(raw: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { "%02x".format(it) }
+    }
+
     fun parseOsymHtml(
         html: String,
         baseUrl: String,
@@ -318,7 +324,7 @@ object KpssEngine {
             if (!seen.add(dedupKey)) continue
 
             out += KpssAnnouncement(
-                id = dedupKey.hashCode().toString(),
+                id = sha256Short(dedupKey),
                 title = rawTitle,
                 url = safeUrl,
                 source = sourceLabel,
@@ -354,9 +360,9 @@ object KpssEngine {
                 } else {
                     CareerCadreRadar.FALLBACK_DATE_MESSAGE
                 }
-                val itemUrl = if (rowLink == baseUrl) "$baseUrl#takvim-${key.hashCode()}" else rowLink
+                val itemUrl = if (rowLink == baseUrl) "$baseUrl#takvim-${sha256Short(key)}" else rowLink
                 out += KpssAnnouncement(
-                    id = itemUrl.hashCode().toString(),
+                    id = sha256Short(itemUrl),
                     title = if (rowText.length > examTitle.length && cells.size > 1) "$examTitle (${cells.drop(1).take(2).joinToString(" · ")})" else examTitle,
                     url = rowLink,
                     source = sourceLabel,
@@ -396,7 +402,7 @@ object KpssEngine {
                     it.optLong("publishedAtMs", 0L).takeIf { ts -> ts > 0L }
                 } else null
                 list += KpssAnnouncement(
-                    id = it.optString("id", url.hashCode().toString()),
+                    id = it.optString("id", sha256Short(url)),
                     title = title,
                     url = url,
                     source = it.optString("source", "ÖSYM / KPSS"),
@@ -471,7 +477,7 @@ object KpssEngine {
                 HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 700L))
                 val cond = ConditionalHttpCache.getWithConditionalHeaders(
                     context = app,
-                    cacheKey = "osym_" + label.hashCode(),
+                    cacheKey = "osym_" + sha256Short(label),
                     url = pageUrl,
                     connectTimeoutMs = 8000,
                     readTimeoutMs = 15000,
@@ -529,7 +535,7 @@ object KpssEngine {
                 CareerCadreRadar.FALLBACK_DATE_MESSAGE
             }
             collected += KpssAnnouncement(
-                id = cleanUrl.hashCode().toString(),
+                id = sha256Short(cleanUrl),
                 title = item.title,
                 url = item.url,
                 source = item.source,

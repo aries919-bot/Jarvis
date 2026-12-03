@@ -97,6 +97,19 @@ class CareerActivity : Activity() {
     private var dailyVisibleLimit = cardBatchSize
     private var expiredVisibleLimit = cardBatchSize
     private val ioExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private fun safeExecute(task: () -> Unit): Boolean {
+        if (isFinishing || isDestroyed || ioExecutor.isShutdown) return false
+        return try {
+            safeExecute {
+                if (!isFinishing && !isDestroyed) {
+                    task()
+                }
+            }
+            true
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            false
+        }
+    }
     @Volatile private var searchSeq = 0L
     @Volatile private var listingsComputeSeq = 0L
     @Volatile private var dailyComputeSeq = 0L
@@ -146,6 +159,11 @@ class CareerActivity : Activity() {
         val storedDeadline: String? = null
     )
 
+    private data class DivertedRecordItem(
+        val hit: Net.Hit,
+        val classification: CareerContentClassification
+    )
+
     private data class PreparedListingsSnapshot(
         val signature: String,
         val dashboardSignature: String,
@@ -158,6 +176,7 @@ class CareerActivity : Activity() {
         val hasP93Guide: Boolean,
         val jobHitsCount: Int,
         val divertedCount: Int,
+        val divertedItems: List<DivertedRecordItem> = emptyList(),
         val expiredCount: Int,
         val cityFilteredCount: Int,
         val activeJobsCount: Int,
@@ -177,6 +196,7 @@ class CareerActivity : Activity() {
         val futureDeadlineCount: Int,
         val expiredCount: Int,
         val divertedCount: Int,
+        val divertedItems: List<DivertedRecordItem> = emptyList(),
         val isMonitorRunning: Boolean,
         val cards: List<PreparedCardItem>,
         val groupCounts: Map<String, Int>
@@ -1592,10 +1612,17 @@ class CareerActivity : Activity() {
             todayOverview = CareerDashboardEngine.buildTodayOverview(prefs, filteredRich, urgentSummary, nowMillis = nowMs)
         }
 
-        val jobHits = hits.filter { hit ->
-            CareerContentClassifier.classify(hit.title, hit.snippet, hit.url).isJobListing
+        val jobHits = ArrayList<Net.Hit>(hits.size)
+        val divertedItems = ArrayList<DivertedRecordItem>()
+        hits.forEach { hit ->
+            val classification = CareerContentClassifier.classify(hit.title, hit.snippet, hit.url)
+            if (classification.isJobListing) {
+                jobHits += hit
+            } else {
+                divertedItems += DivertedRecordItem(hit, classification)
+            }
         }
-        val divertedCount = hits.size - jobHits.size
+        val divertedCount = divertedItems.size
 
         fun isInactive(hit: Net.Hit): Boolean = CareerDateRules.isExpired(hit.title, hit.snippet, nowMs)
         fun hasFutureDeadline(hit: Net.Hit): Boolean {
@@ -1665,6 +1692,7 @@ class CareerActivity : Activity() {
             hasP93Guide = hasP93Guide,
             jobHitsCount = jobHits.size,
             divertedCount = divertedCount,
+            divertedItems = divertedItems,
             expiredCount = expiredCount,
             cityFilteredCount = cityFilteredJobs.size,
             activeJobsCount = activeJobs.size,
@@ -2491,6 +2519,128 @@ class CareerActivity : Activity() {
         card.addView(timelineBox)
         renderTimelineForOffset(selectedCalendarDayOffset)
         parent.addView(card, params(-1, -2, 0, 0, 0, 12))
+    }
+
+    private fun showDivertedRecordsSheet(items: List<DivertedRecordItem>) {
+        UiEffects.showBottomSheet(this, "Ayrılan Kayıtlar (${items.size})") { body, dlg ->
+            if (items.isEmpty()) {
+                body.addView(label("Ayrılan kayıt bulunmuyor.", 12f, false, muted))
+                return@showBottomSheet
+            }
+            body.addView(
+                label(
+                    "Bu kayıtlar yeni iş ilanı kriterini karşılamadığı için ana listeden ayrıldı (süreç/kura, kurum duyurusu, staj veya haber).",
+                    12f,
+                    false,
+                    muted
+                ),
+                params(-1, -2, 0, 0, 0, 8)
+            )
+            val countsByType = LinkedHashMap<CareerContentType, Int>()
+            items.forEach { item ->
+                countsByType[item.classification.type] = (countsByType[item.classification.type] ?: 0) + 1
+            }
+            fun typeShortLabel(type: CareerContentType): String = when (type) {
+                CareerContentType.PROCESS_NOTICE -> "Süreç / Kura"
+                CareerContentType.STUDENT_PROGRAM -> "Öğrenci / Staj"
+                CareerContentType.INSTITUTION_NOTICE -> "Kurum Duyurusu"
+                CareerContentType.NEWS -> "Haber"
+                CareerContentType.REVIEW_REQUIRED -> "Doğrulanmalı"
+                CareerContentType.JOB_LISTING -> "İlan"
+            }
+
+            val filterOptions = ArrayList<Pair<CareerContentType?, String>>().apply {
+                add(null to "Tümü (${items.size})")
+                listOf(
+                    CareerContentType.PROCESS_NOTICE,
+                    CareerContentType.INSTITUTION_NOTICE,
+                    CareerContentType.NEWS,
+                    CareerContentType.STUDENT_PROGRAM,
+                    CareerContentType.REVIEW_REQUIRED
+                ).forEach { t ->
+                    val cnt = countsByType[t] ?: 0
+                    if (cnt > 0) add(t to "${typeShortLabel(t)} ($cnt)")
+                }
+            }
+            var selectedType: CareerContentType? = null
+            var visibleLimit = 40
+            val chipsScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            }
+            val chipsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            chipsScroll.addView(chipsRow)
+            body.addView(chipsScroll, params(-1, dp(52), 0, 0, 0, 8))
+
+            val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            body.addView(listContainer, params(-1, -2, 0, 0, 0, 8))
+
+            fun renderDivertedList() {
+                chipsRow.removeAllViews()
+                filterOptions.forEach { (typeVal, textLabel) ->
+                    chipsRow.addView(
+                        chipButton(textLabel, selectedType == typeVal) {
+                            selectedType = typeVal
+                            visibleLimit = 40
+                            renderDivertedList()
+                        },
+                        LinearLayout.LayoutParams(-2, dp(48)).apply {
+                            setMargins(dp(3), dp(2), dp(3), dp(2))
+                        }
+                    )
+                }
+                listContainer.removeAllViews()
+                val filtered = if (selectedType == null) items else items.filter { it.classification.type == selectedType }
+                val shown = filtered.take(visibleLimit)
+                shown.forEach { entry ->
+                    val tone = when (entry.classification.type) {
+                        CareerContentType.PROCESS_NOTICE -> warningColor
+                        CareerContentType.STUDENT_PROGRAM -> accentBlue
+                        CareerContentType.INSTITUTION_NOTICE -> accentColor
+                        CareerContentType.NEWS -> muted
+                        CareerContentType.REVIEW_REQUIRED -> dangerColor
+                        CareerContentType.JOB_LISTING -> successColor
+                    }
+                    val (outer, card) = CareerUiComponents.accentStripCard(this, tone, 12)
+                    card.addView(
+                        CareerUiComponents.statusPill(
+                            this,
+                            "${entry.classification.label} · Güven: ${entry.classification.confidence}",
+                            tone,
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(tone, if (tokens.isLight) 24 else 38),
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(tone, 110)
+                        ),
+                        LinearLayout.LayoutParams(-2, -2)
+                    )
+                    card.addView(label(entry.hit.title, 13f, true, primaryText).apply {
+                        setPadding(0, dp(5), 0, dp(2))
+                    })
+                    card.addView(label(entry.classification.reason, 11f, false, muted))
+                    val hostText = runCatching { Uri.parse(entry.hit.url)?.host.orEmpty().removePrefix("www.") }.getOrDefault("").ifBlank { entry.hit.url }
+                    card.addView(label("Kaynak: $hostText", 10f, false, accentTextColor).apply {
+                        setPadding(0, dp(3), 0, dp(5))
+                    })
+                    card.addView(button("Kaynağı aç") {
+                        dlg.dismiss()
+                        openCareerListingUrl(entry.hit.url, "Kayıt bağlantısı açılamadı.")
+                    }, params(-1, dp(48), 0, 2, 0, 0))
+                    listContainer.addView(outer, params(-1, -2, 0, 3, 0, 5))
+                }
+                val rem = filtered.size - shown.size
+                if (rem > 0) {
+                    listContainer.addView(button("Daha fazla göster (${minOf(40, rem)} / $rem kayıt)") {
+                        visibleLimit += 40
+                        renderDivertedList()
+                    }, params(-1, dp(48), 0, 4, 0, 4))
+                }
+            }
+
+            renderDivertedList()
+            body.addView(button("Haberler sayfasını aç") {
+                dlg.dismiss()
+                openCareerNewsActivity()
+            }, params(-1, dp(48), 0, 4, 0, 2))
+        }
     }
 
     private fun showDayEventsSheet(bucket: CareerDayBucket) {
@@ -3728,18 +3878,32 @@ class CareerActivity : Activity() {
             results.addView(CareerUiComponents.skeletonList(this, 3))
             return
         }
-        if (failed) {
+        val hasRefreshFailure = failed || searchFailure != null
+        if (hasRefreshFailure) {
             val detail = listOfNotNull(searchFailure ?: "Arama servisleri geçici olarak sonuç döndürmedi.", searchDiagnostic.takeIf { it.isNotBlank() }).joinToString("\n")
+            if (searchHits.isEmpty()) {
+                results.addView(
+                    CareerUiComponents.stateCard(
+                        this, "info", "Arama tamamlanamadı", detail, warningColor,
+                        primaryLabel = "Yeniden dene", onPrimary = { searchJobs() }
+                    ),
+                    params(-1, -2, 0, 2, 0, 8)
+                )
+                return
+            }
             results.addView(
                 CareerUiComponents.stateCard(
-                    this, "info", "Arama tamamlanamadı", detail, warningColor,
-                    primaryLabel = "Yeniden dene", onPrimary = { searchJobs() }
+                    this, "info",
+                    "Son yenileme tamamlanamadı · Önbellekteki ilanlar gösteriliyor",
+                    detail,
+                    warningColor,
+                    primaryLabel = "Yeniden dene",
+                    onPrimary = { searchJobs() }
                 ),
                 params(-1, -2, 0, 2, 0, 8)
             )
-            return
         }
-        if (!hasSearchRun) {
+        if (!hasSearchRun && searchHits.isEmpty()) {
             results.addView(
                 CareerUiComponents.stateCard(
                     this, "career_listings", "İlk aramanı başlat",
@@ -3798,8 +3962,12 @@ class CareerActivity : Activity() {
             results.addView(
                 CareerUiComponents.stateCard(
                     this, "career_news", "İş ilanı adayı bulunamadı", msg, warningColor,
-                    primaryLabel = "Haberler sayfasını aç",
-                    onPrimary = { openCareerNewsActivity() }
+                    primaryLabel = if (snap.divertedItems.isNotEmpty()) "Ayrılan ${snap.divertedCount} kaydı incele" else "Haberler sayfasını aç",
+                    onPrimary = {
+                        if (snap.divertedItems.isNotEmpty()) showDivertedRecordsSheet(snap.divertedItems) else openCareerNewsActivity()
+                    },
+                    secondaryLabel = if (snap.divertedItems.isNotEmpty()) "Haberler sayfasını aç" else null,
+                    onSecondary = if (snap.divertedItems.isNotEmpty()) ({ openCareerNewsActivity() }) else null
                 ),
                 params(-1, -2, 0, 2, 0, 8)
             )
@@ -3837,6 +4005,11 @@ class CareerActivity : Activity() {
             "${selectedTargetMode.label} · ${sectorFilterLabels[searchSectorFilter]} · ${eduFilter.label} · $activeLocation · ${snap.sectorHitsCount} aktif aday (${snap.futureDeadlineCount} gelecek tarih · ${snap.expiredCount} süresi dolan · ${snap.divertedCount} Haber'e ayrıldı).",
             11f, false, muted
         ))
+        if (snap.divertedItems.isNotEmpty()) {
+            results.addView(button("${snap.divertedCount} ayrılan kaydı incele (Kura / Duyuru / Haber)") {
+                showDivertedRecordsSheet(snap.divertedItems)
+            }, params(-1, dp(48), 0, 4, 0, 4))
+        }
         if (snap.expiredCount > 0) {
             results.addView(button("${snap.expiredCount} süresi dolan ilanı gör") {
                 renderPage(CareerTabMapper.TAB_EXPIRED)
@@ -4142,7 +4315,7 @@ class CareerActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) })
         val isKariyerKapisi = hit.url.contains("kariyerkapisi.gov.tr", true) || hit.url.contains("turkiye.gov.tr", true)
         actions.addView(primaryButton(if (isKariyerKapisi) "Resmî sayfada aç" else "İlanı aç") {
-            safeOpenUrl(hit.url, "Bağlantı açılamadı.")
+            openCareerListingUrl(hit.url, "Bağlantı açılamadı.")
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) })
         card.addView(actions)
 
@@ -4672,7 +4845,7 @@ class CareerActivity : Activity() {
             val bottomBar = Ui.row(this).apply { setPadding(0, dp(4), 0, dp(2)) }
             bottomBar.addView(button("Resmî ilan") {
                 dlg.dismiss()
-                safeOpenUrl(hit.url, "Resmî ilan açılamadı.")
+                openCareerListingUrl(hit.url, "Resmî ilan açılamadı.")
             }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
 
             val fitPill = TextView(this).apply {
@@ -4704,7 +4877,7 @@ class CareerActivity : Activity() {
             }
             bottomBar.addView(primaryButton(primaryCtaLabel) {
                 dlg.dismiss()
-                safeOpenUrl(appLink, "Bağlantı açılamadı.")
+                openCareerListingUrl(appLink, "Bağlantı açılamadı.")
             }, LinearLayout.LayoutParams(0, dp(48), 1.15f))
             body.addView(bottomBar)
         }
@@ -4803,12 +4976,18 @@ class CareerActivity : Activity() {
                 prefs.edit().putString("career_monitor_results", cleaned.toString()).apply()
             }
 
-            val jobItems = allItems.filter { item ->
-                CareerContentClassifier.classify(
-                    item.optString("title"), item.optString("snippet"), item.optString("url")
-                ).isJobListing
+            val jobItems = ArrayList<JSONObject>(allItems.size)
+            val dailyDivertedItems = ArrayList<DivertedRecordItem>()
+            allItems.forEach { item ->
+                val hit = Net.Hit(item.optString("title"), item.optString("url"), item.optString("snippet"))
+                val classification = CareerContentClassifier.classify(hit.title, hit.snippet, hit.url)
+                if (classification.isJobListing) {
+                    jobItems += item
+                } else {
+                    dailyDivertedItems += DivertedRecordItem(hit, classification)
+                }
             }
-            val divertedCount = allItems.size - jobItems.size
+            val divertedCount = dailyDivertedItems.size
 
             fun isInactive(item: JSONObject): Boolean =
                 CareerDateRules.isExpired(item.optString("title"), item.optString("snippet"), nowMs)
@@ -4889,6 +5068,7 @@ class CareerActivity : Activity() {
                 futureDeadlineCount = futureDeadlineCount,
                 expiredCount = expiredCount,
                 divertedCount = divertedCount,
+                divertedItems = dailyDivertedItems,
                 isMonitorRunning = scanningSnap,
                 cards = preparedCards,
                 groupCounts = groupCounts
@@ -4938,6 +5118,11 @@ class CareerActivity : Activity() {
             "${sectorFilterLabels[dailySectorFilter]} · $activeLocation · ${snap.sectorItemsCount} aktif aday (${snap.futureDeadlineCount} gelecek tarih · ${snap.expiredCount} süresi dolan · ${snap.divertedCount} Haber'e ayrıldı).",
             11f, false, muted
         ))
+        if (snap.divertedItems.isNotEmpty()) {
+            parent.addView(button("${snap.divertedCount} ayrılan kaydı incele (Kura / Duyuru / Haber)") {
+                showDivertedRecordsSheet(snap.divertedItems)
+            }, params(-1, dp(48), 0, 4, 0, 4))
+        }
         if (snap.expiredCount > 0) {
             parent.addView(button("${snap.expiredCount} süresi dolan ilanı gör") {
                 renderPage(CareerTabMapper.TAB_EXPIRED)
@@ -4959,11 +5144,15 @@ class CareerActivity : Activity() {
                 else -> "Bu filtrede gelecekteki son başvuru tarihi bulunan doğrudan ilan yok."
             }
             val actionTitle = when {
+                snap.allItemsCount > 0 && snap.jobItemsCount == 0 && snap.divertedItems.isNotEmpty() ->
+                    "Ayrılan ${snap.divertedCount} kaydı incele"
                 snap.allItemsCount > 0 && snap.jobItemsCount == 0 -> "Haberler sayfasını aç"
                 snap.sectorItemsCount > 0 && dailyFilter == 1 -> "Tümü (Aktif) sekmesini gör"
                 else -> null
             }
             val actionRun: (() -> Unit)? = when {
+                snap.allItemsCount > 0 && snap.jobItemsCount == 0 && snap.divertedItems.isNotEmpty() ->
+                    ({ showDivertedRecordsSheet(snap.divertedItems) })
                 snap.allItemsCount > 0 && snap.jobItemsCount == 0 -> ({ openCareerNewsActivity() })
                 snap.sectorItemsCount > 0 && dailyFilter == 1 -> ({
                     dailyFilter = 0
@@ -4973,10 +5162,17 @@ class CareerActivity : Activity() {
                 })
                 else -> null
             }
+            val secondaryTitle = if (snap.allItemsCount > 0 && snap.jobItemsCount == 0 && snap.divertedItems.isNotEmpty()) {
+                "Haberler sayfasını aç"
+            } else {
+                null
+            }
+            val secondaryRun: (() -> Unit)? = if (secondaryTitle != null) ({ openCareerNewsActivity() }) else null
             parent.addView(
                 CareerUiComponents.stateCard(
                     this, "career_tracking", title, message, accentColor,
-                    primaryLabel = actionTitle, onPrimary = actionRun
+                    primaryLabel = actionTitle, onPrimary = actionRun,
+                    secondaryLabel = secondaryTitle, onSecondary = secondaryRun
                 ),
                 params(-1, -2, 0, 4, 0, 8)
             )
@@ -5830,7 +6026,7 @@ class CareerActivity : Activity() {
             .create()
         if (!isFinishing && !isDestroyed) progressDialog.show()
 
-        Thread {
+        val started = safeExecute {
             val answer = try {
                 val safeTitle = Privacy.sanitizeCloudText(hit.title)
                 val safeSnippet = Privacy.sanitizeCloudText(hit.snippet)
@@ -5900,7 +6096,10 @@ class CareerActivity : Activity() {
                     showAnalysisDialog(answer)
                 }
             }
-        }.start()
+        }
+        if (!started) {
+            runCatching { if (progressDialog.isShowing) progressDialog.dismiss() }
+        }
     }
 
     private fun showAnalysisDialog(markdown: String) {
@@ -6802,6 +7001,32 @@ class CareerActivity : Activity() {
         LinearLayout.LayoutParams(w, h).apply { setMargins(l, t, r, b) }
     private fun safeOpenUrl(rawUrl: String, errorMsg: String) {
         ExternalLinks.openExternalHttpsUrl(this, rawUrl, errorMsg)
+    }
+
+    private fun openCareerListingUrl(rawUrl: String, errorMsg: String) {
+        if (!rawUrl.contains("kamuilan.sbb.gov.tr/ilanDetay", ignoreCase = true)) {
+            safeOpenUrl(rawUrl, errorMsg)
+            return
+        }
+        val cached = CareerListingDetailStore.get(prefs, rawUrl)
+        if (cached?.applicationLink == CareerSourceAdapters.SBB_LIST_FALLBACK_URL && cached.isDetailVerified == false) {
+            toast("SBB ilan bağlantısı bulunamadı; SBB liste sayfası açılıyor.")
+            safeOpenUrl(CareerSourceAdapters.SBB_LIST_FALLBACK_URL, errorMsg)
+            return
+        }
+        val started = safeExecute {
+            val (resolvedUrl, fellBack) = CareerSourceAdapters.resolveSbbUrlWith404Fallback(applicationContext, rawUrl)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (fellBack) {
+                    toast("SBB ilan linki 404 verdi; SBB liste sayfası açılıyor.")
+                }
+                safeOpenUrl(resolvedUrl, errorMsg)
+            }
+        }
+        if (!started) {
+            safeOpenUrl(rawUrl, errorMsg)
+        }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

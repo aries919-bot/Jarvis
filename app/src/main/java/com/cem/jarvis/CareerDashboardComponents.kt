@@ -128,6 +128,22 @@ object CareerDashboardEngine {
             val parsed = runCatching { fmt.parse(normalized) }.getOrNull() ?: continue
             return startOfDayMillis(parsed.time)
         }
+        val dayMonthMatch = Regex("""^\s*(\d{1,2})\s+([\p{L}]{3,12})\b""").find(cleaned)
+        if (dayMonthMatch != null) {
+            val day = dayMonthMatch.groupValues[1].toIntOrNull()
+            val month = dayMonthMatch.groupValues[2]
+            if (day != null) {
+                val inferred = CareerListingParser.parseDayMonthWithInferredYear(day, month)
+                if (inferred != null) {
+                    val fmt = SimpleDateFormat("dd.MM.yyyy", trLocale).apply {
+                        isLenient = false
+                        timeZone = istanbulTz
+                    }
+                    val parsed = runCatching { fmt.parse(inferred) }.getOrNull()
+                    if (parsed != null) return startOfDayMillis(parsed.time)
+                }
+            }
+        }
         return null
     }
 
@@ -147,7 +163,8 @@ object CareerDashboardEngine {
         val m = startDateLabelRegex.find(combined)
         if (m != null) return m.groupValues[1].replace('/', '.').replace('-', '.')
         val range = startDateRangeRegex.find(combined)
-        return range?.groupValues?.getOrNull(1)?.replace('/', '.')?.replace('-', '.')
+        if (range != null) return range.groupValues[1].replace('/', '.').replace('-', '.')
+        return CareerListingParser.extractDateRange(combined).first
     }
 
     fun collectRichListings(
