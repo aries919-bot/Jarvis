@@ -1170,7 +1170,13 @@ class CareerActivity : Activity() {
 
         // 4. Nitelik Kodları Rehberi
         val qualCard = panel()
-        qualCard.addView(label("NİTELİK KODLARI REHBERİ", 12f, true, accentTextColor))
+        qualCard.addView(label("NİTELİK KODLARI · SEÇİLİ ÖRNEKLER", 12f, true, accentTextColor))
+        qualCard.addView(
+            label(
+                "Bu bölüm tam ÖSYM nitelik kodu listesi değildir. Yalnızca ${KpssQualificationCatalog.codes.size} seçili kod gösterilir. Tercih yaparken ilgili dönemin güncel ÖSYM kılavuzunu ve özel koşullarını esas al.",
+                11f, false, muted
+            )
+        )
         KpssQualificationCatalog.codes.forEach { guide ->
             qualCard.addView(label(guide.title, 13f, true, accentBlue))
             qualCard.addView(label(guide.summary, 11f, false, muted))
