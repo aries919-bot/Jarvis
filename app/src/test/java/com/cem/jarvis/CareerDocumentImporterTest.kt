@@ -54,6 +54,20 @@ class CareerDocumentImporterTest {
     }
 
     @Test
+    fun cvImportRefusesToTruncateExistingContentWhenLimitWouldBeExceeded() {
+        val existing = "Mevcut CV içeriği"
+        val tooLarge = CareerCvImportRules.append(existing, "Ek belge metni", " · ", 10)
+        assertEquals(null, tooLarge)
+        assertEquals("Mevcut CV içeriği", existing)
+    }
+
+    @Test
+    fun cvImportAppendsWithinLimitWithoutReplacingExistingText() {
+        val merged = CareerCvImportRules.append("Önceki CV", "PDF metni", " + ", 40)
+        assertEquals("Önceki CV + PDF metni", merged)
+    }
+
+    @Test
     fun kpssGuideSearchDoesNotMatchCodeInsideLongerNumber() {
         val found = KpssGuideCodeSearch.search(
             "--- Sayfa 1 ---\n13290 Elektrik programı",

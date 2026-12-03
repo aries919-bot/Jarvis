@@ -7117,11 +7117,16 @@ class CareerActivity : Activity() {
             return
         }
         val warnings = result.warnings.joinToString("\n")
+        val currentText = cv.text.toString().trim()
+        val marker = "\n\n--- PDF aktarımı · " + importMethodLabel(result.method) + " ---\n"
+        val wouldExceedLimit = CareerCvImportRules.append(
+            currentText, result.text, marker, MAX_IMPORTED_CV_CHARS
+        ) == null
         val details = buildString {
             append("Sayfa: " + result.processedPages + "/" + result.pageCount)
             append("\nYöntem: " + importMethodLabel(result.method))
-            if (result.truncated || result.text.length > MAX_IMPORTED_CV_CHARS) {
-                append("\nMetin sınır nedeniyle kısaltılacak.")
+            if (result.truncated || wouldExceedLimit) {
+                append("\nCV metin sınırı aşılırsa mevcut içerik korunacak ve belge eklenmeyecek.")
             }
             if (warnings.isNotBlank()) append("\n\nUyarı: " + warnings)
             append("\n\nMetin mevcut CV içeriğinin sonuna eklenecek. Kaydetmeden önce düzenleyebilirsin.")
@@ -7132,10 +7137,17 @@ class CareerActivity : Activity() {
             .setMessage(details)
             .setNegativeButton("Vazgeç", null)
             .setPositiveButton("CV’ye ekle") { _, _ ->
-                val current = cv.text.toString().trim()
-                val marker = "\n\n--- PDF aktarımı · " + importMethodLabel(result.method) + " ---\n"
-                val combined = if (current.isBlank()) result.text else current + marker + result.text
-                cv.setText(combined.take(MAX_IMPORTED_CV_CHARS))
+                val combined = CareerCvImportRules.append(
+                    cv.text.toString(),
+                    result.text,
+                    marker,
+                    MAX_IMPORTED_CV_CHARS
+                )
+                if (combined == null) {
+                    toast("CV sınırı aşılacak. Mevcut CV korunuyor; metni kısaltıp yeniden dene.")
+                    return@setPositiveButton
+                }
+                cv.setText(combined)
                 saveCv(showToast = false)
                 toast("Belge metni CV’ye eklendi ve cihazına kaydedildi.")
             }

@@ -343,3 +343,17 @@ object CareerDocumentImporter {
         return bitmap
     }
 }
+
+internal object CareerCvImportRules {
+    fun append(
+        existing: String,
+        imported: String,
+        marker: String,
+        maxChars: Int
+    ): String? {
+        if (maxChars < 0) return null
+        val current = existing.trim()
+        val combined = if (current.isBlank()) imported else current + marker + imported
+        return combined.takeIf { it.length <= maxChars }
+    }
+}
