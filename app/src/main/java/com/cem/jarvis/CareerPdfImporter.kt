@@ -79,6 +79,9 @@ object CareerPdfImporter {
 
             PDFBoxResourceLoader.init(context.applicationContext)
             PDDocument.load(tempFile, MemoryUsageSetting.setupTempFileOnly()).use { document ->
+                require(document.currentAccessPermission.canExtractContent()) {
+                    "PDF'nin metin çıkarma izni yok veya belge parola korumalı."
+                }
                 val pageCount = document.numberOfPages
                 require(pageCount in 1..CareerPdfImportPolicy.MAX_PAGES) {
                     "PDF 1–${CareerPdfImportPolicy.MAX_PAGES} sayfa aralığında olmalı."
@@ -136,13 +139,15 @@ object CareerPdfImporter {
                                             )
                                         }
                                         val page = renderer!!.openPage(pageIndex)
-                                        val bitmap = renderPage(page)
+                                        var bitmap: Bitmap? = null
                                         try {
+                                            val rendered = renderPage(page)
+                                            bitmap = rendered
                                             val timeoutMs = minOf(
                                                 CareerPdfImportPolicy.OCR_PAGE_LIMIT_MS,
                                                 remainingMs
                                             )
-                                            val image = InputImage.fromBitmap(bitmap, 0)
+                                            val image = InputImage.fromBitmap(rendered, 0)
                                             val recognized = Tasks.await(
                                                 recognizer!!.process(image),
                                                 timeoutMs,
@@ -156,7 +161,7 @@ object CareerPdfImporter {
                                                 warnings += "Sayfa $pageNumber: OCR metin bulamadı."
                                             }
                                         } finally {
-                                            bitmap.recycle()
+                                            bitmap?.recycle()
                                             page.close()
                                         }
                                     } catch (error: Exception) {
@@ -222,7 +227,7 @@ object CareerPdfImporter {
             val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
         }
-        return name?.substringAfterLast('/')?.take(120)?.takeIf { it.isNotBlank() } ?: "CV-belgesi.pdf"
+        return CareerPdfImportPolicy.cleanFileName(name.orEmpty().substringAfterLast('/'))
     }
 
     private fun hasPdfHeader(file: File): Boolean {
