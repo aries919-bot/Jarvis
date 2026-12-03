@@ -43,6 +43,7 @@ class CareerActivity : Activity() {
     private lateinit var finishedApplicationsContainer: LinearLayout
     private var manualScanLiveData: androidx.lifecycle.LiveData<androidx.work.WorkInfo?>? = null
     private var manualScanObserver: androidx.lifecycle.Observer<androidx.work.WorkInfo?>? = null
+    private var isImportingDocument = false
     private val filters = listOf("Tüm iş ilanları", "Kamu · KPSS P94", "KPSS’siz kamu işçisi / belediye + İŞKUR ilanları", "Özel sektör · teknik işler", "Büyük şirketler · ASELSAN / TCDD vb.", "Ön lisans mezuniyetinden sonra", "Haber: kura / noter / sonuç", "Günlük özel sektör · üretim/işçi", "Belediye · yerel yönetim alımları", "Haber: öğrenci / staj programları")
     // Kariyer ekranı artık ana uygulamayla aynı koyu temayı kullanır (Views.kt içindeki Pal).
     // Renk değiştirmek için Pal'ı düzenle; burada ayrı renk tanımlama.
@@ -7074,9 +7075,16 @@ class CareerActivity : Activity() {
             return
         }
 
+        if (isImportingDocument) {
+            toast("Başka bir belge zaten işleniyor.")
+            return
+        }
+        isImportingDocument = true
+        toast("PDF cihazda işleniyor; sayfa sayısına göre sürebilir.")
         val accepted = safeExecute {
             val outcome = CareerDocumentImporter.readPdf(applicationContext, uri)
             runOnUiThread {
+                isImportingDocument = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 when (outcome) {
                     is CareerDocumentImportOutcome.Failure -> toast(outcome.message)
@@ -7090,7 +7098,10 @@ class CareerActivity : Activity() {
                 }
             }
         }
-        if (!accepted) toast("Belge işleme görevi başlatılamadı. Sayfayı yeniden açıp dene.")
+        if (!accepted) {
+            isImportingDocument = false
+            toast("Belge işleme görevi başlatılamadı. Sayfayı yeniden açıp dene.")
+        }
     }
 
     private fun importMethodLabel(method: CareerDocumentImportOutcome.Method): String =
