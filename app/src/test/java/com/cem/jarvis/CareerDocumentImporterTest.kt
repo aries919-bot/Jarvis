@@ -95,4 +95,70 @@ class CareerDocumentImporterTest {
         )
         assertTrue(found.isEmpty())
     }
+    @Test
+    fun textLayerThresholdUsesFortyReadableCharacters() {
+        assertFalse(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(39)))
+        assertTrue(CareerDocumentTextRules.hasReadableTextLayer("A".repeat(40)))
+        assertTrue(CareerDocumentTextRules.hasReadableTextLayer("İ".repeat(40)))
+    }
+
+    @Test
+    fun normalizationRemovesControlCharactersAndBoundsWhitespace() {
+        assertEquals(
+            "Kurum Adı\n\nİlan",
+            CareerDocumentTextRules.normalizePageText("  Kurum\u0000   Adı\u0001\r\n\r\n\r\nİlan ")
+        )
+    }
+
+    @Test
+    fun pdfAndOcrSecurityLimitsAreExplicitAndFinite() {
+        assertEquals(20L * 1024L * 1024L, CareerDocumentTextRules.MAX_PDF_BYTES)
+        assertEquals(30, CareerDocumentTextRules.MAX_PDF_PAGES)
+        assertEquals(20, CareerDocumentTextRules.MAX_OCR_PAGES)
+        assertEquals(40, CareerDocumentTextRules.MIN_READABLE_TEXT_CHARACTERS)
+        assertEquals(8_000L, CareerDocumentTextRules.OCR_PAGE_TIMEOUT_MS)
+        assertEquals(90_000L, CareerDocumentTextRules.OCR_TOTAL_TIMEOUT_MS)
+        assertEquals(1_600, CareerDocumentTextRules.MAX_RENDER_EDGE)
+        assertEquals(2_400_000, CareerDocumentTextRules.MAX_RENDER_PIXELS)
+        assertEquals(8_000, CareerDocumentTextRules.MAX_PAGE_CHARACTERS)
+        assertEquals(60_000, CareerDocumentTextRules.MAX_TEXT_CHARS)
+    }
+
+    @Test
+    fun pdfSignatureMustBeInsideFirstKilobyte() {
+        assertTrue(CareerDocumentTextRules.hasPdfHeader("%PDF-1.7".toByteArray()))
+        assertTrue(CareerDocumentTextRules.hasPdfHeader("junk%PDF-1.7".toByteArray(), 9))
+        assertFalse(CareerDocumentTextRules.hasPdfHeader("not a pdf".toByteArray()))
+        assertFalse(CareerDocumentTextRules.hasPdfHeader("%PDF-".toByteArray(), 4))
+
+        val outsideHeaderWindow = ByteArray(1_030) { 'x'.code.toByte() }
+        "%PDF-".toByteArray().copyInto(outsideHeaderWindow, destinationOffset = 1_025)
+        assertFalse(CareerDocumentTextRules.hasPdfHeader(outsideHeaderWindow))
+    }
+
+    @Test
+    fun pageAndTotalTextLimitsNeverExceedConfiguredBounds() {
+        assertEquals(
+            CareerDocumentTextRules.MAX_PAGE_CHARACTERS,
+            CareerDocumentTextRules.limitPageText(
+                "x".repeat(CareerDocumentTextRules.MAX_PAGE_CHARACTERS + 20),
+                CareerDocumentTextRules.MAX_PAGE_CHARACTERS + 20
+            ).length
+        )
+        assertEquals("", CareerDocumentTextRules.limitPageText("text", 0))
+        val partial = StringBuilder("AB")
+        assertFalse(CareerDocumentTextRules.appendBounded(partial, "CDE", 4))
+        assertEquals("ABCD", partial.toString())
+        val total = StringBuilder()
+        assertFalse(
+            CareerDocumentTextRules.appendBounded(
+                total,
+                "x".repeat(CareerDocumentTextRules.MAX_TEXT_CHARS + 10),
+                CareerDocumentTextRules.MAX_TEXT_CHARS
+            )
+        )
+        assertEquals(CareerDocumentTextRules.MAX_TEXT_CHARS, total.length)
+    }
+
+
 }

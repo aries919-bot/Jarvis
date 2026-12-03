@@ -252,4 +252,22 @@ class CareerUiDomainTest {
         assertEquals("TÜBA", CareerCardFieldExtractor.extractInstitutionFromTitle("TÜBA 5 sürekli personel alımı"))
     }
 
+    @Test
+    fun institutionPrefixRejectsRecruitmentWordsAndKeepsInstitutionNames() {
+        // SENTETİK: Başvuru/KPSS ifadeleri kurum adı gibi gösterilmemeli.
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS P93 ile Elektrik Teknikeri Alımı"))
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("KPSS-P93 ile Elektrik Teknikeri Alımı"))
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("EKPSS P1 ile Memur Alımı"))
+        assertEquals(null, CareerCardFieldExtractor.extractInstitutionFromTitle("Son başvuru tarihi 20.06.2026"))
+
+        // SENTETİK: Resmî kurum son eki ve kısaltmalar korunmalı.
+        assertEquals("TÜBA", CareerCardFieldExtractor.extractInstitutionFromTitle("TÜBA 5 sürekli işçi alımı"))
+        assertEquals("DSİ", CareerCardFieldExtractor.extractInstitutionFromTitle("DSİ 25 sürekli işçi alımı"))
+        assertEquals(
+            "Acil Durum Yönetimi Başkanlığı",
+            CareerCardFieldExtractor.extractInstitutionFromTitle("Acil Durum Yönetimi Başkanlığı 10 personel alımı")
+        )
+    }
+
+
 }

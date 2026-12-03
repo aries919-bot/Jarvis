@@ -221,7 +221,7 @@ object CareerEmployerResearcher {
                 connectTimeoutMs = 6500,
                 readTimeoutMs = 8000,
                 extraHeaders = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36",
+                    "User-Agent" to Net.ARIES_SOURCE_USER_AGENT,
                     "Accept" to "text/html,application/xhtml+xml"
                 )
             )

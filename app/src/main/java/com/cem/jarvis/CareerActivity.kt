@@ -28,7 +28,7 @@ class CareerActivity : Activity() {
         private const val REQUEST_KPSS_GUIDE_PDF = 7322
         private const val PREF_KPSS_GUIDE_TEXT = "kpss_imported_guide_text"
         private const val MAX_IMPORTED_CV_CHARS = 25_000
-        private const val MAX_KPSS_GUIDE_CHARS = 120_000
+        private const val MAX_KPSS_GUIDE_CHARS = 60_000
     }
 
     private val prefs by lazy { getSharedPreferences("j", MODE_PRIVATE) }
@@ -1176,6 +1176,10 @@ class CareerActivity : Activity() {
         // 4. Nitelik Kodları Rehberi
         val qualCard = panel()
         qualCard.addView(label("NİTELİK KODLARI REHBERİ", 12f, true, accentTextColor))
+        qualCard.addView(label(
+            "Bu bölüm tam ÖSYM nitelik kodu listesi değildir. Yalnızca ${KpssQualificationCatalog.codes.size} seçili kod gösterilir. Tercih yaparken ilgili dönemin güncel ÖSYM kılavuzunu ve özel koşullarını esas al.",
+            11f, false, muted
+        ))
         KpssQualificationCatalog.codes.forEach { guide ->
             qualCard.addView(label(guide.title, 13f, true, accentBlue))
             qualCard.addView(label(guide.summary, 11f, false, muted))
@@ -3183,7 +3187,7 @@ class CareerActivity : Activity() {
         val note = panel()
         note.addView(label("Tamamlaman gereken bilgiler", 15f, true, primaryText))
         note.addView(label(
-            "• Ad-soyad ve iletişim bilgileri\n• Mezun olduğun lisenin tam adı ve mezuniyet yılı\n• Varsa staj / iş deneyimi, kurum ve tarihler\n• Varsa sertifikalar, ehliyet ve ek belgeler\n• Varsa tamamladığın projeler ve ölçülebilir görevler",
+            "• Ad-soyad ve iletişim bilgileri\n• Mezun olduğun lisenin tam adı ve mezuniyet yılı\n• Varsa staj / iş deneyimi, kurum ve tarihler\n• Varsa sertifikalar, ehliyet ve ek belgeler\n• Varsa tamamladığın projeler ve ölçülebilir görevler\n\nPDF aktarımı: Metin ve taranmış sayfalar cihazda işlenir; ML Kit SDK’sı kullanım ve performans ölçümleri iletebilir.",
             12f, false, muted
         ))
         pageContent.addView(note, params(-1, -2, 0, 0, 0, 12))
@@ -7160,27 +7164,58 @@ class CareerActivity : Activity() {
             .setTitle("CV’ye aktarılacak metni incele")
             .setView(content)
             .setNegativeButton("Vazgeç", null)
-            .setPositiveButton("CV’ye ekle") { _, _ ->
-                val importedText = previewText.text.toString().trim()
-                if (importedText.isBlank()) {
-                    toast("Boş metin CV’ye eklenmedi.")
-                    return@setPositiveButton
-                }
-                val combined = CareerCvImportRules.append(
+            .setNeutralButton("CV'nin yerine koy") { _, _ ->
+                applyCvDocumentImport(
                     currentText,
-                    importedText,
+                    previewText.text.toString(),
                     marker,
-                    MAX_IMPORTED_CV_CHARS
+                    replaceExisting = true
                 )
-                if (combined == null) {
-                    toast("CV sınırı aşılacak. Mevcut CV korunuyor; metni kısaltıp yeniden dene.")
-                    return@setPositiveButton
-                }
-                cv.setText(combined)
-                saveCv(showToast = false)
-                toast("Düzenlenen belge metni CV’ye eklendi ve cihazına kaydedildi.")
+            }
+            .setPositiveButton("CV’ye ekle") { _, _ ->
+                applyCvDocumentImport(
+                    currentText,
+                    previewText.text.toString(),
+                    marker,
+                    replaceExisting = false
+                )
             }
             .show()
+    }
+
+    private fun applyCvDocumentImport(
+        currentText: String,
+        rawImportedText: String,
+        marker: String,
+        replaceExisting: Boolean
+    ) {
+        val importedText = rawImportedText.trim()
+        if (importedText.isBlank()) {
+            toast("Boş metin CV’ye aktarılmadı.")
+            return
+        }
+        if (!::cv.isInitialized) {
+            toast("CV ekranı açık değil; belgeyi CV sekmesinden yeniden seç.")
+            return
+        }
+        val combined = if (replaceExisting) {
+            CareerCvImportRules.append("", importedText, "", MAX_IMPORTED_CV_CHARS)
+        } else {
+            CareerCvImportRules.append(currentText, importedText, marker, MAX_IMPORTED_CV_CHARS)
+        }
+        if (combined == null) {
+            toast("CV sınırı aşılacak. Mevcut CV korunuyor; metni kısaltıp yeniden dene.")
+            return
+        }
+        cv.setText(combined)
+        saveCv(showToast = false)
+        toast(
+            if (replaceExisting) {
+                "CV, düzenlenen PDF metniyle değiştirildi ve cihazına kaydedildi."
+            } else {
+                "Düzenlenen belge metni CV’ye eklendi ve cihazına kaydedildi."
+            }
+        )
     }
 
     private fun showKpssGuideImportConfirmation(result: CareerDocumentImportOutcome.Success) {
