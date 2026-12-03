@@ -842,9 +842,9 @@ internal object CareerFeatureSheets {
         box.addView(lbl(expanded.disclaimerNote, 10f, false, t.muted), lp(activity, topDp = 4, bottomDp = 6))
 
         val actionsRow1 = Ui.row(activity)
-        val pdfActionLabel = if (hit.url.contains(".pdf", true)) "PDF / OCR Oku" else "Cihazdan PDF Oku"
+        val pdfActionLabel = if ((hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true))) "PDF / OCR Oku" else "Cihazdan PDF Oku"
         actionsRow1.addView(actionBtn(activity, pdfActionLabel, false) {
-            if (hit.url.contains(".pdf", true)) onInspectOnlinePdf() else onLaunchPdfPicker()
+            if ((hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true))) onInspectOnlinePdf() else onLaunchPdfPicker()
         }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
 
         actionsRow1.addView(actionBtn(activity, "Özet PDF Oluştur", true) {
@@ -865,7 +865,7 @@ internal object CareerFeatureSheets {
         box.addView(actionsRow1, lp(activity, bottomDp = 4))
 
         val actionsRow2 = Ui.row(activity)
-        if (hit.url.contains(".pdf", true)) {
+        if ((hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true))) {
             actionsRow2.addView(actionBtn(activity, "Cihazdan Farklı PDF Seç", false) {
                 onLaunchPdfPicker()
             }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
