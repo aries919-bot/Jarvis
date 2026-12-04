@@ -12,7 +12,7 @@ object CareerDocumentFacts {
     private val softWrapRegex = Regex("""(?<![.:;])\n(?=\p{Ll})""")
 
     fun apply(base: CareerParsedListingMetadata?, url: String, title: String, text: String): CareerParsedListingMetadata {
-        val norm = CareerCategoryMapper.normalizeTurkish(text)
+        val norm = CareerCategoryMapper.normalizeTurkishFull(text)
         val start = base ?: CareerParsedListingMetadata(url = url, title = title, parsedAtMs = 0L)
         return start.copy(
             education = education(norm, text) ?: start.education,
@@ -71,7 +71,7 @@ object CareerDocumentFacts {
     fun kpssSummary(requirement: String, documentText: String): String {
         val types = requirement.split("/").filter { it == "P94" || it == "P93" || it == "P3" }
         if (types.isEmpty() || documentText.isBlank()) return requirement
-        val norm = CareerCategoryMapper.normalizeTurkish(documentText)
+        val norm = CareerCategoryMapper.normalizeTurkishFull(documentText)
         val minimums = types.map { it to CareerExpandedEligibility.requiredKpssScore(norm, it).first }
         if (minimums.all { it.second == null }) return requirement
         return minimums.joinToString("\n") { (type, min) ->
@@ -83,7 +83,7 @@ object CareerDocumentFacts {
     fun workLocationSummary(location: String, documentText: String): String {
         val cities = location.split(", ").filter { it.isNotBlank() }
         if (cities.size <= 3) return location
-        val truncated = documentText.length >= 19_900
+        val truncated = documentText.length >= 119_900
         return "${cities.size}${if (truncated) "+" else ""} il"
     }
 

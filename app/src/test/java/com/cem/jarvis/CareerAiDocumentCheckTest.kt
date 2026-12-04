@@ -36,4 +36,33 @@ class CareerAiDocumentCheckTest {
         val summary = CareerDocumentFacts.kpssSummary("P94/P93/P3", text)
         assertTrue(summary, summary == "P94: en az 60\nP93: en az 70\nP3: en az 70")
     }
+
+    private val longDoc = "Giriş satırı.\n" + "dolgu metni burada\n".repeat(1_500) +
+        "Başvurular e-Devlet Kariyer Kapısı üzerinden yapılacaktır.\n"
+
+    @Test
+    fun secondPassStartsWhereFirstStopped() {
+        assertEquals(null, CareerAiDocumentCheck.remainder(doc))
+        val long = "Giriş.\n" + "KPSS puan satırı dolgu\n".repeat(1_500) + "SON SATIR"
+        val rest = CareerAiDocumentCheck.remainder(long)!!
+        assertTrue(rest.endsWith("SON SATIR"))
+        assertTrue(rest.length < long.length - 7_000)
+    }
+
+    @Test
+    fun disagreeingPassesLeaveFieldEmpty() {
+        val a = CareerAiFindings(mapOf("P94" to 50), mapOf("son_basvuru" to "13.12.2026"))
+        val b = CareerAiFindings(mapOf("P94" to 70, "P3" to 70), mapOf("basvuru_sekli" to "e-Devlet"))
+        val both = CareerAiDocumentCheck.combine(a, b)
+        assertEquals(mapOf("P3" to 70), both.kpssMinimums)
+        assertEquals(setOf("son_basvuru", "basvuru_sekli"), both.fields.keys)
+        assertEquals(2, both.passes)
+    }
+
+    @Test
+    fun documentFactsReadPastTwentyThousandCharacters() {
+        assertTrue(longDoc.length > 20_000)
+        val meta = CareerDocumentFacts.apply(null, "https://example.invalid/i", "Alım", longDoc)
+        assertEquals("e-Devlet / Kariyer Kapısı", meta.applicationMethod)
+    }
 }

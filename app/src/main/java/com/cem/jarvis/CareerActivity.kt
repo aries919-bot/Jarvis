@@ -4771,7 +4771,7 @@ class CareerActivity : Activity() {
                 } else if (found.isEmpty) {
                     "AI kontrolü: ek bilgi doğrulanamadı."
                 } else {
-                    "AI belgeyi kontrol etti."
+                    if (found.passes > 1) "AI belgeyi iki bölümde kontrol etti." else "AI belgeyi kontrol etti."
                 }
             }
 
@@ -6339,18 +6339,25 @@ class CareerActivity : Activity() {
         careerAiWaiting[key] = onResult
         if (running) return true
         careerAiExecutor.execute {
-            val findings = runCatching {
+            fun read(part: String) = runCatching {
                 val answer = Ai.chat(
                     order, keys, emptyMap(), CareerAiDocumentCheck.SYSTEM_PROMPT,
-                    listOf("user" to Privacy.sanitizeCloudText(CareerAiDocumentCheck.prompt(document)))
+                    listOf("user" to Privacy.sanitizeCloudText(CareerAiDocumentCheck.prompt(part)))
                 )
                 CareerAiDocumentCheck.parse(answer, document)
             }.getOrNull()
+            // Uzun belge: ikinci okuma ilkinin kaldığı yerden başlar. İkincisi başarısızsa ilki korunur.
+            var findings = read(document)
+            val rest = CareerAiDocumentCheck.remainder(document)
+            if (findings != null && rest != null) {
+                read(rest)?.let { findings = CareerAiDocumentCheck.combine(findings!!, it) }
+            }
+            val result = findings
             runOnUiThread {
                 val listener = careerAiWaiting.remove(key)
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (findings != null) careerAiFindings[key] = findings
-                listener?.invoke(findings)
+                if (result != null) careerAiFindings[key] = result
+                listener?.invoke(result)
             }
         }
         return true

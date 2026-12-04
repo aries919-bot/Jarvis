@@ -84,6 +84,7 @@ object CareerCategoryMapper {
     }
 
     private const val MAX_NORM_CHARS = 20_000
+    private const val MAX_DOC_CHARS = 120_000
     private val whitespaceRegex = Regex("\\s+")
 
     private val kpssSpellingRegex = Regex("""kpss\s*[-–]?\s*\(?\s*p\s*[-–.]?\s*(\d{1,3})\b""")
@@ -104,6 +105,24 @@ object CareerCategoryMapper {
             .replace(kpssSpellingRegex, "kpss p$1")
             .trim()
     }
+    /** Uzun resmî belge için: tek parça sınırında durmaz, kaldığı yerden devam edip tamamını işler. */
+    internal fun normalizeTurkishFull(value: String): String {
+        val text = if (value.length > MAX_DOC_CHARS) value.take(MAX_DOC_CHARS) else value
+        val parts = ArrayList<String>()
+        var start = 0
+        while (start < text.length) {
+            var end = minOf(start + MAX_NORM_CHARS - 1_000, text.length)
+            if (end < text.length) {
+                var space = end
+                while (space > start && !text[space].isWhitespace()) space--
+                if (space > start) end = space
+            }
+            parts += normalizeTurkish(text.substring(start, end))
+            start = end
+        }
+        return parts.joinToString(" ")
+    }
+
 }
 
 object CareerDateRules {
