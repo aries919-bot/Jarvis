@@ -22,7 +22,14 @@ object ExternalLinks {
         launchFailureToast: String? = null
     ): Boolean {
         val intent = createSafeViewIntent(rawUrl) ?: return false
-        if (intent.data?.host == "kamuilan.sbb.gov.tr" && context is android.app.Activity) { context.startActivity(Intent(context, SbbWebActivity::class.java).putExtra("url", intent.data.toString())); return true }
+        // SBB ilanDetay bağlantısı Referer olmadan sahte 404 verir (tarayıcıda da).
+        // Bu yüzden ana giriş açılır; ilan bilgisi uygulamadaki özetten okunur.
+        if (intent.data?.host == "kamuilan.sbb.gov.tr" &&
+            intent.data?.path?.startsWith("/ilanDetay", ignoreCase = true) == true
+        ) {
+            intent.data = Uri.parse("https://kamuilan.sbb.gov.tr/")
+            Toast.makeText(context, "SBB ilanı için ana giriş açılıyor.", Toast.LENGTH_SHORT).show()
+        }
         if (context !is android.app.Activity) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
