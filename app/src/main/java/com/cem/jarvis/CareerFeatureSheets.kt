@@ -786,6 +786,23 @@ internal object CareerFeatureSheets {
         }
     }
 
+    private fun statusChip(ctx: Activity, state: CriterionState, text: String, color: Int): LinearLayout {
+        val glyph = when (state) {
+            CriterionState.MET -> "\u2713"
+            CriterionState.NOT_MET -> "\u2715"
+            CriterionState.PARTIAL -> "!"
+            CriterionState.UNKNOWN -> "?"
+        }
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(ctx, 8), Ui.dp(ctx, 2), Ui.dp(ctx, 10), Ui.dp(ctx, 2))
+            background = boxBg(ColorUtils.setAlphaComponent(color, 48), ColorUtils.setAlphaComponent(color, 150), 10, ctx)
+            addView(lbl(ctx, glyph, 12f, true, color).apply { setPadding(0, 0, Ui.dp(ctx, 5), 0) })
+            addView(lbl(ctx, text, 11f, true, color).apply { setPadding(0, 0, 0, 0) })
+        }
+    }
+
     fun renderExpandedEligibilityAndPdfActions(
         activity: Activity,
         prefs: SharedPreferences,
@@ -822,6 +839,17 @@ internal object CareerFeatureSheets {
             ExpandedVerdict.NOT_ELIGIBLE, ExpandedVerdict.LOW_MATCH -> t.red
             ExpandedVerdict.UNREADABLE -> t.muted
         }
+        if (expanded.verdict == ExpandedVerdict.NOT_ELIGIBLE) {
+            val blockers = expanded.criteria.filter { it.state == CriterionState.NOT_MET }
+            val alert = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(Ui.dp(activity, 12), Ui.dp(activity, 10), Ui.dp(activity, 12), Ui.dp(activity, 10))
+                background = boxBg(0xFF7F1D1D.toInt(), 0xFFEF4444.toInt(), 12, activity)
+            }
+            alert.addView(lbl("ENGEL ŞART VAR", 13f, true, 0xFFFFFFFF.toInt()))
+            blockers.forEach { alert.addView(lbl("${it.area}: ${it.detail}", 11f, false, 0xFFFFE4E6.toInt())) }
+            box.addView(alert, lp(activity, bottomDp = 8))
+        }
         val hdr = Ui.row(activity)
         hdr.addView(lbl("GENİŞLETİLMİŞ UYGUNLUK (9 KRİTER) · ${expanded.verdict.label}", 11f, true, vColor), LinearLayout.LayoutParams(0, -2, 1f))
         hdr.addView(lbl(expanded.percentText, 12f, true, vColor))
@@ -837,7 +865,17 @@ internal object CareerFeatureSheets {
                 CriterionState.NOT_MET -> t.red
                 CriterionState.UNKNOWN -> t.muted
             }
-            box.addView(lbl("• ${c.area} (${c.state.label}): ${c.detail}", 10.5f, false, cc))
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(Ui.dp(activity, 8), Ui.dp(activity, 6), Ui.dp(activity, 8), Ui.dp(activity, 6))
+                background = boxBg(t.card2, t.line, 10, activity)
+            }
+            val top = Ui.row(activity)
+            top.addView(lbl(c.area, 12f, true, t.text), LinearLayout.LayoutParams(0, -2, 1f))
+            top.addView(statusChip(activity, c.state, c.state.label, cc))
+            row.addView(top)
+            row.addView(lbl(c.detail, 10.5f, false, t.text))
+            box.addView(row, lp(activity, topDp = 3, bottomDp = 3))
         }
         box.addView(lbl(expanded.disclaimerNote, 10f, false, t.muted), lp(activity, topDp = 4, bottomDp = 6))
 
