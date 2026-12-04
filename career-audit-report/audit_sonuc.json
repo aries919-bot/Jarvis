@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-23T20:16:42+00:00",
+  "min_ok": 3,
+  "open_sources": 2,
+  "open_listing_total": 16,
+  "results": [
+    {
+      "id": "iskur-acik-is-ilanlari",
+      "url": "https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx",
+      "checked_at": "2026-11-23T20:16:21+00:00",
+      "robots": {
+        "url": "https://esube.iskur.gov.tr/robots.txt",
+        "result": "izinli",
+        "http_status": 200,
+        "fetch_ms": 193
+      },
+      "http_status": 200,
+      "bytes": 38187,
+      "ms": 657,
+      "listing_count": 3,
+      "examples": [
+        {
+          "title": "İşgücü Çizelgesi Toplu Personel Bildirim Formu",
+          "url": "https://esube.iskur.gov.tr/Isgucu/Cizelgekisidetaydata.xls"
+        },
+        {
+          "title": "Benzer Adayların Baktığı İlanlar",
+          "url": "javascript:__doPostBack('ctl04$lnkAday','')"
+        },
+        {
+          "title": "Baktıklarınıza Benzer İlanlar",
+          "url": "javascript:__doPostBack('ctl04$lnkIlan','')"
+        }
+      ],
+      "marker_hits": [
+        "login:giri[sş]\\s*yap(ın|iniz)?",
+        "login:log\\s*in"
+      ],
+      "error": "",
+      "decision": "ok",
+      "open": false,
+      "raw_link_count": 9
+    },
+    {
+      "id": "iskur-kurumsal-duyurular",
+      "url": "https://www.iskur.gov.tr/duyurular",
+      "checked_at": "2026-11-23T20:16:23+00:00",
+      "robots": {
+        "url": "https://www.iskur.gov.tr/robots.txt",
+        "result": "izinli",
+        "http_status": 200,
+        "fetch_ms": 98
+      },
+      "http_status": 200,
+      "bytes": 40886,
+      "ms": 7269,
+      "listing_count": 9,
+      "examples": [
+        {
+          "title": "Başvuru İçin Gerekli Belgeler",
+          "url": "https://iskur.gov.tr/isveren/kisa-calisma-odenegi/basvuru-icin-gerekli-belgeler"
+        },
+        {
+          "title": "Sözleşmeli Bilişim Personeli Sözlü/Uygulamalı Sınava Girmeye Hak Kazananlar Hakkında Duyuru",
+          "url": "https://iskur.gov.tr/duyurular/sozlesmeli-bilisim-personeli-sozlu-uygulamali-sinava-girmeye-hak-kazananlar-hakkinda-duyuru-1"
+        },
+        {
+          "title": "2026/6. Dönemi Engelli ve Eski Hükümlü Proje Başvuruları Başladı!",
+          "url": "https://iskur.gov.tr/duyurular/2026-6-donemi-engelli-ve-eski-hukumlu-proje-basvurulari-basladi"
+        }
+      ],
+      "marker_hits": [],
+      "error": "",
+      "decision": "ok",
+      "open": true,
+      "raw_link_count": 101
+    },
+    {
+      "id": "resmigazete-guncel-sayi",
+      "url": "https://www.resmigazete.gov.tr/",
+      "checked_at": "2026-11-23T20:16:31+00:00",
+      "robots": {
+        "url": "https://www.resmigazete.gov.tr/robots.txt",
+        "result": "izinli",
+        "http_status": 200,
+        "fetch_ms": 88
+      },
+      "http_status": 200,
+      "bytes": 42531,
+      "ms": 126,
+      "listing_count": 2,
+      "examples": [
+        {
+          "title": "b - Artırma, Eksiltme ve İhale İlânları",
+          "url": "https://resmigazete.gov.tr/ilanlar/eskiilanlar/2026/11/20261123-3.htm"
+        },
+        {
+          "title": "c - Çeşitli İlânlar",
+          "url": "https://resmigazete.gov.tr/ilanlar/eskiilanlar/2026/11/20261123-4.htm"
+        }
+      ],
+      "marker_hits": [
+        "captcha:captcha",
+        "captcha:recaptcha",
+        "soft_404:404"
+      ],
+      "error": "",
+      "decision": "engelli",
+      "open": false,
+      "raw_link_count": 10
+    },
+    {
+      "id": "csb-duyurular",
+      "url": "https://www.csb.gov.tr/duyurular",
+      "checked_at": "2026-11-23T20:16:33+00:00",
+      "robots": {
+        "url": "https://www.csb.gov.tr/robots.txt",
+        "result": "izinli",
+        "http_status": 200,
+        "fetch_ms": 717
+      },
+      "http_status": 200,
+      "bytes": 33434,
+      "ms": 613,
+      "listing_count": 0,
+      "examples": [],
+      "marker_hits": [
+        "soft_404:404",
+        "soft_404:bulunamadı"
+      ],
+      "error": "",
+      "decision": "engelli",
+      "open": false,
+      "raw_link_count": 6
+    },
+    {
+      "id": "osym-duyurular",
+      "url": "https://www.osym.gov.tr/Duyurular",
+      "checked_at": "2026-11-23T20:16:36+00:00",
+      "robots": {
+        "url": "https://www.osym.gov.tr/robots.txt",
+        "result": "gecersiz",
+        "http_status": 200,
+        "fetch_ms": 650
+      },
+      "http_status": null,
+      "bytes": 0,
+      "ms": 0,
+      "listing_count": 0,
+      "examples": [],
+      "marker_hits": [],
+      "error": "",
+      "decision": "robots-engel",
+      "open": false
+    },
+    {
+      "id": "euraxess-jobs",
+      "url": "https://euraxess.ec.europa.eu/jobs/search",
+      "checked_at": "2026-11-23T20:16:36+00:00",
+      "robots": {
+        "url": "https://euraxess.ec.europa.eu/robots.txt",
+        "result": "izinli",
+        "http_status": 200,
+        "fetch_ms": 365
+      },
+      "http_status": 200,
+      "bytes": 20768,
+      "ms": 194,
+      "listing_count": 7,
+      "examples": [
+        {
+          "title": "University teacher in the functional position of Professor",
+          "url": "https://euraxess.ec.europa.eu/jobs/482356"
+        },
+        {
+          "title": "One (1) Laboratory Animal (mouse) Caretaker Position [Ref # ORZ-0950]",
+          "url": "https://euraxess.ec.europa.eu/jobs/482355"
+        },
+        {
+          "title": "Call for a public offer for the recruitment of Researching staff linked to Universitat Politècnica de València (UPV)",
+          "url": "https://euraxess.ec.europa.eu/jobs/482353"
+        }
+      ],
+      "marker_hits": [
+        "login:log\\s*in",
+        "soft_404:404"
+      ],
+      "error": "",
+      "decision": "ok",
+      "open": true,
+      "raw_link_count": 93
+    },
+    {
+      "id": "eures-find-a-job",
+      "url": "https://www.eures.europa.eu/find-a-job_en",
+      "checked_at": "2026-11-23T20:16:38+00:00",
+      "robots": {
+        "url": "https://www.eures.europa.eu/robots.txt",
+        "result": "erisilemedi",
+        "http_status": null,
+        "fetch_ms": 298
+      },
+      "http_status": null,
+      "bytes": 0,
+      "ms": 0,
+      "listing_count": 0,
+      "examples": [],
+      "marker_hits": [],
+      "error": "",
+      "decision": "robots-engel",
+      "open": false
+    },
+    {
+      "id": "kariyer-kapisi",
+      "url": "https://isealimkariyerkapisi.cbiko.gov.tr/",
+      "checked_at": "2026-11-23T20:16:38+00:00",
+      "robots": {
+        "url": "https://isealimkariyerkapisi.cbiko.gov.tr/robots.txt",
+        "result": "erisilemedi",
+        "http_status": null,
+        "fetch_ms": 2928
+      },
+      "http_status": null,
+      "bytes": 0,
+      "ms": 0,
+      "listing_count": 0,
+      "examples": [],
+      "marker_hits": [],
+      "error": "",
+      "decision": "robots-engel",
+      "open": false
+    },
+    {
+      "id": "unjobs",
+      "url": "https://unjobs.org/",
+      "checked_at": "2026-11-23T20:16:41+00:00",
+      "robots": {
+        "url": "https://unjobs.org/robots.txt",
+        "result": "reddedildi",
+        "http_status": 200,
+        "fetch_ms": 545
+      },
+      "http_status": null,
+      "bytes": 0,
+      "ms": 0,
+      "listing_count": 0,
+      "examples": [],
+      "marker_hits": [],
+      "error": "",
+      "decision": "robots-engel",
+      "open": false
+    }
+  ]
+}

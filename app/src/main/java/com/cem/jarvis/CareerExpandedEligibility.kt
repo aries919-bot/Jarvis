@@ -122,6 +122,25 @@ object CareerExpandedEligibility {
     private val unitAfterRegex = Regex("""^\s*(?:yili|yilinda|tl\b|lira|adet|kisi|m2\b|metre)""")
     private val phoneBeforeRegex = Regex("""(?<!\d)\d{3} $""")
     private val scoreMinRegex = Regex("""(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,3})?\s*puan""")
+    private val kpssTypeTokenRegex = Regex("""\bp\s*(94|93|3)\b""")
+
+    /** Taban puan türe göre okunur. (puan, belirsiz mi). Türe bağlanamazsa (null, true): engel verilmez. */
+    private fun requiredKpssScore(norm: String, type: String): Pair<Double?, Boolean> {
+        val scored = scoreMinRegex.findAll(norm).mapNotNull { m ->
+            val v = m.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
+            val before = norm.substring(maxOf(0, m.range.first - 120), m.range.first)
+            val tag = kpssTypeTokenRegex.findAll(before).lastOrNull()?.let { "P" + it.groupValues[1] }
+            tag to v
+        }.toList()
+        if (scored.isEmpty()) return null to false
+        scored.firstOrNull { it.first == type }?.let { return it.second to false }
+        val otherTyped = scored.any { it.first != null && it.first != type }
+        val untyped = scored.filter { it.first == null }.map { it.second }.distinct()
+        return when {
+            !otherTyped && untyped.size == 1 -> untyped[0] to false
+            else -> null to true
+        }
+    }
 
     /** Profilde karşılığı olmayan unvan ve "kurumda görevli olma" şartları. Tercih/puan cümleleri eşleşmez. */
     private val academicRequirementRegex = Regex(
@@ -301,8 +320,6 @@ object CareerExpandedEligibility {
         // 2. KPSS
         val kpssExempt = norm.contains("kpss sarti aranmaz") || norm.contains("kpss'siz") || norm.contains("kpsssiz") || norm.contains("kpss sartsiz") ||
             (!norm.contains("kpss") && norm.contains("noter kurasi ile belirlen"))
-        val scoreMatch = scoreMinRegex.find(norm)
-        val requiredScore = scoreMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val kpssValidYear = profile.kpssYear == null || (nowYear - profile.kpssYear) <= 2
         val kpssReqType = when {
             Regex("""\bp\s*94\b""").containsMatchIn(norm) -> "P94"
@@ -310,6 +327,7 @@ object CareerExpandedEligibility {
             Regex("""\bp\s*3\b""").containsMatchIn(norm) -> "P3"
             else -> profile.kpssType
         }
+        val (requiredScore, scoreAmbiguous) = requiredKpssScore(norm, kpssReqType)
         val effKpssScore = profile.kpssScores[kpssReqType] ?: profile.kpssScore
         val kpssState = when {
             kpssExempt -> CriterionState.MET
@@ -317,12 +335,14 @@ object CareerExpandedEligibility {
             !kpssValidYear -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
             requiredScore != null && effKpssScore == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
             requiredScore != null && (effKpssScore ?: 0.0) < requiredScore -> { hasHardBlock = true; CriterionState.NOT_MET }
+            scoreAmbiguous -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
             effKpssScore != null -> CriterionState.MET
             else -> { hasMissingDocOrInfo = true; CriterionState.UNKNOWN }
         }
         val kpssDetail = when {
             kpssExempt -> "Metinde KPSS şartı yok / kura alımı."
             !kpssValidYear -> "KPSS puan yılı (${profile.kpssYear}) 2 yıllık geçerlilik sınırını aşmış olabilir."
+            scoreAmbiguous && requiredScore == null -> "Belgede birden fazla taban puan var, $kpssReqType için olanı ayırt edilemedi; resmî ilandan teyit edin."
             requiredScore != null && effKpssScore != null -> "Taban ${requiredScore.toInt()} puan · Profil ($kpssReqType): $effKpssScore."
             requiredScore != null -> "En az ${requiredScore.toInt()} KPSS puanı isteniyor; profil puanınızı girin."
             else -> "KPSS puan türü ve taban puanı resmî ilandan teyit edin."
