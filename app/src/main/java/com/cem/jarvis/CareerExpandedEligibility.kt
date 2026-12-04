@@ -121,10 +121,11 @@ object CareerExpandedEligibility {
     private val lawListAfterRegex = Regex("""^(?:\s*(?:,|ve|ile)\s*\d{3,4})+\s*sayili""")
     private val unitAfterRegex = Regex("""^\s*(?:yili|yilinda|tl\b|lira|adet|kisi|m2\b|metre)""")
     private val phoneBeforeRegex = Regex("""(?<!\d)\d{3} $""")
+    // "ve uzeri" ve "ve uzerinde" (ustu / ustunde) yazimlari ikisi de okunur.
     private val scoreMinRegex = Regex(
-        """(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,5})?\s*(?:\([^)]{0,30}\)\s*)?(?:ve\s+(?:uzeri|ustu)\s+)?puan|""" +
+        """(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,5})?\s*(?:\([^)]{0,30}\)\s*)?(?:ve\s+(?:uzeri|ustu)\w*\s+)?puan|""" +
             """(?<![\d.,])(\d{2})(?:[.,]\d{1,5})?\s*(?:\([^)]{0,30}\)\s*)?""" +
-            """(?:puan\s+(?:ve|veya)\s+(?:uzeri|ustu)|(?:ve|veya)\s+(?:uzeri|ustu)\s+(?:\w+\s+)?puan)"""
+            """(?:puan\s+(?:ve|veya)\s+(?:uzeri|ustu)\w*|(?:ve|veya)\s+(?:uzeri|ustu)\w*\s+(?:\w+\s+)?puan)"""
     )
     private val clauseBreakRegex = Regex("""\.\s|(?:en\s*az|taban|asgari)\s*\d{2}""")
     private val otherExamBeforeRegex = Regex("""(?:\byds\b|yabanci dil|\bales\b|sozlu sinavda|yazili sinavda|uygulama sinavinda)[^.]{0,30}$""")
