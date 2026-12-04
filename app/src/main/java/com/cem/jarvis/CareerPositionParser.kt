@@ -1,0 +1,114 @@
+package com.cem.jarvis
+
+enum class CareerPositionLevel { HIGH_SCHOOL, ASSOCIATE, BACHELOR, UNKNOWN }
+
+enum class CareerPositionFit { OWN_FIELD, ANY_FIELD, CHECK, NOT_FIT }
+
+data class CareerPosition(
+    val name: String,
+    val unit: String,
+    val education: String,
+    val level: CareerPositionLevel,
+    val anyField: Boolean,
+    val kpssType: String?,
+    val kpssMin: Int?,
+    val extraConditions: List<String>,
+    /** Yalnız bu kadroya ait olduğu kesin kontenjan. */
+    val quota: Int?,
+    /** Aynı birimde unvan toplamı (ör. tüm "destek personeli" dalları). */
+    val groupQuota: Int?
+)
+
+/** "X Pozisyonu İçin:" biçimli ilanlardaki kadroları kodla ayırır. Okunamayan alan boş kalır, tahmin edilmez. */
+object CareerPositionParser {
+    private val spaceRegex = Regex("""\s+""")
+    private val headingRegex =
+        Regex("""(\p{Lu}\p{Ll}+(?: (?:ve )?\p{Lu}\p{Ll}+)*(?: \([^()]{2,60}\))?) Pozisyonu İçin ?:""")
+    private val unitRegex =
+        Regex("""(?:GENEL MÜDÜRLÜK )?(MERKEZ|TAŞRA)(?: \([^()]{0,30}\))? TEŞKİLATINDA [^:]{0,60}?POZİSYONLAR ?:?""")
+    private val sectionEndRegex = Regex("""(?<= )\d{1,2}\. ?\p{Lu}{4,}""")
+    private val clauseRegex = Regex("""(?:^| )([a-hçğı])\) """)
+    private val kpssRegex = Regex("""kpss ?p ?(\d{1,3}) puan turunden asgari (\d{2})""")
+    private val centralCountsRegex = Regex("""merkez teskilatinda (\d.*?) ile tasra""")
+    private val fieldCountsRegex = Regex("""tasra teskilatinda (\d.*?) olmak uzere""")
+    private val countRegex = Regex("""(\d+) ([a-z][a-z ]*?)(?=,| ve \d| ile |$)""")
+    private val namedFieldRegex = Regex("""(?:kurumlarinin|dallari ile|,) ([a-z][a-z -]{5,80}?) alan""")
+
+    fun parse(text: String): List<CareerPosition> {
+        val flat = text.replace(spaceRegex, " ").trim()
+        val headings = headingRegex.findAll(flat).toList()
+        if (headings.isEmpty()) return emptyList()
+        val units = unitRegex.findAll(flat).toList()
+        val norm = CareerCategoryMapper.normalizeTurkish(flat)
+        val counts = mapOf("Merkez" to counts(norm, centralCountsRegex), "Taşra" to counts(norm, fieldCountsRegex))
+
+        return headings.mapIndexed { index, heading ->
+            val start = heading.range.last + 1
+            val end = listOfNotNull(
+                headings.getOrNull(index + 1)?.range?.first,
+                units.firstOrNull { it.range.first >= start }?.range?.first,
+                sectionEndRegex.find(flat, start)?.range?.first,
+                flat.length
+            ).min()
+            val unit = when (units.lastOrNull { it.range.first < heading.range.first }?.groupValues?.get(1)) {
+                "MERKEZ" -> "Merkez"
+                "TAŞRA" -> "Taşra"
+                else -> ""
+            }
+            position(heading.groupValues[1], unit, flat.substring(start, end).trim(), counts[unit].orEmpty())
+        }.distinctBy { it.unit to it.name }
+    }
+
+    private fun position(name: String, unit: String, body: String, counts: Map<String, Int>): CareerPosition {
+        val marks = clauseRegex.findAll(body).toList()
+        val clauses = marks.mapIndexed { i, m ->
+            m.groupValues[1] to body.substring(m.range.last + 1, marks.getOrNull(i + 1)?.range?.first ?: body.length).trim()
+        }
+        val education = clauses.firstOrNull { it.first == "a" }?.second.orEmpty()
+        val eduNorm = CareerCategoryMapper.normalizeTurkish(education)
+        val level = when {
+            eduNorm.contains("ortaogretim") || eduNorm.contains("lise ") -> CareerPositionLevel.HIGH_SCHOOL
+            eduNorm.contains("on lisans") -> CareerPositionLevel.ASSOCIATE
+            eduNorm.contains("lisans") -> CareerPositionLevel.BACHELOR
+            else -> CareerPositionLevel.UNKNOWN
+        }
+        val kpss = kpssRegex.find(CareerCategoryMapper.normalizeTurkish(body))
+        val extra = clauses.filter { (letter, clause) ->
+            val n = CareerCategoryMapper.normalizeTurkish(clause)
+            letter != "a" && !n.contains("kpss") && !n.contains("saglik kurulu raporu") && !n.contains("saglik beyan formu")
+        }.map { it.second }
+        val title = CareerCategoryMapper.normalizeTurkish(name.substringBefore(" ("))
+        val total = counts[title]
+        return CareerPosition(
+            name = name,
+            unit = unit,
+            education = education,
+            level = level,
+            anyField = eduNorm.contains("herhangi bir alan"),
+            kpssType = kpss?.let { "P" + it.groupValues[1] },
+            kpssMin = kpss?.groupValues?.get(2)?.toIntOrNull(),
+            extraConditions = extra,
+            quota = total.takeIf { !name.contains('(') },
+            groupQuota = total
+        )
+    }
+
+    private fun counts(norm: String, regex: Regex): Map<String, Int> {
+        val list = regex.find(norm)?.groupValues?.get(1) ?: return emptyMap()
+        return countRegex.findAll(list).associate { it.groupValues[2].trim() to it.groupValues[1].toInt() }
+    }
+
+    fun fit(position: CareerPosition, level: CareerPositionLevel, kpssScore: Double?, cvText: String): CareerPositionFit {
+        if (position.level == CareerPositionLevel.UNKNOWN) return CareerPositionFit.CHECK
+        if (position.level != level) return CareerPositionFit.NOT_FIT
+        val min = position.kpssMin
+        if (min != null && kpssScore != null && kpssScore < min) return CareerPositionFit.NOT_FIT
+        if (position.anyField) return CareerPositionFit.ANY_FIELD
+        if (cvText.isBlank()) return CareerPositionFit.CHECK
+        val fields = namedFieldRegex.findAll(CareerCategoryMapper.normalizeTurkish(position.education))
+            .map { it.groupValues[1].trim() }.toList()
+        if (fields.isEmpty()) return CareerPositionFit.CHECK
+        val cv = CareerCategoryMapper.normalizeTurkish(cvText)
+        return if (fields.any { it in cv }) CareerPositionFit.OWN_FIELD else CareerPositionFit.NOT_FIT
+    }
+}
