@@ -5,7 +5,7 @@ Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisi
 
 ## Durum (5 Aralik 2026)
 Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
-- Dal is/nitelik-yas-iptal, HEAD 681f0c9. Merge YOK.
+- Dal is/nitelik-yas-iptal, HEAD b4ea235 (S1). Merge YOK.
 - ADIM 3a 61c939a CareerPositionParser (9 test); gercek ilan metninde 20 kadro ayrildi.
 - ADIM 3b 4b7e893 ayrinti ekraninda kadro karti (profile gore gruplu).
 - Derleme 47406563186 YESIL: testler, Lint, APK.
@@ -26,7 +26,13 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - Okunmadi (ilgili adimda okunacak): CareerActivity.kt (UI, cipler, CV, klavye), MainActivity.kt, CareerMonitor.kt, CareerSearchInfrastructure.kt, CareerFeatureSheets.kt.
 - Cem AI Studio veya Codex'e is atmayi dusunuyor (karar yok). Plan: AI Studio'ya yalniz tek dosyalik isler (S8 gun seridi, S9 CV formu); depoya ekleme, test, derleme Claude'da.
 
+- 5 Aralik 02:30: AI Studio gunluk kotasi doldu, S1-S12 paketi uretilmedi; model degistirme olmadi. Gelenler: KOD_HARITASI.md, CareerCvForm.kt, DayStrip.kt (derlenmedi, testler calistirilamadi: kotlinc yok). Bu 3 dosya depoya EKLENMEDI. AI Studio web (React) onizlemesi Android'e girmez; yalniz tasarim fikri (Film ve Dizi ekrani, kure).
+- Harita 4 yerde 681f0c9 kodunda sinandi, DOGRU: ExternalLinks.kt:25, AndroidManifest:74, buildDayBuckets:276, buildCvPage:3068, adjustResize:45. DUZELTME: CareerActivity.kt 7556 satir (notta ~2800 yazmisti); Kariyer Kapisi katalogda VAR (CareerMonitor.kt 40, 53-54) ama adaptoru kapali (CareerSearchInfrastructure.kt 737-756); katalogda Yerel Yonetimler de var (98).
+- 5 Aralik 02:45 S1 (madde 11) YAPILDI: 26e65a8 ExternalLinks.kt (SBB ilanDetay yerine https://kamuilan.sbb.gov.tr/ ana giris disarida acilir, kisa toast) + AndroidManifest SbbWebActivity satiri silindi; b4ea235 SbbWebActivity.kt silindi. Derleme henuz baslatilmadi, telefon testi yok.
+- S1'de YAPILMADI: madde 10 (girisli sitelere yonlendirme) ve 12 ('Resmi ilan' dugmesi); ayrinti ekrani dugmeleri CareerActivity.kt 5143 ve 5175 civari, ayri adimda okunacak. openCareerListingUrl (CareerActivity 7528) hala ag cozumlemesi yapiyor; sonuc ExternalLinks'te ana girise doner (zarari yok, sonra sadelesir).
+
 ## Siradaki
-1. Cem 'basla' deyince S1: SBB beyaz ekrani kaldir (SbbWebActivity sil, manifest, ExternalLinks), dis giris duzeni.
-2. S2 klavye, S3 cip tekrarlari, S4 Iptal gosterimi + 'Yeni ilan' tanimi, S5 onbellek, S6 acilis (styles.xml; ThemeSystem.kt'ye dokunma), S7 ayrinti titremesi, S8 gun seridi, S9 CV formu, S10 kaynaklar, S11 OCR testi, S12 kadro bazinda uygunluk + sabit alt cubuk, S13 AI Studio metni.
+1. S1 derleme (gh workflow run) + telefon testi: SBB ilaninda 'Resmi ilan' beyaz ekran / sari cubuk yok, tarayicida ana giris acilir.
+2. Cem 'basla' deyince S2 klavye: MainActivity.kt hideKeyboard (836), openChat (696), closeChat (715) ve CareerActivity'deki Aries AI kutusu okunacak; neden dogrulanmadan yama yok.
+3. S3 cip tekrarlari, S4 Iptal gosterimi + 'Yeni ilan' tanimi, S5 onbellek, S6 acilis (styles.xml; ThemeSystem.kt'ye dokunma), S7 ayrinti titremesi, S8 gun seridi, S9 CV formu, S10 kaynaklar, S11 OCR testi, S12 kadro bazinda uygunluk + sabit alt cubuk, S13 AI Studio metni.
 - Acik: "Tarih yok" grubu kontrol; gorev yeri tek il gorunuyor; il bazli kontenjan tablosu okunmuyor; uygunluk motoru 20.000 karakter.
