@@ -19,7 +19,7 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - Eksik: il bazli dagilim tablosu elde yok (SBB sayfasi okunamadi); Cem'den istenecek.
 
 - Cem 22:48 'basla'; 'PDF okuyucu duzgun calismiyor gibi' dedi.
-- ADIM 3d 93da1c8 + PDF duzeltmesi 03efbd5 (12.000 karakter gosterim siniri kaldirildi). Derleme 47412378550 bekliyor.
+- ADIM 3d 93da1c8 + PDF duzeltmesi 03efbd5 (12.000 karakter gosterim siniri kaldirildi). Derleme 47412378550 YESIL; telefon denemesi bekliyor.
 - PDF acik: ML Kit yok, taranmis PDF okunamaz; ozet/uygunluk ilk 20.000 karakter.
 
 ## Siradaki
