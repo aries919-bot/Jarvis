@@ -233,6 +233,17 @@ object CareerPdfOcrEngine {
         )
     }
 
+    private fun recognizeBitmap(bitmap: Bitmap): String? {
+        val client = runCatching { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }.getOrNull() ?: return null
+        return try {
+            Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)), 20L, TimeUnit.SECONDS).text.trim()
+        } catch (_: Exception) {
+            null
+        } finally {
+            client.close()
+        }
+    }
+
     private fun readPagesViaPdfBox(context: Context, file: File): List<String>? = runCatching {
         PDFBoxResourceLoader.init(context.applicationContext)
         PDDocument.load(file).use { document ->
