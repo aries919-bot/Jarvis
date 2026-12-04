@@ -124,8 +124,10 @@ object CareerExpandedEligibility {
     private val scoreMinRegex = Regex("""(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,3})?\s*puan""")
     private val kpssTypeTokenRegex = Regex("""\bp\s*(94|93|3)\b""")
 
+    private val postponedMilitaryRegex = Regex("""askerlik[^.]{0,200}\bertelenmis""")
+
     /** Taban puan türe göre okunur. (puan, belirsiz mi). Türe bağlanamazsa (null, true): engel verilmez. */
-    private fun requiredKpssScore(norm: String, type: String): Pair<Double?, Boolean> {
+    internal fun requiredKpssScore(norm: String, type: String): Pair<Double?, Boolean> {
         val scored = scoreMinRegex.findAll(norm).mapNotNull { m ->
             val v = m.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
             val before = norm.substring(maxOf(0, m.range.first - 120), m.range.first)
@@ -462,7 +464,8 @@ object CareerExpandedEligibility {
 
         // 8. Askerlik
         val needsMilitary = norm.contains("askerlik") && (norm.contains("yapmis") || norm.contains("iliskisi olmamak") || norm.contains("tecilli"))
-        val deferredAccepted = norm.contains("tecil") || norm.contains("iliskisi olmamak")
+        val deferredAccepted = norm.contains("tecil") || norm.contains("iliskisi olmamak") ||
+            postponedMilitaryRegex.containsMatchIn(norm)
         val milState = when {
             !needsMilitary -> CriterionState.MET
             profile.gender == GenderOption.FEMALE -> CriterionState.MET

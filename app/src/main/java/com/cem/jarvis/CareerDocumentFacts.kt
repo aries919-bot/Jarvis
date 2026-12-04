@@ -8,6 +8,7 @@ object CareerDocumentFacts {
     private val fieldRegex = Regex("""(?m)^\s*([^\n;:.]{5,90}?)\s+Alan(?:ı|ının)\s*;""")
     private val iskurApplicationRegex = Regex("""basvuru\w*[^.]{0,200}?(?:calisma ve is kurumu|\biskur\b)""")
     private val workProvinceRegex = Regex("""\b([a-z]+) (?:bolge mudurlug|calisma ve is kurumu il mudurlugu)""")
+    private val tableDutyRegex = Regex("""\b([a-z]+) (?:adli tip (?:grup baskanlig|sube mudurlug)|merkez teskilati)""")
     private val softWrapRegex = Regex("""(?<![.:;])\n(?=\p{Ll})""")
 
     fun apply(base: CareerParsedListingMetadata?, url: String, title: String, text: String): CareerParsedListingMetadata {
@@ -60,10 +61,31 @@ object CareerDocumentFacts {
     }
 
     private fun workLocation(norm: String): String? =
-        workProvinceRegex.findAll(norm)
+        sequenceOf(workProvinceRegex, tableDutyRegex)
+            .flatMap { it.findAll(norm) }
             .mapNotNull { CareerCityFilter.extractCityOrNull(it.groupValues[1], "", "") }
             .distinct().toList()
             .takeIf { it.isNotEmpty() }?.joinToString(", ")
+
+    /** Her puan türü alt alta, en az puanıyla. Hiçbirinin tabanı okunamazsa tür listesi aynen kalır. */
+    fun kpssSummary(requirement: String, documentText: String): String {
+        val types = requirement.split("/").filter { it == "P94" || it == "P93" || it == "P3" }
+        if (types.isEmpty() || documentText.isBlank()) return requirement
+        val norm = CareerCategoryMapper.normalizeTurkish(documentText)
+        val minimums = types.map { it to CareerExpandedEligibility.requiredKpssScore(norm, it).first }
+        if (minimums.all { it.second == null }) return requirement
+        return minimums.joinToString("\n") { (type, min) ->
+            if (min == null) "$type: tabanı teyit et" else "$type: en az ${min.toInt()}"
+        }
+    }
+
+    /** Üçten fazla ilde yalnız il sayısı gösterilir. Belge metni sınırda kesildiyse "+" eklenir. */
+    fun workLocationSummary(location: String, documentText: String): String {
+        val cities = location.split(", ").filter { it.isNotBlank() }
+        if (cities.size <= 3) return location
+        val truncated = documentText.length >= 19_900
+        return "${cities.size}${if (truncated) "+" else ""} il"
+    }
 
     private fun recruitmentType(norm: String): String? = when {
         norm.contains("surekli isci") || norm.contains("daimi isci") -> "Sürekli işçi"

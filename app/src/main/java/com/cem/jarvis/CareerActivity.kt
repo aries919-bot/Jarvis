@@ -4543,11 +4543,16 @@ class CareerActivity : Activity() {
             ?: facts.applicationChannel.takeIf { it.isNotBlank() }
             ?: missingDetailFallback
 
-        val kpssText = meta?.kpssRequirement?.takeIf { it.isNotBlank() }
-            ?: facts.kpssScoreType?.takeIf { it.isNotBlank() }
-            ?: missingDetailFallback
+        val summaryDocText = documentText ?: meta?.fullCleanText.orEmpty()
+        val kpssText = CareerDocumentFacts.kpssSummary(
+            meta?.kpssRequirement?.takeIf { it.isNotBlank() }
+                ?: facts.kpssScoreType?.takeIf { it.isNotBlank() }
+                ?: missingDetailFallback,
+            summaryDocText
+        )
 
         val workLocText = meta?.workLocation?.takeIf { it.isNotBlank() }
+            ?.let { CareerDocumentFacts.workLocationSummary(it, summaryDocText) }
             ?: CareerCityFilter.extractCityOrNull(hit.title, hit.snippet, hit.url)?.takeIf { it.isNotBlank() }
             ?: missingDetailFallback
 

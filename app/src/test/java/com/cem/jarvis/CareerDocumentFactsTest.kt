@@ -36,6 +36,25 @@ class CareerDocumentFactsTest {
     }
 
     @Test
+    fun summaryShowsMinimumPerTypeAndProvinceCount() {
+        val text = "Her pozisyon için aranan puan türünden en az 70 puan alanlar başvurabilir. " +
+            "ADANA ADLİ TIP GRUP BAŞKANLIĞI 3 ANKARA ADLİ TIP GRUP BAŞKANLIĞI 4 " +
+            "AĞRI ADLİ TIP ŞUBE MÜDÜRLÜĞÜ 1 İSTANBUL MERKEZ TEŞKİLATI 5 KPSS P94 P93 P3"
+        val meta = CareerDocumentFacts.apply(null, "https://example.invalid/ilan", "Örnek", text)
+        assertEquals(
+            "P94: en az 70\nP93: en az 70\nP3: en az 70",
+            CareerDocumentFacts.kpssSummary(meta.kpssRequirement.orEmpty(), text)
+        )
+        assertEquals("4 il", CareerDocumentFacts.workLocationSummary(meta.workLocation.orEmpty(), text))
+    }
+
+    @Test
+    fun summaryKeepsDifferentMinimumsApart() {
+        val text = "KPSS P94 puan türünden en az 60 puan, KPSS P93 puan türünden en az 70 puan gerekir."
+        assertEquals("P94: en az 60\nP93: en az 70", CareerDocumentFacts.kpssSummary("P94/P93", text))
+    }
+
+    @Test
     fun missingFieldsKeepPreviousValues() {
         val base = CareerParsedListingMetadata(url = "https://example.invalid/ilan", title = "Örnek", quota = "10", workLocation = "Ankara")
         val meta = CareerDocumentFacts.apply(base, base.url, base.title, "Bu metinde ilgili alan yok.")
