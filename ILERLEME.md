@@ -24,6 +24,9 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 
 - 23:03 Cem: 'iki defa kontrol, kaldigi yerden tetikle'. 391f9cc: ozet alanlari tum belge (120k), AI iki bolum. Uygunluk motoru bilerek hala 20k. Derleme 47414811626 YESIL (test, Lint, APK). Telefon: 'iki bolumde kontrol etti' yazisi ve Basvuru sekli bakilacak.
 
+- 23:07 telefon: PDF 9 sayfa, 31116 karakter okundu (dogrulandi).
+- PLAN resimli PDF: (R1) ML Kit cihaz ici yazi tanima; (R2) sayfa bazinda OCR, 30 sayfa, 25 MB; (R3) derle; (R4) deneme PDF'i ile telefon testi.
+
 ## Siradaki
 1. Telefon denemesi: PDF/OCR Oku yeniden, kadro karti.
 2. Uygunluk motoru ve belge ozeti hala ilk 20.000 karakter (normalizeTurkish siniri); kadro sonucuna baglanacak.
