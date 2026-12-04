@@ -22,6 +22,8 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - ADIM 3d 93da1c8 + PDF duzeltmesi 03efbd5 (12.000 karakter gosterim siniri kaldirildi). Derleme 47412378550 YESIL; telefon denemesi bekliyor.
 - PDF acik: ML Kit yok, taranmis PDF okunamaz; ozet/uygunluk ilk 20.000 karakter.
 
+- 23:03 Cem: 'iki defa kontrol, kaldigi yerden tetikle'. 391f9cc: ozet alanlari tum belge (120k), AI iki bolum. Uygunluk motoru bilerek hala 20k. Derleme 47414811626 bekliyor.
+
 ## Siradaki
 1. Telefon denemesi: PDF/OCR Oku yeniden, kadro karti.
 2. Uygunluk motoru ve belge ozeti hala ilk 20.000 karakter (normalizeTurkish siniri); kadro sonucuna baglanacak.
