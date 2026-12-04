@@ -121,4 +121,35 @@ class CareerEligibilityRulesTest {
         )
         assertEquals(CriterionState.PARTIAL, result.criteria.first { it.area == "İkamet / Görev Yeri" }.state)
     }
+
+    private val branchDocument = "Ortaöğretim (lise ve dengi) mezunu işçi alınacaktır.\n" +
+        "Elektrik-Elektronik Teknolojisi Alanı;\n-Elektrik Tesisatları ve Pano Montörlüğü\n-Endüstriyel Bakım Onarım"
+
+    private fun branchResult(cv: String, residence: String = "") = CareerExpandedEligibility.evaluate(
+        title = "Sürekli İşçi Alımı",
+        snippet = "",
+        url = "https://example.invalid/ilan",
+        fullBodyText = branchDocument + if (residence.isBlank()) "" else "\nSakarya ilinde ikamet etmek şarttır.",
+        profile = ExtendedCandidateProfile(
+            birthYear = 2002, educationLevel = ExtendedEduLevel.HIGH_SCHOOL,
+            residenceCity = residence, cvText = cv
+        ),
+        nowYear = 2026
+    )
+
+    @Test
+    fun branchListedInDocumentAndCvIsMet() {
+        val cv = "Elektrik Tesisatları ve Pano Montörlüğü dalı mezunuyum."
+        assertEquals(CriterionState.MET, branchResult(cv).criteria.first { it.area == "Eğitim" }.state)
+        val other = branchResult("Aşçılık dalı mezunuyum.").criteria.first { it.area == "Eğitim" }.state
+        assertEquals(CriterionState.PARTIAL, other)
+    }
+
+    @Test
+    fun blockedResultShowsNoPercentAndRanksLast() {
+        val result = branchResult("", residence = "Malatya")
+        assertEquals(ExpandedVerdict.NOT_ELIGIBLE, result.verdict)
+        assertEquals("", result.percentText)
+        assertEquals(0, result.rankScore)
+    }
 }

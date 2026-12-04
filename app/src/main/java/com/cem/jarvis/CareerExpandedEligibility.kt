@@ -64,7 +64,9 @@ data class ExtendedCandidateProfile(
     val kpssType: String = "P93",
     val kpssScore: Double? = null,
     val certificatesText: String = "",
-    val departmentKeywords: List<String> = emptyList()
+    val departmentKeywords: List<String> = emptyList(),
+    /** CV metni; belgedeki dal listesiyle karşılaştırmak için. Kaydedilen profile yazılmaz. */
+    val cvText: String = ""
 )
 
 data class ExpandedCriterionCheck(
@@ -81,7 +83,14 @@ data class ExpandedEligibilityResult(
     val detectedQualCodes: List<String>,
     val summary: String,
     val disclaimerNote: String = "Uygunluk sonucu ön değerlendirmedir; OCR veya PDF metin çözümlemesiyle eksik/yanlış okunan şartları resmî ilandan kontrol edin."
-)
+) {
+    private val blocked get() = verdict == ExpandedVerdict.NOT_ELIGIBLE
+    /** Engel şart varken yüzde gösterilmez; yüksek yüzde uygunluk izlenimi veriyordu. */
+    val percentText: String get() = if (blocked) "" else "%$scorePercent"
+    val labelWithPercent: String get() = if (blocked) verdict.label else "${verdict.label} (%$scorePercent)"
+    /** Liste sıralaması: engelli ilanlar düşük eşleşmelerle birlikte sona gider. */
+    val rankScore: Int get() = if (blocked) 0 else scorePercent
+}
 
 object CareerExpandedEligibility {
     private const val PREF_EXT_PROFILE = "career_extended_profile_v1"
@@ -132,7 +141,8 @@ object CareerExpandedEligibility {
                     else -> "P93"
                 },
                 kpssScore = baseElig.kpssScore,
-                departmentKeywords = baseElig.majorKeywords.toList()
+                departmentKeywords = baseElig.majorKeywords.toList(),
+                cvText = cv
             )
         }
         return ExtendedCandidateProfile(
@@ -150,7 +160,8 @@ object CareerExpandedEligibility {
             kpssType = obj.optString("kpssType", "P93").ifBlank { "P93" },
             kpssScore = obj.optDouble("kpssScore", -1.0).takeIf { it in 0.0..100.0 },
             certificatesText = obj.optString("certificatesText", ""),
-            departmentKeywords = baseElig.majorKeywords.toList()
+            departmentKeywords = baseElig.majorKeywords.toList(),
+            cvText = cv
         )
     }
 
@@ -250,12 +261,19 @@ object CareerExpandedEligibility {
             else -> CriterionState.UNKNOWN
         }
         val secondaryInDocument = eduState == CriterionState.UNKNOWN && secondaryLevelRegex.containsMatchIn(norm)
+        val matchedBranch = if (secondaryInDocument) matchingBranch(combinedRaw, profile.cvText) else null
         val eduDetail = when {
             requiresFormal && !profile.formalEducation -> "İlanda örgün öğretim şartı geçiyor; profiliniz örgün olarak işaretli değil."
+            matchedBranch != null -> "Dalınız ($matchedBranch) belgedeki listede geçiyor; hangi kadroya ait olduğunu tablodan teyit edin."
             secondaryInDocument -> "Belgede ortaöğretim (lise) düzeyi geçiyor; bölüm/dal şartını belgedeki tabloyla karşılaştırın."
             else -> baseEdu?.detail ?: "Eğitim düzeyi (${profile.educationLevel.label}) ile karşılaştırıldı."
         }
-        checks += ExpandedCriterionCheck("Eğitim", if (secondaryInDocument) CriterionState.PARTIAL else eduState, eduDetail)
+        val shownEduState = when {
+            matchedBranch != null -> CriterionState.MET
+            secondaryInDocument -> CriterionState.PARTIAL
+            else -> eduState
+        }
+        checks += ExpandedCriterionCheck("Eğitim", shownEduState, eduDetail)
 
         // 2. KPSS
         val kpssExempt = norm.contains("kpss sarti aranmaz") || norm.contains("kpss'siz") || norm.contains("kpsssiz") || norm.contains("kpss sartsiz") ||
@@ -460,6 +478,18 @@ object CareerExpandedEligibility {
             detectedQualCodes = detectedCodes,
             summary = summaryText
         )
+    }
+
+    /** Belgedeki "-Dal adı" satırlarından CV'de de yazanı döndürür. Bulunamaması uyumsuzluk sayılmaz. */
+    private fun matchingBranch(document: String, cvText: String): String? {
+        fun flat(s: String) = CareerCategoryMapper.normalizeTurkish(s).replace(Regex("""\s+"""), " ")
+        val cv = flat(cvText)
+        if (cv.isBlank()) return null
+        return document.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("-") }
+            .map { it.trimStart('-', ' ').trimEnd('.', ',', ';', ' ') }
+            .firstOrNull { it.length >= 12 && it.contains(' ') && flat(it) in cv }
     }
 
     /** Moves cards with `<70%` match score to the bottom of the list while preserving relative order inside tiers. */

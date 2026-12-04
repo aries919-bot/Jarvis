@@ -824,7 +824,7 @@ internal object CareerFeatureSheets {
         }
         val hdr = Ui.row(activity)
         hdr.addView(lbl("GENİŞLETİLMİŞ UYGUNLUK (9 KRİTER) · ${expanded.verdict.label}", 11f, true, vColor), LinearLayout.LayoutParams(0, -2, 1f))
-        hdr.addView(lbl("%${expanded.scorePercent}", 12f, true, vColor))
+        hdr.addView(lbl(expanded.percentText, 12f, true, vColor))
         box.addView(hdr)
         box.addView(lbl(expanded.summary, 11f, false, t.text), lp(activity, bottomDp = 4))
         if (expanded.detectedQualCodes.isNotEmpty()) {
@@ -857,7 +857,7 @@ internal object CareerFeatureSheets {
                 workLocation = workLocText,
                 educationText = educationText,
                 kpssText = kpssText,
-                verdictLabel = "${expanded.verdict.label} (%${expanded.scorePercent})",
+                verdictLabel = expanded.labelWithPercent,
                 criteriaLines = expanded.criteria.map { "${it.area}: ${it.state.label} — ${it.detail}" }
             )
             Toast.makeText(activity, export.message, Toast.LENGTH_LONG).show()

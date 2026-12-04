@@ -154,6 +154,8 @@ class CareerActivity : Activity() {
         val verificationLevel: CareerVerificationLevel,
         val verificationLabel: String,
         val parsedMeta: CareerParsedListingMetadata?,
+        /** Resmî belge daha önce okunduysa 9 kriter sonucu; ayrıntı ekranıyla aynıdır. */
+        val documentResult: ExpandedEligibilityResult?,
         val displayInstitution: String,
         val displayQuota: String?,
         val dayGroupLabel: String,
@@ -1582,6 +1584,16 @@ class CareerActivity : Activity() {
             verificationLevel.sourceBadgeLabel
         }
         val parsedMeta = CareerListingDetailStore.get(prefs, cleanHit.url)
+        val documentText = runCatching {
+            CareerLocalStore.getListingBodyText(applicationContext, cleanHit.url, cleanHit.title)
+        }.getOrNull()
+        val documentResult = if (documentText.isNullOrBlank()) null else CareerExpandedEligibility.evaluate(
+            title = cleanHit.title,
+            snippet = cleanHit.snippet,
+            url = cleanHit.url,
+            fullBodyText = documentText,
+            profile = CareerExpandedEligibility.loadProfile(prefs)
+        )
         val displayInstitution = parsedMeta?.institution?.takeIf { it.isNotBlank() }
             ?: when (structured) {
                 is CareerCardStructuredFields.PublicFields -> structured.institution
@@ -1608,6 +1620,7 @@ class CareerActivity : Activity() {
             verificationLevel = verificationLevel,
             verificationLabel = verificationLabel,
             parsedMeta = parsedMeta,
+            documentResult = documentResult,
             displayInstitution = displayInstitution,
             displayQuota = displayQuota,
             dayGroupLabel = dayGroupLabel,
@@ -1735,13 +1748,13 @@ class CareerActivity : Activity() {
             )
         }
         val preparedCards = CareerExpandedEligibility.orderLowMatchLast(rawPreparedCards) { item ->
-            CareerExpandedEligibility.evaluate(
+            (item.documentResult ?: CareerExpandedEligibility.evaluate(
                 title = item.hit.title,
                 snippet = item.hit.snippet,
                 url = item.hit.url,
                 fullBodyText = item.parsedMeta?.fullCleanText.orEmpty(),
                 profile = extProfile
-            ).scorePercent
+            )).rankScore
         }
         val dayGroupCounts = HashMap<String, Int>()
         preparedCards.forEach { card ->
@@ -4318,7 +4331,15 @@ class CareerActivity : Activity() {
             ),
             LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
         )
-        val verdictTone = when (eligReport.verdict) {
+        val documentResult = prepared.documentResult
+        val verdictTone = if (documentResult != null) {
+            when (documentResult.verdict) {
+                ExpandedVerdict.SUITABLE -> successColor
+                ExpandedVerdict.NOT_ELIGIBLE, ExpandedVerdict.LOW_MATCH -> dangerColor
+                ExpandedVerdict.PARTIAL -> accentTextColor
+                else -> warningColor
+            }
+        } else when (eligReport.verdict) {
             EligibilityVerdict.ELIGIBLE -> successColor
             EligibilityVerdict.PARTIAL -> accentTextColor
             EligibilityVerdict.NOT_ELIGIBLE -> dangerColor
@@ -4327,7 +4348,7 @@ class CareerActivity : Activity() {
         metaRow.addView(
             CareerUiComponents.statusPill(
                 this,
-                "Uygunluk: ${eligReport.verdict.label}",
+                "Uygunluk: ${documentResult?.verdict?.label ?: eligReport.verdict.label}",
                 verdictTone,
                 androidx.core.graphics.ColorUtils.setAlphaComponent(verdictTone, if (tokens.isLight) 24 else 36),
                 androidx.core.graphics.ColorUtils.setAlphaComponent(verdictTone, 110)
@@ -4388,6 +4409,10 @@ class CareerActivity : Activity() {
         }
         if (prepared.duplicateSourceCount > 1) {
             card.addView(label("${prepared.duplicateSourceCount} kaynakta görüldü · eşleşme %$matchScore", 10f, true, accentTextColor))
+        } else if (documentResult != null) {
+            val basis = if (documentResult.percentText.isBlank()) "Resmî belgeye göre engel şart var"
+                else "Resmî belgeye göre eşleşme: ${documentResult.percentText}"
+            card.addView(label(basis, 10f, false, muted))
         } else {
             card.addView(label("Profil ön eşleşmesi: %$matchScore", 10f, false, muted))
         }
