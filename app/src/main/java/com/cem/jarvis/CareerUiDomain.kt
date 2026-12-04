@@ -86,6 +86,8 @@ object CareerCategoryMapper {
     private const val MAX_NORM_CHARS = 20_000
     private val whitespaceRegex = Regex("\\s+")
 
+    private val kpssSpellingRegex = Regex("""kpss\s*[-–]?\s*\(?\s*p\s*[-–.]?\s*(\d{1,3})\b""")
+
     internal fun normalizeTurkish(value: String): String {
         val bounded = if (value.length > MAX_NORM_CHARS) value.take(MAX_NORM_CHARS) else value
         return bounded.lowercase(Locale("tr", "TR"))
@@ -99,6 +101,7 @@ object CareerCategoryMapper {
             .replace('î', 'i')
             .replace('û', 'u')
             .replace(whitespaceRegex, " ")
+            .replace(kpssSpellingRegex, "kpss p$1")
             .trim()
     }
 }

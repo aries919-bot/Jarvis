@@ -55,6 +55,15 @@ class CareerDocumentFactsTest {
     }
 
     @Test
+    fun joinedKpssTypeSpellingIsRead() {
+        val text = "Ortaöğretim mezunları için KPSSP94 puan türünden en az 50 puan, " +
+            "ön lisans mezunları için KPSS P-93 puan türünden en az 70 puan gerekir."
+        val meta = CareerDocumentFacts.apply(null, "https://example.invalid/ilan", "Örnek", text)
+        assertEquals("P94/P93", meta.kpssRequirement)
+        assertEquals("P94: en az 50\nP93: en az 70", CareerDocumentFacts.kpssSummary("P94/P93", text))
+    }
+
+    @Test
     fun missingFieldsKeepPreviousValues() {
         val base = CareerParsedListingMetadata(url = "https://example.invalid/ilan", title = "Örnek", quota = "10", workLocation = "Ankara")
         val meta = CareerDocumentFacts.apply(base, base.url, base.title, "Bu metinde ilgili alan yok.")
