@@ -63,6 +63,7 @@ data class ExtendedCandidateProfile(
     val kpssYear: Int? = 2024,
     val kpssType: String = "P93",
     val kpssScore: Double? = null,
+    val kpssScores: Map<String, Double> = emptyMap(),
     val certificatesText: String = "",
     val departmentKeywords: List<String> = emptyList(),
     /** CV metni; belgedeki dal listesiyle karşılaştırmak için. Kaydedilen profile yazılmaz. */
@@ -171,6 +172,11 @@ object CareerExpandedEligibility {
             kpssYear = obj.optInt("kpssYear", 2024).takeIf { it in 2020..2030 },
             kpssType = obj.optString("kpssType", "P93").ifBlank { "P93" },
             kpssScore = obj.optDouble("kpssScore", -1.0).takeIf { it in 0.0..100.0 },
+            kpssScores = obj.optJSONObject("kpssScores")?.let { o ->
+                listOf("P94", "P93", "P3").mapNotNull { k ->
+                    o.optDouble(k, -1.0).takeIf { v -> v in 0.0..100.0 }?.let { v -> k to v }
+                }.toMap()
+            } ?: emptyMap(),
             certificatesText = obj.optString("certificatesText", ""),
             departmentKeywords = baseElig.majorKeywords.toList(),
             cvText = cv
@@ -190,6 +196,7 @@ object CareerExpandedEligibility {
             .put("kpssYear", p.kpssYear ?: 0)
             .put("kpssType", p.kpssType)
             .put("kpssScore", p.kpssScore ?: -1.0)
+            .put("kpssScores", JSONObject().apply { p.kpssScores.forEach { (k, v) -> put(k, v) } })
             .put("certificatesText", p.certificatesText)
         prefs.edit().putString(PREF_EXT_PROFILE, obj.toString()).apply()
     }
@@ -297,19 +304,26 @@ object CareerExpandedEligibility {
         val scoreMatch = scoreMinRegex.find(norm)
         val requiredScore = scoreMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
         val kpssValidYear = profile.kpssYear == null || (nowYear - profile.kpssYear) <= 2
+        val kpssReqType = when {
+            Regex("""\bp\s*94\b""").containsMatchIn(norm) -> "P94"
+            Regex("""\bp\s*93\b""").containsMatchIn(norm) -> "P93"
+            Regex("""\bp\s*3\b""").containsMatchIn(norm) -> "P3"
+            else -> profile.kpssType
+        }
+        val effKpssScore = profile.kpssScores[kpssReqType] ?: profile.kpssScore
         val kpssState = when {
             kpssExempt -> CriterionState.MET
             !norm.contains("kpss") -> CriterionState.UNKNOWN
             !kpssValidYear -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
-            requiredScore != null && profile.kpssScore == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
-            requiredScore != null && (profile.kpssScore ?: 0.0) < requiredScore -> { hasHardBlock = true; CriterionState.NOT_MET }
-            profile.kpssScore != null -> CriterionState.MET
+            requiredScore != null && effKpssScore == null -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
+            requiredScore != null && (effKpssScore ?: 0.0) < requiredScore -> { hasHardBlock = true; CriterionState.NOT_MET }
+            effKpssScore != null -> CriterionState.MET
             else -> { hasMissingDocOrInfo = true; CriterionState.UNKNOWN }
         }
         val kpssDetail = when {
             kpssExempt -> "Metinde KPSS şartı yok / kura alımı."
             !kpssValidYear -> "KPSS puan yılı (${profile.kpssYear}) 2 yıllık geçerlilik sınırını aşmış olabilir."
-            requiredScore != null && profile.kpssScore != null -> "Taban ${requiredScore.toInt()} puan · Profil (${profile.kpssType}): ${profile.kpssScore}."
+            requiredScore != null && effKpssScore != null -> "Taban ${requiredScore.toInt()} puan · Profil ($kpssReqType): $effKpssScore."
             requiredScore != null -> "En az ${requiredScore.toInt()} KPSS puanı isteniyor; profil puanınızı girin."
             else -> "KPSS puan türü ve taban puanı resmî ilandan teyit edin."
         }

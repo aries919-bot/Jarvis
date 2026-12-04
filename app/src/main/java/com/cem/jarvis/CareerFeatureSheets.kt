@@ -98,7 +98,11 @@ internal object CareerFeatureSheets {
 
             val birthEt = inputField(activity, current.birthYear?.toString().orEmpty(), "Doğum yılı (ör. 1998)", true)
             val cityEt = inputField(activity, current.residenceCity, "İkamet ili / ilçesi (ör. Malatya)")
-            val kpssScoreEt = inputField(activity, current.kpssScore?.toString().orEmpty(), "KPSS Puanı (ör. 82.5)", true)
+            fun kpssScoreOf(k: String): String =
+                (current.kpssScores[k] ?: current.kpssScore?.takeIf { current.kpssType == k })?.toString().orEmpty()
+            val kpssP94Et = inputField(activity, kpssScoreOf("P94"), "P94 puanı (Lise)", true)
+            val kpssP93Et = inputField(activity, kpssScoreOf("P93"), "P93 puanı (Ön lisans)", true)
+            val kpssP3Et = inputField(activity, kpssScoreOf("P3"), "P3 puanı (Lisans)", true)
             val kpssYearEt = inputField(activity, current.kpssYear?.toString().orEmpty(), "KPSS Yılı (ör. 2024 veya 2026)", true)
             val heightEt = inputField(activity, current.heightCm?.toString().orEmpty(), "Boy (cm, isteğe bağlı)", true)
             val weightEt = inputField(activity, current.weightKg?.toString().orEmpty(), "Kilo (kg, isteğe bağlı)", true)
@@ -170,7 +174,9 @@ internal object CareerFeatureSheets {
             body.addView(formalCheck, lp(activity, bottomDp = 6))
             body.addView(lbl(activity, "Doğum yılı / KPSS puanı / KPSS yılı", 11f, true, t.accentText))
             body.addView(birthEt, lp(activity, bottomDp = 4))
-            body.addView(kpssScoreEt, lp(activity, bottomDp = 4))
+            body.addView(kpssP94Et, lp(activity, bottomDp = 4))
+            body.addView(kpssP93Et, lp(activity, bottomDp = 4))
+            body.addView(kpssP3Et, lp(activity, bottomDp = 4))
             body.addView(kpssYearEt, lp(activity, bottomDp = 4))
             body.addView(lbl(activity, "İkamet ili ve belgeler", 11f, true, t.accentText))
             body.addView(cityEt, lp(activity, bottomDp = 4))
@@ -182,6 +188,13 @@ internal object CareerFeatureSheets {
             body.addView(hwRow, lp(activity, bottomDp = 10))
 
             body.addView(actionBtn(activity, "Detaylı Profili Kaydet", primary = true) {
+                fun parseScore(e: EditText): Double? =
+                    e.text.toString().replace(',', '.').trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
+                val scoresMap = listOfNotNull(
+                    parseScore(kpssP94Et)?.let { "P94" to it },
+                    parseScore(kpssP93Et)?.let { "P93" to it },
+                    parseScore(kpssP3Et)?.let { "P3" to it }
+                ).toMap()
                 val updated = ExtendedCandidateProfile(
                     birthYear = birthEt.text.toString().trim().toIntOrNull()?.takeIf { it in 1950..2012 },
                     gender = selectedGender,
@@ -193,7 +206,8 @@ internal object CareerFeatureSheets {
                     educationLevel = selectedEdu,
                     kpssYear = kpssYearEt.text.toString().trim().toIntOrNull()?.takeIf { it in 2020..2030 } ?: current.kpssYear,
                     kpssType = selectedKpssType,
-                    kpssScore = kpssScoreEt.text.toString().replace(',', '.').trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 },
+                    kpssScore = scoresMap[selectedKpssType] ?: scoresMap.values.firstOrNull(),
+                    kpssScores = scoresMap,
                     certificatesText = certEt.text.toString().trim(),
                     departmentKeywords = current.departmentKeywords
                 )
