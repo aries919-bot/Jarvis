@@ -14,7 +14,7 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - Yerel test: android SDK yok; saf Kotlin dosyalari gradle icindeki kotlin derleyicisiyle sinanir.
 
 - Telefon (22:29): kadro karti calisti, 27 pozisyon; Cem ornek uygulama gibi kisa satir + dokununca sart istedi.
-- ADIM 3c a1b7999 gonderildi, derleme baslatildi.
+- ADIM 3c a1b7999 gonderildi, derleme 47409471972 YESIL (test, Lint, APK). Telefon denemesi bekliyor.
 - Eksik: il bazli dagilim tablosu elde yok (SBB sayfasi okunamadi); Cem'den istenecek.
 
 ## Siradaki
