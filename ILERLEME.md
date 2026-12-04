@@ -1,7 +1,7 @@
-# ILERLEME (en guncel durum; DEVIR_NOTU_4/5 ile oku)
+# ILERLEME (en guncel durum; DEVIR_NOTU_4/5/6 ile oku)
 
 ## KESINLIKLE YAPILACAK
-Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisisel bilgi yazma).
+Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisisel bilgi yazma). Ayrintili plan: DEVIR_NOTU_6.md (S1-S13). Cem 'basla' demeden kod yok.
 
 ## Durum (5 Aralik 2026)
 Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
@@ -15,25 +15,16 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 
 - Telefon (22:29): kadro karti calisti, 27 pozisyon; Cem ornek uygulama gibi kisa satir + dokununca sart istedi.
 - ADIM 3c a1b7999 gonderildi, derleme 47409471972 YESIL (test, Lint, APK). Telefonda dogrulandi (22:47): kisa satir, acilip sartlar, Teknisyen E-E 1 kisi, Guvenlik 36.
-- ONERILEN 3d (Cem 'basla' bekliyor): 'sayi yok' yerine 'toplam 16 icinde'; uzun sartlari kisaltip 'devamini goster'. Sonra ADIM 4 sabit alt 3 dugme.
-- Eksik: il bazli dagilim tablosu elde yok (SBB sayfasi okunamadi); Cem'den istenecek.
-
-- Cem 22:48 'basla'; 'PDF okuyucu duzgun calismiyor gibi' dedi.
-- ADIM 3d 93da1c8 + PDF duzeltmesi 03efbd5 (12.000 karakter gosterim siniri kaldirildi). Derleme 47412378550 YESIL; telefon denemesi bekliyor.
-- PDF acik: ML Kit yok, taranmis PDF okunamaz; ozet/uygunluk ilk 20.000 karakter.
-
-- 23:03 Cem: 'iki defa kontrol, kaldigi yerden tetikle'. 391f9cc: ozet alanlari tum belge (120k), AI iki bolum. Uygunluk motoru bilerek hala 20k. Derleme 47414811626 YESIL (test, Lint, APK). Telefon: 'iki bolumde kontrol etti' yazisi ve Basvuru sekli bakilacak.
-
+- ADIM 3d 93da1c8 + PDF duzeltmesi 03efbd5 (12.000 karakter gosterim siniri kaldirildi). Derleme 47412378550 YESIL.
+- 391f9cc: ozet alanlari tum belge (120k), AI iki bolum. Uygunluk motoru bilerek hala 20k. Derleme 47414811626 YESIL.
 - 23:07 telefon: PDF 9 sayfa, 31116 karakter okundu (dogrulandi).
-- PLAN resimli PDF: (R1) ML Kit cihaz ici yazi tanima; (R2) sayfa bazinda OCR, 30 sayfa, 25 MB; (R3) derle; (R4) deneme PDF'i ile telefon testi.
-
 - R1+R2 gonderildi (41595a8). Derleme 47416558274 HATALI (silinen fonksiyon); duzeltme 681f0c9.
-- 5 Aralik: derleme 47417768847 YESIL (build + indirme-linki). Fonksiyon karsilastirmasi temiz (eski reflection fonksiyonlari bilerek readPagesViaPdfBox ve recognizeBitmap ile degisti). R3 TAMAM; R4 telefon testi bekliyor.
-- Cem AI Studio veya Codex'e is atmayi dusunuyor (karar yok). Claude onerisi: AI Studio'ya yalniz tek dosyalik net isler; depoya ekleme, test, derleme Claude'da.
+- 5 Aralik: derleme 47417768847 YESIL. R3 TAMAM.
+- 5 Aralik 00:12 telefon: PDF Oku calisti (Adli Tip ilani, 6 sayfa, PDFBox, 15937 karakter). Taranmis PDF/OCR denenmedi (R4 acik).
+- 5 Aralik 00:41 Cem 13 sikayet gonderdi (acilis siyah ekran, Kariyer her giriste yukleniyor, ayrinti titremesi, gecmis gunler yok, sayfa uzun, yinelenen cipler, Iptal ilani 'Son 17 Aralik', CV duz metin, kaynak dogrulama, SBB beyaz ekran, Aries AI klavye). DEVIR_NOTU_6.md yazildi: tespit + S1-S13 plani. Kod yazilmadi; Cem'in talimati bekleniyor.
+- Cem AI Studio veya Codex'e is atmayi dusunuyor (karar yok). Plan: AI Studio'ya yalniz tek dosyalik isler (S8 gun seridi, S9 CV formu); depoya ekleme, test, derleme Claude'da.
 
 ## Siradaki
-1. Telefon denemesi (R4): yeni APK kur, resimli/taranmis PDF ile PDF Oku; sonucu yaz (kac sayfa, kac karakter).
-2. Uygunluk motoru ve belge ozeti hala ilk 20.000 karakter (normalizeTurkish siniri); kadro sonucuna baglanacak.
-3. ADIM 4 ayrinti ekrani sade + sabit alt 3 dugme; sonra basvuru rehberi.
-4. AI Studio icin gorev metni (en son, Cem 'basla' deyince).
-- Acik: "Tarih yok" grubu kontrol; gorev yeri tek il gorunuyor; il bazli kontenjan tablosu okunmuyor.
+1. Cem 'basla' deyince S1: SBB beyaz ekrani kaldir (SbbWebActivity sil, manifest, ExternalLinks), dis giris duzeni.
+2. S2 klavye, S3 cip tekrarlari, S4 Iptal gosterimi, S5 onbellek, S6 acilis, S7 ayrinti titremesi, S8 gun seridi, S9 CV formu, S10 kaynaklar, S11 OCR testi, S12 kadro bazinda uygunluk + sabit alt cubuk, S13 AI Studio metni.
+- Acik: "Tarih yok" grubu kontrol; gorev yeri tek il gorunuyor; il bazli kontenjan tablosu okunmuyor; uygunluk motoru 20.000 karakter.
