@@ -446,24 +446,34 @@ object CareerDashboardEngine {
         )
     }
 
-    fun dayGroupLabelForHit(
-        prefs: SharedPreferences?,
-        hit: Net.Hit,
-        nowMillis: Long = System.currentTimeMillis()
-    ): String {
+    /** Yayın günü; okunamazsa null. */
+    fun publishDayMillisForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? {
         val meta = CareerListingDetailStore.get(prefs, hit.url)
         val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
         val publishRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
             ?: CareerListingParser.publicationDate(notice)
-        val dayMs = parseTurkishDateDayMillis(publishRaw) ?: return "Diğer Aktif İlanlar"
+        return parseTurkishDateDayMillis(publishRaw)
+    }
+
+    /** Yeniden eskiye; tarihi okunamayanlar sonda. Aynı günün kendi sırası korunur. */
+    fun <T> orderNewestDayFirst(items: List<T>, dayMillis: (T) -> Long?): List<T> =
+        items.sortedByDescending { dayMillis(it) ?: Long.MIN_VALUE }
+
+    fun dayGroupLabelForDay(dayMs: Long?, nowMillis: Long): String {
+        if (dayMs == null) return "Tarih yok"
         val todayStart = startOfDayMillis(nowMillis)
-        val yesterdayStart = todayStart - TimeUnit.DAYS.toMillis(1)
         return when (dayMs) {
             todayStart -> "Bugün"
-            yesterdayStart -> "Dün"
-            else -> "Önceki Günler"
+            startOfDayMillis(todayStart - TimeUnit.HOURS.toMillis(12)) -> "Dün"
+            else -> SimpleDateFormat("d MMMM yyyy", trLocale).apply { timeZone = istanbulTz }.format(Date(dayMs))
         }
     }
+
+    fun dayGroupLabelForHit(
+        prefs: SharedPreferences?,
+        hit: Net.Hit,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String = dayGroupLabelForDay(publishDayMillisForHit(prefs, hit), nowMillis)
 
     fun matchesEducationFilter(
         prefs: SharedPreferences?,

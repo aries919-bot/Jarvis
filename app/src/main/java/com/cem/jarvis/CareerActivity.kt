@@ -159,6 +159,7 @@ class CareerActivity : Activity() {
         val displayInstitution: String,
         val displayQuota: String?,
         val dayGroupLabel: String,
+        val publishDayMillis: Long?,
         val recruitmentGroup: String,
         val duplicateSourceCount: Int,
         val isSaved: Boolean,
@@ -1624,6 +1625,7 @@ class CareerActivity : Activity() {
             displayInstitution = displayInstitution,
             displayQuota = displayQuota,
             dayGroupLabel = dayGroupLabel,
+            publishDayMillis = CareerDashboardEngine.publishDayMillisForHit(prefs, cleanHit),
             recruitmentGroup = recruitmentGroup,
             duplicateSourceCount = duplicateSourceCount,
             isSaved = isSaved,
@@ -1747,7 +1749,7 @@ class CareerActivity : Activity() {
                 nowMillis = nowMs
             )
         }
-        val preparedCards = CareerExpandedEligibility.orderLowMatchLast(rawPreparedCards) { item ->
+        val rankedCards = CareerExpandedEligibility.orderLowMatchLast(rawPreparedCards) { item ->
             (item.documentResult ?: CareerExpandedEligibility.evaluate(
                 title = item.hit.title,
                 snippet = item.hit.snippet,
@@ -1756,6 +1758,8 @@ class CareerActivity : Activity() {
                 profile = extProfile
             )).rankScore
         }
+        // Gün başlıkları bölünmesin: önce yayın günü, gün içinde yukarıdaki sıra.
+        val preparedCards = CareerDashboardEngine.orderNewestDayFirst(rankedCards) { it.publishDayMillis }
         val dayGroupCounts = HashMap<String, Int>()
         preparedCards.forEach { card ->
             dayGroupCounts[card.dayGroupLabel] = (dayGroupCounts[card.dayGroupLabel] ?: 0) + 1
