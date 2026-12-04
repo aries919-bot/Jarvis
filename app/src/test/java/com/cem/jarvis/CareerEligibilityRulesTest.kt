@@ -152,4 +152,38 @@ class CareerEligibilityRulesTest {
         assertEquals("", result.percentText)
         assertEquals(0, result.rankScore)
     }
+
+    private fun documentResult(text: String) = CareerExpandedEligibility.evaluate(
+        title = "Sözleşmeli Eğitim Personeli Alımı",
+        snippet = "",
+        url = "https://example.invalid/ilan",
+        fullBodyText = text,
+        profile = ExtendedCandidateProfile(birthYear = 2002, educationLevel = ExtendedEduLevel.HIGH_SCHOOL),
+        nowYear = 2026
+    )
+
+    @Test
+    fun academicTitleOrServingStaffRequirementBlocks() {
+        val phrases = listOf(
+            "Öğretim üyesi kadrolarında görev yapıyor olmak kaydıyla başvurulur.",
+            "Doktora veya üzeri akademik ünvana sahip olmak,",
+            "Uzman öğretmen veya başöğretmen\nünvanına sahip olmak"
+        )
+        for (p in phrases) assertEquals(p, ExpandedVerdict.NOT_ELIGIBLE, documentResult(p).verdict)
+    }
+
+    @Test
+    fun unreadEducationIsNotReportedAsEligible() {
+        val result = documentResult("Başvurular elektronik ortamda alınacaktır. Doktora yapmış olanlara ek puan verilir.")
+        assertEquals(ExpandedVerdict.UNREADABLE, result.verdict)
+        assertEquals("", result.percentText)
+    }
+
+    @Test
+    fun repeatedWatermarkIsRemoved() {
+        val mark = "67908030689189798529"
+        val cleaned = CareerPdfOcrEngine.stripWatermark("Başlık\n$mark - $mark -\n$mark\n2. ÖZEL ŞARTLAR 05321234567")
+        assertFalse(cleaned.contains(mark))
+        assertTrue(cleaned.contains("ÖZEL ŞARTLAR 05321234567"))
+    }
 }

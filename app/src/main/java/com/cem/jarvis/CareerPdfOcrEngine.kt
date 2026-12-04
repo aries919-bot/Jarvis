@@ -271,7 +271,7 @@ object CareerPdfOcrEngine {
                 }
                 val text = stripperClass.getMethod("getText", docClass)
                     .invoke(stripper, document) as? String
-                text?.trim()?.take(MAX_TEXT_CHARS)
+                text?.let(::stripWatermark)?.trim()?.take(MAX_TEXT_CHARS)
             } finally {
                 runCatching { docClass.getMethod("close").invoke(document) }
             }
@@ -316,6 +316,11 @@ object CareerPdfOcrEngine {
      * Extracts plain literal strings inside uncompressed PDF BT...ET blocks (`(...) Tj`, `[...] TJ`).
      * Works as a zero-dependency deterministic fallback for simple/uncompressed PDFs and unit tests.
      */
+    /** Her sayfada yinelenen uzun filigran numaraları metin sınırını doldurup şartları dışarıda bırakıyordu. */
+    private val watermarkRegex = Regex("""(?<!\d)(\d{15,})(?:\s*-\s*\1(?!\d))+""")
+
+    internal fun stripWatermark(text: String): String = watermarkRegex.replace(text, " ")
+
     internal fun extractUncompressedPdfText(pdfBytes: ByteArray): String {
         val raw = String(pdfBytes, Charsets.ISO_8859_1)
         val out = StringBuilder()

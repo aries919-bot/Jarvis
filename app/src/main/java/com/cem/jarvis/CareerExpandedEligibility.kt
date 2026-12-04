@@ -86,8 +86,8 @@ data class ExpandedEligibilityResult(
 ) {
     private val blocked get() = verdict == ExpandedVerdict.NOT_ELIGIBLE
     /** Engel şart varken yüzde gösterilmez; yüksek yüzde uygunluk izlenimi veriyordu. */
-    val percentText: String get() = if (blocked) "" else "%$scorePercent"
-    val labelWithPercent: String get() = if (blocked) verdict.label else "${verdict.label} (%$scorePercent)"
+    val percentText: String get() = if (blocked || verdict == ExpandedVerdict.UNREADABLE) "" else "%$scorePercent"
+    val labelWithPercent: String get() = if (percentText.isEmpty()) verdict.label else "${verdict.label} (%$scorePercent)"
     /** Liste sıralaması: engelli ilanlar düşük eşleşmelerle birlikte sona gider. */
     val rankScore: Int get() = if (blocked) 0 else scorePercent
 }
@@ -121,6 +121,18 @@ object CareerExpandedEligibility {
     private val unitAfterRegex = Regex("""^\s*(?:yili|yilinda|tl\b|lira|adet|kisi|m2\b|metre)""")
     private val phoneBeforeRegex = Regex("""(?<!\d)\d{3} $""")
     private val scoreMinRegex = Regex("""(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,3})?\s*puan""")
+
+    /** Profilde karşılığı olmayan unvan ve "kurumda görevli olma" şartları. Tercih/puan cümleleri eşleşmez. */
+    private val academicRequirementRegex = Regex(
+        """kadrolarinda gorev yapiyor olmak kaydiyla|""" +
+            """doktora (?:veya|ya da) (?:uzeri|daha ust) akademik unvana sahip olmak|""" +
+            """doktor ogretim uyesi unvanina sahip|""" +
+            """uzman ogretmen (?:veya|ya da) basogretmen unvanina sahip|""" +
+            """ogretim uyesi (?:alacak|alimi)"""
+    )
+
+    internal fun requiresAcademicOrServingStaff(normalized: String): Boolean =
+        academicRequirementRegex.containsMatchIn(normalized)
 
     fun loadProfile(prefs: SharedPreferences): ExtendedCandidateProfile {
         val raw = prefs.getString(PREF_EXT_PROFILE, null)
@@ -217,7 +229,8 @@ object CareerExpandedEligibility {
         profile: ExtendedCandidateProfile,
         nowYear: Int = Calendar.getInstance().get(Calendar.YEAR)
     ): ExpandedEligibilityResult {
-        val combinedRaw = listOf(title, snippet, fullBodyText).filter { it.isNotBlank() }.joinToString(" ").take(MAX_SCAN_CHARS)
+        val combinedRaw = listOf(title, snippet, fullBodyText).filter { it.isNotBlank() }.joinToString(" ")
+            .let(CareerPdfOcrEngine::stripWatermark).take(MAX_SCAN_CHARS)
         val norm = CareerCategoryMapper.normalizeTurkish(combinedRaw)
         val baseProfile = EligibilityProfile(
             educationLevel = profile.educationLevel.prefCode,
@@ -251,7 +264,9 @@ object CareerExpandedEligibility {
         // 1. Eğitim & Örgün Öğretim
         val baseEdu = baseReport.criteria.firstOrNull { it.label.contains("Öğrenim") || it.label.contains("Mezuniyet") }
         val requiresFormal = norm.contains("orgun ogretim")
+        val requiresTitle = requiresAcademicOrServingStaff(norm)
         val eduState = when {
+            requiresTitle -> { hasHardBlock = true; CriterionState.NOT_MET }
             requiresFormal && !profile.formalEducation -> { hasHardBlock = true; CriterionState.NOT_MET }
             baseEdu != null -> {
                 if (baseEdu.state == CriterionState.NOT_MET) hasHardBlock = true
@@ -263,6 +278,7 @@ object CareerExpandedEligibility {
         val secondaryInDocument = eduState == CriterionState.UNKNOWN && secondaryLevelRegex.containsMatchIn(norm)
         val matchedBranch = if (secondaryInDocument) matchingBranch(combinedRaw, profile.cvText) else null
         val eduDetail = when {
+            requiresTitle -> "İlan akademik unvan, doktora veya kurumda görevli olma şartı arıyor; profilinizde bu yok."
             requiresFormal && !profile.formalEducation -> "İlanda örgün öğretim şartı geçiyor; profiliniz örgün olarak işaretli değil."
             matchedBranch != null -> "Dalınız ($matchedBranch) belgedeki listede geçiyor; hangi kadroya ait olduğunu tablodan teyit edin."
             secondaryInDocument -> "Belgede ortaöğretim (lise) düzeyi geçiyor; bölüm/dal şartını belgedeki tabloyla karşılaştırın."
@@ -455,6 +471,8 @@ object CareerExpandedEligibility {
 
         val verdict = when {
             hasHardBlock -> ExpandedVerdict.NOT_ELIGIBLE
+            // Öğrenim şartı okunamadıysa "engel görünmüyor" denmez.
+            shownEduState == CriterionState.UNKNOWN -> ExpandedVerdict.UNREADABLE
             scorePercent < 70 -> ExpandedVerdict.LOW_MATCH
             hasMissingDocOrInfo && (needsCert || needsDriving) && certsNorm.isBlank() -> ExpandedVerdict.MISSING_DOC_CHECK
             hasMissingDocOrInfo || checks.any { it.state == CriterionState.PARTIAL || it.state == CriterionState.UNKNOWN } -> ExpandedVerdict.PARTIAL
@@ -467,7 +485,7 @@ object CareerExpandedEligibility {
             ExpandedVerdict.MISSING_DOC_CHECK -> "Belge Eksik / Kontrol Et · İstenen sertifika/belgeyi profile ekleyin veya ilanı kontrol edin (%$scorePercent)."
             ExpandedVerdict.NOT_ELIGIBLE -> "Engel Şart Var · ${checks.filter { it.state == CriterionState.NOT_MET }.joinToString(", ") { it.area }} karşılanmıyor görünüyor; resmî ilandan teyit edin."
             ExpandedVerdict.LOW_MATCH -> "Düşük Eşleşme (<%70) · Eşleşme %$scorePercent, listenin sonunda gösterilir."
-            ExpandedVerdict.UNREADABLE -> "Şart okunamadı · Resmî ilanı inceleyin."
+            ExpandedVerdict.UNREADABLE -> "Doğrulanamadı · Öğrenim şartı okunamadı; başvurup başvuramayacağını resmî ilandan kontrol et."
         }
 
         return ExpandedEligibilityResult(

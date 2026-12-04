@@ -4410,7 +4410,8 @@ class CareerActivity : Activity() {
         if (prepared.duplicateSourceCount > 1) {
             card.addView(label("${prepared.duplicateSourceCount} kaynakta görüldü · eşleşme %$matchScore", 10f, true, accentTextColor))
         } else if (documentResult != null) {
-            val basis = if (documentResult.percentText.isBlank()) "Resmî belgeye göre engel şart var"
+            val basis = if (documentResult.verdict == ExpandedVerdict.NOT_ELIGIBLE) "Resmî belgeye göre engel şart var"
+                else if (documentResult.percentText.isBlank()) "Belgeden şartlar doğrulanamadı"
                 else "Resmî belgeye göre eşleşme: ${documentResult.percentText}"
             card.addView(label(basis, 10f, false, muted))
         } else {

@@ -26,6 +26,9 @@ object CareerDocumentFacts {
     }
 
     private fun education(norm: String, raw: String): String? {
+        if (CareerExpandedEligibility.requiresAcademicOrServingStaff(norm)) {
+            return "Akademik unvan / doktora veya kurumda görevli olma şartı var"
+        }
         val levels = buildList {
             if (bachelorRegex.containsMatchIn(norm)) add("Lisans")
             if (associateRegex.containsMatchIn(norm)) add("Ön Lisans")
@@ -49,6 +52,7 @@ object CareerDocumentFacts {
     }
 
     private fun applicationMethod(norm: String): String? = when {
+        norm.contains("mebakbis.meb.gov.tr") -> "MEBAKBİS (mebakbis.meb.gov.tr/basvuru) · e-Devlet girişi"
         norm.contains("kariyer kapisi") || norm.contains("isealimkariyerkapisi") -> "e-Devlet / Kariyer Kapısı"
         iskurApplicationRegex.containsMatchIn(norm) ->
             if (norm.contains("online") || norm.contains("internet sitesi uzerinden")) "İŞKUR (online veya il müdürlüğü)" else "İŞKUR"
