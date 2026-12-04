@@ -16,7 +16,9 @@ data class CareerPosition(
     /** Yalnız bu kadroya ait olduğu kesin kontenjan. */
     val quota: Int?,
     /** Aynı birimde unvan toplamı (ör. tüm "destek personeli" dalları). */
-    val groupQuota: Int?
+    val groupQuota: Int?,
+    /** Sağlık raporu/beyanı cümleleri; ek şartlardan ayrı gösterilir. */
+    val healthNotes: List<String> = emptyList()
 )
 
 /** "X Pozisyonu İçin:" biçimli ilanlardaki kadroları kodla ayırır. Okunamayan alan boş kalır, tahmin edilmez. */
@@ -42,7 +44,7 @@ object CareerPositionParser {
         val norm = CareerCategoryMapper.normalizeTurkish(flat)
         val counts = mapOf("Merkez" to counts(norm, centralCountsRegex), "Taşra" to counts(norm, fieldCountsRegex))
 
-        return headings.mapIndexed { index, heading ->
+        val positions = headings.mapIndexed { index, heading ->
             val start = heading.range.last + 1
             val end = listOfNotNull(
                 headings.getOrNull(index + 1)?.range?.first,
@@ -57,6 +59,11 @@ object CareerPositionParser {
             }
             position(heading.groupValues[1], unit, flat.substring(start, end).trim(), counts[unit].orEmpty())
         }.distinctBy { it.unit to it.name }
+        // Her kadroda en az bir kişi vardır: okunan dal sayısı unvan toplamına eşitse her dala bir kişi düşer.
+        val branches = positions.groupingBy { it.unit to it.name.substringBefore(" (") }.eachCount()
+        return positions.map { p ->
+            if (p.quota == null && p.groupQuota == branches[p.unit to p.name.substringBefore(" (")]) p.copy(quota = 1) else p
+        }
     }
 
     private fun position(name: String, unit: String, body: String, counts: Map<String, Int>): CareerPosition {
@@ -73,10 +80,12 @@ object CareerPositionParser {
             else -> CareerPositionLevel.UNKNOWN
         }
         val kpss = kpssRegex.find(CareerCategoryMapper.normalizeTurkish(body))
-        val extra = clauses.filter { (letter, clause) ->
-            val n = CareerCategoryMapper.normalizeTurkish(clause)
-            letter != "a" && !n.contains("kpss") && !n.contains("saglik kurulu raporu") && !n.contains("saglik beyan formu")
-        }.map { it.second }
+        val (health, extra) = clauses.filter { (letter, clause) ->
+            letter != "a" && !CareerCategoryMapper.normalizeTurkish(clause).contains("kpss")
+        }.map { it.second }.partition {
+            val n = CareerCategoryMapper.normalizeTurkish(it)
+            n.contains("saglik kurulu raporu") || n.contains("saglik beyan formu")
+        }
         val title = CareerCategoryMapper.normalizeTurkish(name.substringBefore(" ("))
         val total = counts[title]
         return CareerPosition(
@@ -89,7 +98,8 @@ object CareerPositionParser {
             kpssMin = kpss?.groupValues?.get(2)?.toIntOrNull(),
             extraConditions = extra,
             quota = total.takeIf { !name.contains('(') },
-            groupQuota = total
+            groupQuota = total,
+            healthNotes = health
         )
     }
 

@@ -122,4 +122,23 @@ class CareerPositionParserTest {
         assertEquals("KPSS P94 en az 50", CareerPositionParser.kpssLabel(find("Destek Personeli (Şoför)", "Merkez")))
         assertEquals("KPSS okunamadı", CareerPositionParser.kpssLabel(find("Mühendis (Orman)", "Taşra")))
     }
+
+    @Test
+    fun quotaIsOneEachWhenPositionCountEqualsGroupTotal() {
+        val text = "merkez teşkilatında 2 teknisyen, 16 destek personeli ile taşra teşkilatında 5 avukat olmak üzere " +
+            "GENEL MÜDÜRLÜK MERKEZ TEŞKİLATINDA İSTİHDAM EDİLECEK POZİSYONLAR: " +
+            "Teknisyen (Tesisat) Pozisyonu İçin: a) Lise mezunu olmak. " +
+            "Teknisyen (Elektrik) Pozisyonu İçin: a) Lise mezunu olmak. " +
+            "Destek Personeli (Aşçı) Pozisyonu İçin: a) Lise mezunu olmak."
+        val parsed = CareerPositionParser.parse(text).associateBy { it.name }
+        assertEquals(1, parsed.getValue("Teknisyen (Elektrik)").quota)
+        assertNull(parsed.getValue("Destek Personeli (Aşçı)").quota)
+    }
+
+    @Test
+    fun healthPaperworkIsKeptSeparately() {
+        val driver = find("Destek Personeli (Şoför)", "Merkez")
+        assertEquals(1, driver.healthNotes.size)
+        assertTrue(driver.healthNotes[0].contains("sağlık kurulu raporu"))
+    }
 }

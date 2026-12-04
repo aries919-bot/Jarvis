@@ -7382,23 +7382,61 @@ class CareerActivity : Activity() {
         card.addView(label("Kadrolar · ${positions.size} pozisyon okundu", 15f, true, primaryText))
         card.addView(label("Belgeden otomatik ayrıldı; başvurmadan önce resmî ilandan teyit et.", 10f, false, muted))
 
+        val maxQuota = positions.mapNotNull { it.quota }.maxOrNull() ?: 1
+
+        // Kapalı satır: ad, kişi sayısı, birim. Dokununca şartlar açılır.
         fun item(parent: LinearLayout, p: CareerPosition) {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = rounded(surfaceRaised, borderColor)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = ripple(rounded(surfaceRaised, borderColor))
+                isClickable = true
+                isFocusable = true
             }
-            box.addView(label(p.name, 12f, true, primaryText))
-            box.addView(label(listOf(p.unit, CareerPositionParser.kpssLabel(p)).filter { it.isNotBlank() }.joinToString(" · "), 11f, false, accentTextColor))
-            box.addView(label(CareerPositionParser.quotaLabel(p), 11f, false, muted))
-            if (!p.anyField && p.education.isNotBlank()) {
-                box.addView(label("Mezuniyet: ${p.education}", 10f, false, muted).apply {
-                    maxLines = 3
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                })
+            val top = Ui.row(this)
+            top.addView(label(p.name, 13f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+            top.addView(label(p.quota?.let { "$it kişi" } ?: "sayı yok", 13f, true, if (p.quota != null) accentTextColor else muted))
+            box.addView(top)
+            val sub = label("", 11f, false, muted)
+            fun subText(open: Boolean) = listOf(p.unit, CareerPositionParser.kpssLabel(p), if (open) "kapat ▲" else "şartlar ▼")
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            sub.text = subText(false)
+            box.addView(sub)
+            p.quota?.let { quota ->
+                val ratio = (quota.toFloat() / maxQuota).coerceIn(0.04f, 1f)
+                val track = LinearLayout(this).apply {
+                    background = rounded(androidx.core.graphics.ColorUtils.setAlphaComponent(borderColor, 140), Color.TRANSPARENT)
+                }
+                track.addView(
+                    android.view.View(this).apply { background = rounded(accentColor, Color.TRANSPARENT) },
+                    LinearLayout.LayoutParams(0, dp(6), ratio)
+                )
+                track.addView(android.view.View(this), LinearLayout.LayoutParams(0, dp(6), 1f - ratio))
+                box.addView(track, params(-1, dp(6), 0, 4, 0, 0))
             }
-            // Ek şartlar kısaltılmaz: ehliyet, tecrübe gibi engeller sonda yazabilir.
-            p.extraConditions.forEach { box.addView(label("• $it", 10f, false, primaryText)) }
+            val detail = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+            }
+            fun section(title: String, lines: List<String>) {
+                if (lines.isEmpty()) return
+                detail.addView(label(title, 12f, true, accentTextColor))
+                lines.forEach { detail.addView(label("• $it", 11f, false, primaryText)) }
+            }
+            box.addView(detail)
+            box.setOnClickListener {
+                ThemeManager.performHaptic(it)
+                if (detail.childCount == 0) {
+                    section("Kontenjan", listOf(CareerPositionParser.quotaLabel(p)))
+                    section("Mezuniyet", listOfNotNull(p.education.takeIf { text -> text.isNotBlank() }))
+                    section("Sınav", listOf(CareerPositionParser.kpssLabel(p)))
+                    section("Ek şartlar", p.extraConditions)
+                    section("Sağlık belgesi", p.healthNotes)
+                }
+                val open = detail.visibility == android.view.View.GONE
+                detail.visibility = if (open) android.view.View.VISIBLE else android.view.View.GONE
+                sub.text = subText(open)
+            }
             parent.addView(box, params(-1, -2, 0, 4, 0, 2))
         }
 
