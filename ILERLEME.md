@@ -13,6 +13,10 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - Derleme Claude oturumundan: gh workflow run "Android APK" --repo aries919-bot/Jarvis --ref is/nitelik-yas-iptal
 - Yerel test: android SDK yok; saf Kotlin dosyalari gradle icindeki kotlin derleyicisiyle sinanir.
 
+- Telefon (22:29): kadro karti calisti, 27 pozisyon; Cem ornek uygulama gibi kisa satir + dokununca sart istedi.
+- ADIM 3c a1b7999 gonderildi, derleme baslatildi.
+- Eksik: il bazli dagilim tablosu elde yok (SBB sayfasi okunamadi); Cem'den istenecek.
+
 ## Siradaki
 1. Telefon denemesi: PDF/OCR Oku yeniden, kadro karti.
 2. Uygunluk motoru ve belge ozeti hala ilk 20.000 karakter (normalizeTurkish siniri); kadro sonucuna baglanacak.
