@@ -7395,7 +7395,7 @@ class CareerActivity : Activity() {
             }
             val top = Ui.row(this)
             top.addView(label(p.name, 13f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-            top.addView(label(p.quota?.let { "$it kişi" } ?: "sayı yok", 13f, true, if (p.quota != null) accentTextColor else muted))
+            top.addView(label(CareerPositionParser.countBadge(p), 12f, true, if (p.quota != null) accentTextColor else muted))
             box.addView(top)
             val sub = label("", 11f, false, muted)
             fun subText(open: Boolean) = listOf(p.unit, CareerPositionParser.kpssLabel(p), if (open) "kapat ▲" else "şartlar ▼")
@@ -7421,7 +7421,21 @@ class CareerActivity : Activity() {
             fun section(title: String, lines: List<String>) {
                 if (lines.isEmpty()) return
                 detail.addView(label(title, 12f, true, accentTextColor))
-                lines.forEach { detail.addView(label("• $it", 11f, false, primaryText)) }
+                lines.forEach { full ->
+                    val short = CareerPositionParser.shortClause(full)
+                    val line = label("• $short", 11f, false, primaryText)
+                    detail.addView(line)
+                    if (short != full) {
+                        var expanded = false
+                        lateinit var more: Button
+                        more = button("Devamını göster") {
+                            expanded = !expanded
+                            line.text = "• " + if (expanded) full else short
+                            more.text = if (expanded) "Daralt" else "Devamını göster"
+                        }
+                        detail.addView(more, params(-2, -2, 0, 2, 0, 4))
+                    }
+                }
             }
             box.addView(detail)
             box.setOnClickListener {

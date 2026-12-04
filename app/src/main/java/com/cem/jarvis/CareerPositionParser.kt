@@ -109,6 +109,18 @@ object CareerPositionParser {
         else -> "Sayısı okunamadı"
     }
 
+    fun countBadge(position: CareerPosition): String = when {
+        position.quota != null -> "${position.quota} kişi"
+        position.groupQuota != null -> "toplam ${position.groupQuota} içinde"
+        else -> "sayı okunamadı"
+    }
+
+    /** Yalnız tamamlanmış cümleden sonraki uzun parantez açıklaması katlanır; şart cümlesi hiç kesilmez. */
+    fun shortClause(clause: String): String {
+        val cut = clause.indexOf(". (")
+        return if (clause.length > 220 && cut in 30..320) clause.substring(0, cut + 1) else clause
+    }
+
     fun kpssLabel(position: CareerPosition): String =
         if (position.kpssType != null && position.kpssMin != null) "KPSS ${position.kpssType} en az ${position.kpssMin}"
         else "KPSS okunamadı"

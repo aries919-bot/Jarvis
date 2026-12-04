@@ -141,4 +141,18 @@ class CareerPositionParserTest {
         assertEquals(1, driver.healthNotes.size)
         assertTrue(driver.healthNotes[0].contains("sağlık kurulu raporu"))
     }
+
+    @Test
+    fun badgeShowsGroupTotalWhenBranchCountIsUnknown() {
+        assertEquals("12 kişi", CareerPositionParser.countBadge(find("Biolog", "Taşra")))
+        assertEquals("toplam 150 içinde", CareerPositionParser.countBadge(find("Destek Personeli (Şoför)", "Taşra")))
+    }
+
+    @Test
+    fun onlyTrailingExplanationIsFoldedNeverTheRequirement() {
+        val main = "İlan tarihinden önce şoförlük işlerinde en az 1 (bir) yıl çalışmış olmak."
+        assertEquals(main, CareerPositionParser.shortClause("$main (" + "açıklama ".repeat(30) + ")"))
+        val licence = "Dağılım tablosunda yer alan " + "uzun il adı ".repeat(30) + "için D sınıfı belge sahibi olmak."
+        assertEquals(licence, CareerPositionParser.shortClause(licence))
+    }
 }
