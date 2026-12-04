@@ -5,6 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.ByteArrayOutputStream
@@ -193,7 +197,7 @@ object CareerPdfOcrEngine {
                             bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                             Canvas(bitmap).drawColor(Color.WHITE)
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            val recognized = recognizeBitmapViaMlKitReflection(bitmap)
+                            val recognized = recognizeBitmap(bitmap)
                             if (!recognized.isNullOrBlank()) {
                                 usedMlKitOcr = true
                                 if (sb.isNotEmpty()) sb.append("\n\n")
@@ -280,38 +284,15 @@ object CareerPdfOcrEngine {
         }.getOrNull()
     }
 
-    private fun recognizeBitmapViaMlKitReflection(bitmap: Bitmap): String? {
-        var client: Any? = null
-        return runCatching {
-            val textRecClass = Class.forName("com.google.mlkit.vision.text.TextRecognition")
-            val optClass = Class.forName("com.google.mlkit.vision.text.latin.TextRecognizerOptions")
-            val defaultOpts = optClass.getField("DEFAULT_OPTIONS").get(null)
-            val optionsIface = Class.forName("com.google.mlkit.vision.text.TextRecognizerOptionsInterface")
-            client = textRecClass.getMethod("getClient", optionsIface).invoke(null, defaultOpts)
-
-            val inputImageClass = Class.forName("com.google.mlkit.vision.common.InputImage")
-            val inputImage = inputImageClass.getMethod("fromBitmap", Bitmap::class.java, Int::class.javaPrimitiveType)
-                .invoke(null, bitmap, 0)
-
-            val clientClass = Class.forName("com.google.mlkit.vision.text.TextRecognizer")
-            val task = clientClass.getMethod("process", inputImageClass).invoke(client, inputImage)
-
-            val tasksClass = Class.forName("com.google.android.gms.tasks.Tasks")
-            val taskClass = Class.forName("com.google.android.gms.tasks.Task")
-            val awaitMethod = tasksClass.getMethod(
-                "await",
-                taskClass,
-                Long::class.javaPrimitiveType,
-                TimeUnit::class.java
-            )
-            val visionText = awaitMethod.invoke(null, task, 15L, TimeUnit.SECONDS) ?: return@runCatching null
-            val textResult = visionText.javaClass.getMethod("getText").invoke(visionText) as? String
-            textResult?.trim()
-        }.also {
-            if (client != null) {
-                runCatching { client!!.javaClass.getMethod("close").invoke(client) }
-            }
-        }.getOrNull()
+    private fun recognizeBitmap(bitmap: Bitmap): String? {
+        val client = runCatching { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }.getOrNull() ?: return null
+        return try {
+            Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)), 20L, TimeUnit.SECONDS).text.trim()
+        } catch (_: Exception) {
+            null
+        } finally {
+            client.close()
+        }
     }
 
     /**
