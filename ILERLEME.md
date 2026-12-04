@@ -27,7 +27,7 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - 23:07 telefon: PDF 9 sayfa, 31116 karakter okundu (dogrulandi).
 - PLAN resimli PDF: (R1) ML Kit cihaz ici yazi tanima; (R2) sayfa bazinda OCR, 30 sayfa, 25 MB; (R3) derle; (R4) deneme PDF'i ile telefon testi.
 
-- R1+R2 gonderildi (41595a8). Derleme 47416558274 bekliyor.
+- R1+R2 gonderildi (41595a8). Derleme 47416558274 HATALI (silinen fonksiyon); duzeltme 681f0c9, derleme 47417768847.
 
 ## Siradaki
 1. Telefon denemesi: PDF/OCR Oku yeniden, kadro karti.
