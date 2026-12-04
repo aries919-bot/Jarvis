@@ -121,23 +121,37 @@ object CareerExpandedEligibility {
     private val lawListAfterRegex = Regex("""^(?:\s*(?:,|ve|ile)\s*\d{3,4})+\s*sayili""")
     private val unitAfterRegex = Regex("""^\s*(?:yili|yilinda|tl\b|lira|adet|kisi|m2\b|metre)""")
     private val phoneBeforeRegex = Regex("""(?<!\d)\d{3} $""")
-    private val scoreMinRegex = Regex("""(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,3})?\s*puan""")
+    private val scoreMinRegex = Regex(
+        """(?:en\s*az|taban|asgari)\s*(\d{2})(?:[.,]\d{1,5})?\s*(?:\([^)]{0,30}\)\s*)?(?:ve\s+(?:uzeri|ustu)\s+)?puan|""" +
+            """(?<![\d.,])(\d{2})(?:[.,]\d{1,5})?\s*(?:\([^)]{0,30}\)\s*)?""" +
+            """(?:puan\s+(?:ve|veya)\s+(?:uzeri|ustu)|(?:ve|veya)\s+(?:uzeri|ustu)\s+(?:\w+\s+)?puan)"""
+    )
+    private val clauseBreakRegex = Regex("""\.\s|(?:en\s*az|taban|asgari)\s*\d{2}""")
+    private val otherExamBeforeRegex = Regex("""(?:\byds\b|yabanci dil|\bales\b|sozlu sinavda|yazili sinavda|uygulama sinavinda)[^.]{0,30}$""")
     private val kpssTypeTokenRegex = Regex("""\bp\s*(94|93|3)\b""")
 
     private val postponedMilitaryRegex = Regex("""askerlik[^.]{0,200}\bertelenmis""")
 
     /** Taban puan türe göre okunur. (puan, belirsiz mi). Türe bağlanamazsa (null, true): engel verilmez. */
     internal fun requiredKpssScore(norm: String, type: String): Pair<Double?, Boolean> {
+        var previousEnd = 0
         val scored = scoreMinRegex.findAll(norm).mapNotNull { m ->
-            val v = m.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
-            val before = norm.substring(maxOf(0, m.range.first - 120), m.range.first)
-            val tag = kpssTypeTokenRegex.findAll(before).lastOrNull()?.let { "P" + it.groupValues[1] }
-            tag to v
+            val from = maxOf(previousEnd, m.range.first - 120, 0)
+            val before = norm.substring(from, m.range.first)
+            previousEnd = m.range.last + 1
+            val v = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toDoubleOrNull() ?: return@mapNotNull null
+            if (otherExamBeforeRegex.containsMatchIn(before)) return@mapNotNull null
+            // Tur etiketi onceki cumleden veya onceki taban ifadesinden tasinmaz.
+            val clause = before.split(clauseBreakRegex).last()
+            val tags = kpssTypeTokenRegex.findAll(clause).map { "P" + it.groupValues[1] }.toSet()
+            // "70 ve uzeri puan" kalibi yalniz KPSS baglaminda sayilir.
+            if (m.groupValues[1].isEmpty() && tags.isEmpty() && !before.contains("kpss")) return@mapNotNull null
+            tags to v
         }.toList()
         if (scored.isEmpty()) return null to false
-        scored.firstOrNull { it.first == type }?.let { return it.second to false }
-        val otherTyped = scored.any { it.first != null && it.first != type }
-        val untyped = scored.filter { it.first == null }.map { it.second }.distinct()
+        scored.firstOrNull { type in it.first }?.let { return it.second to false }
+        val otherTyped = scored.any { it.first.isNotEmpty() }
+        val untyped = scored.filter { it.first.isEmpty() }.map { it.second }.distinct()
         return when {
             !otherTyped && untyped.size == 1 -> untyped[0] to false
             else -> null to true

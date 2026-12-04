@@ -4544,11 +4544,12 @@ class CareerActivity : Activity() {
             ?: missingDetailFallback
 
         val summaryDocText = documentText ?: meta?.fullCleanText.orEmpty()
-        val kpssText = CareerDocumentFacts.kpssSummary(
+        val aiFindings = careerAiFindings[hit.url] ?: CareerAiFindings()
+        val kpssText = CareerAiDocumentCheck.mergeKpss(
             meta?.kpssRequirement?.takeIf { it.isNotBlank() }
                 ?: facts.kpssScoreType?.takeIf { it.isNotBlank() }
                 ?: missingDetailFallback,
-            summaryDocText
+            summaryDocText, aiFindings
         )
 
         val workLocText = meta?.workLocation?.takeIf { it.isNotBlank() }
@@ -4711,7 +4712,7 @@ class CareerActivity : Activity() {
                 }, LinearLayout.LayoutParams(0, -2, 0.42f))
                 kvRow.addView(label(value, 12f, true, tone).apply {
                     gravity = Gravity.END
-                    maxLines = 3
+                    maxLines = if (value.contains('\n')) 8 else 3
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     setPadding(0, 0, 0, 0)
                 }, LinearLayout.LayoutParams(0, -2, 0.58f))
@@ -4720,16 +4721,28 @@ class CareerActivity : Activity() {
 
             addSummaryRow("Başvuru durumu", statusSummaryText, statusSummaryColor, isFirst = true)
             addSummaryRow("Kurum", institutionText)
-            addSummaryRow("Toplam kontenjan", quotaText, accentTextColor)
-            addSummaryRow("Alım türü", recruitTypeText)
-            addSummaryRow("Mezuniyet şartı", educationText)
-            addSummaryRow("Başvuru başlangıç", startText)
-            addSummaryRow("Son başvuru", deadlineText, if (deadlineText != missingDetailFallback && deadlineText != "Belirtilmemiş") statusSummaryColor else muted)
-            addSummaryRow("Başvuru şekli", appMethodText)
+            addSummaryRow("Toplam kontenjan", CareerAiDocumentCheck.fill(quotaText, CareerAiDocumentCheck.FIELD_QUOTA, aiFindings), accentTextColor)
+            addSummaryRow("Alım türü", CareerAiDocumentCheck.fill(recruitTypeText, CareerAiDocumentCheck.FIELD_TYPE, aiFindings))
+            addSummaryRow("Mezuniyet şartı", CareerAiDocumentCheck.fill(educationText, CareerAiDocumentCheck.FIELD_EDUCATION, aiFindings))
+            addSummaryRow("Başvuru başlangıç", CareerAiDocumentCheck.fill(startText, CareerAiDocumentCheck.FIELD_START, aiFindings))
+            addSummaryRow("Son başvuru", CareerAiDocumentCheck.fill(deadlineText, CareerAiDocumentCheck.FIELD_DEADLINE, aiFindings), if (deadlineText != missingDetailFallback && deadlineText != "Belirtilmemiş") statusSummaryColor else muted)
+            addSummaryRow("Başvuru şekli", CareerAiDocumentCheck.fill(appMethodText, CareerAiDocumentCheck.FIELD_METHOD, aiFindings))
             addSummaryRow("KPSS", kpssText)
-            addSummaryRow("Görev yeri", workLocText)
+            addSummaryRow("Görev yeri", CareerAiDocumentCheck.fill(workLocText, CareerAiDocumentCheck.FIELD_PLACE, aiFindings))
             addSummaryRow("Başvuru linki", appLink, accentBlue, linkTarget = appLink)
             addSummaryRow("Yayın", publishDisplay, muted)
+            val aiDocument = documentText
+            if (!aiDocument.isNullOrBlank()) {
+                aiFindings.fields[CareerAiDocumentCheck.FIELD_QUOTA]?.let { aiQuota ->
+                    if (quotaText != missingDetailFallback && quotaText.filter { it.isDigit() } != aiQuota.filter { it.isDigit() }) {
+                        summaryCard.addView(label("AI kontenjanı farklı okudu: $aiQuota. Resmî ilandan teyit et.", 11f, false, accentTextColor))
+                    }
+                }
+                val checked = careerAiFindings.containsKey(hit.url)
+                summaryCard.addView(button(if (checked) "AI ile yeniden kontrol et" else "AI ile kontrol et · boşları doldur") {
+                    runCareerAiCheck(hit.url, aiDocument) { if (dlg.isShowing) reopenWithDocument(aiDocument) }
+                }, params(-1, dp(48), 0, 8, 0, 0))
+            }
             body.addView(summaryCard, params(-1, -2, 0, 8, 0, 10))
 
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
@@ -6252,6 +6265,46 @@ class CareerActivity : Activity() {
             )
         }
         if (!isFinishing && !isDestroyed) dialog.show()
+    }
+
+    private val careerAiFindings = HashMap<String, CareerAiFindings>()
+
+    /** Resmî belge metnini yapılandırılmış AI sağlayıcısına gönderir; uygunluk kararını değiştirmez. */
+    private fun runCareerAiCheck(url: String, document: String, onDone: () -> Unit) {
+        val keys = mapOf(
+            "bulut" to SecureStore.read(this, "bulut"),
+            "groq" to SecureStore.read(this, "groq"),
+            "gemini" to SecureStore.read(this, "key"),
+            "mistral" to SecureStore.read(this, "mistral")
+        )
+        val order = (prefs.getString("order", "bulut,groq,gemini,mistral").orEmpty().split(",").map { it.trim() } +
+            listOf("bulut", "groq", "gemini", "mistral")).distinct().filter { !keys[it].isNullOrBlank() }
+        if (order.isEmpty()) {
+            toast("Ayarlarda geçerli bir AI anahtarı veya Aries Bulut yapılandırılmamış.")
+            return
+        }
+        toast("AI belgeyi kontrol ediyor…")
+        safeExecute {
+            val result = runCatching {
+                val answer = Ai.chat(
+                    order, keys, emptyMap(), CareerAiDocumentCheck.SYSTEM_PROMPT,
+                    listOf("user" to Privacy.sanitizeCloudText(CareerAiDocumentCheck.prompt(document)))
+                )
+                CareerAiDocumentCheck.parse(answer, document)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val findings = result.getOrNull()
+                when {
+                    findings == null -> toast("AI kontrolü yapılamadı: " + (result.exceptionOrNull()?.message ?: "bağlantı hatası"))
+                    findings.isEmpty -> toast("AI belgede alıntıyla doğrulanabilen bilgi bulamadı.")
+                    else -> {
+                        careerAiFindings[url] = findings
+                        onDone()
+                    }
+                }
+            }
+        }
     }
 
     private fun confirmReview(hit: Net.Hit) {
