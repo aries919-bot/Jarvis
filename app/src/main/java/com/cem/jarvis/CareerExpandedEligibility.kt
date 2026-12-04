@@ -428,12 +428,13 @@ object CareerExpandedEligibility {
 
         // 8. Askerlik
         val needsMilitary = norm.contains("askerlik") && (norm.contains("yapmis") || norm.contains("iliskisi olmamak") || norm.contains("tecilli"))
+        val deferredAccepted = norm.contains("tecil") || norm.contains("iliskisi olmamak")
         val milState = when {
             !needsMilitary -> CriterionState.MET
             profile.gender == GenderOption.FEMALE -> CriterionState.MET
             profile.military == MilitaryOption.UNKNOWN -> { hasMissingDocOrInfo = true; CriterionState.PARTIAL }
             profile.military == MilitaryOption.DONE || profile.military == MilitaryOption.EXEMPT -> CriterionState.MET
-            norm.contains("yapmis") && profile.military == MilitaryOption.DEFERRED -> { hasHardBlock = true; CriterionState.NOT_MET }
+            norm.contains("yapmis") && profile.military == MilitaryOption.DEFERRED && !deferredAccepted -> { hasHardBlock = true; CriterionState.NOT_MET }
             else -> CriterionState.MET
         }
         checks += ExpandedCriterionCheck(
