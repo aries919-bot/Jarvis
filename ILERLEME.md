@@ -1,7 +1,7 @@
 # ILERLEME (en guncel durum; DEVIR_NOTU_4/5/6 ile oku)
 
 ## KESINLIKLE YAPILACAK
-Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisisel bilgi yazma). Ayrintili plan: DEVIR_NOTU_6.md (S1-S13). Cem 'basla' demeden kod yok.
+Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisisel bilgi yazma). Ayrintili plan: DEVIR_NOTU_6.md (sürüm 2, S1-S13; md dosya haritasi ve 'okundu/okunmadi' kaydi bolum 0 ve 0.1). Cem 'basla' demeden kod yok. AGENTS.md kurallari gecerli.
 
 ## Durum (5 Aralik 2026)
 Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
@@ -14,17 +14,19 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - Yerel test: android SDK yok; saf Kotlin dosyalari gradle icindeki kotlin derleyicisiyle sinanir.
 
 - Telefon (22:29): kadro karti calisti, 27 pozisyon; Cem ornek uygulama gibi kisa satir + dokununca sart istedi.
-- ADIM 3c a1b7999 gonderildi, derleme 47409471972 YESIL (test, Lint, APK). Telefonda dogrulandi (22:47): kisa satir, acilip sartlar, Teknisyen E-E 1 kisi, Guvenlik 36.
+- ADIM 3c a1b7999, derleme 47409471972 YESIL. Telefonda dogrulandi (22:47).
 - ADIM 3d 93da1c8 + PDF duzeltmesi 03efbd5 (12.000 karakter gosterim siniri kaldirildi). Derleme 47412378550 YESIL.
 - 391f9cc: ozet alanlari tum belge (120k), AI iki bolum. Uygunluk motoru bilerek hala 20k. Derleme 47414811626 YESIL.
 - 23:07 telefon: PDF 9 sayfa, 31116 karakter okundu (dogrulandi).
 - R1+R2 gonderildi (41595a8). Derleme 47416558274 HATALI (silinen fonksiyon); duzeltme 681f0c9.
 - 5 Aralik: derleme 47417768847 YESIL. R3 TAMAM.
 - 5 Aralik 00:12 telefon: PDF Oku calisti (Adli Tip ilani, 6 sayfa, PDFBox, 15937 karakter). Taranmis PDF/OCR denenmedi (R4 acik).
-- 5 Aralik 00:41 Cem 13 sikayet gonderdi (acilis siyah ekran, Kariyer her giriste yukleniyor, ayrinti titremesi, gecmis gunler yok, sayfa uzun, yinelenen cipler, Iptal ilani 'Son 17 Aralik', CV duz metin, kaynak dogrulama, SBB beyaz ekran, Aries AI klavye). DEVIR_NOTU_6.md yazildi: tespit + S1-S13 plani. Kod yazilmadi; Cem'in talimati bekleniyor.
+- 5 Aralik 00:41 Cem 13 sikayet gonderdi. DEVIR_NOTU_6 yazildi, sonra koddan dogrulanarak v2'ye guncellendi. Kod yazilmadi; Cem'in talimati bekleniyor.
+- Koddan dogrulananlar: SBB yonlendirmesi ExternalLinks'te tek satir + SbbWebActivity hata ayiklama etkinligi; gun seridi yalniz ileriye 7 gun; sure dolan ilanlar seritten atiliyor; yayin tarihi yoksa ilk gorulme 'Yayimlandi' diye gosteriliyor (AGENTS.md ile celisir); liste/ozet SharedPreferences JSON'dan her seferinde hesaplaniyor, onbellek yok; ozet secili hedef moduna gore suzuluyor (ekrandaki secili cip EKPSS modu); CV icin 9 kriter ve profil alanlari CareerExpandedEligibility'de (ExtendedCandidateProfile); varsayilan kpssYear 2024 riski; katalogda Yerel Yonetimler ve Kariyer Kapisi yok.
+- Okunmadi (ilgili adimda okunacak): CareerActivity.kt (UI, cipler, CV, klavye), MainActivity.kt, CareerMonitor.kt, CareerSearchInfrastructure.kt, CareerFeatureSheets.kt.
 - Cem AI Studio veya Codex'e is atmayi dusunuyor (karar yok). Plan: AI Studio'ya yalniz tek dosyalik isler (S8 gun seridi, S9 CV formu); depoya ekleme, test, derleme Claude'da.
 
 ## Siradaki
 1. Cem 'basla' deyince S1: SBB beyaz ekrani kaldir (SbbWebActivity sil, manifest, ExternalLinks), dis giris duzeni.
-2. S2 klavye, S3 cip tekrarlari, S4 Iptal gosterimi, S5 onbellek, S6 acilis, S7 ayrinti titremesi, S8 gun seridi, S9 CV formu, S10 kaynaklar, S11 OCR testi, S12 kadro bazinda uygunluk + sabit alt cubuk, S13 AI Studio metni.
+2. S2 klavye, S3 cip tekrarlari, S4 Iptal gosterimi + 'Yeni ilan' tanimi, S5 onbellek, S6 acilis (styles.xml; ThemeSystem.kt'ye dokunma), S7 ayrinti titremesi, S8 gun seridi, S9 CV formu, S10 kaynaklar, S11 OCR testi, S12 kadro bazinda uygunluk + sabit alt cubuk, S13 AI Studio metni.
 - Acik: "Tarih yok" grubu kontrol; gorev yeri tek il gorunuyor; il bazli kontenjan tablosu okunmuyor; uygunluk motoru 20.000 karakter.
