@@ -186,4 +186,22 @@ class CareerEligibilityRulesTest {
         assertFalse(cleaned.contains(mark))
         assertTrue(cleaned.contains("ÖZEL ŞARTLAR 05321234567"))
     }
+
+    @Test
+    fun secondaryPositionsInDocumentAreRead() {
+        fun education(text: String, cv: String = "") = CareerExpandedEligibility.evaluate(
+            title = "Sözleşmeli personel alımı",
+            snippet = "Sözleşmeli personel alınacaktır.",
+            url = "https://example.org/ilan",
+            fullBodyText = text,
+            profile = ExtendedCandidateProfile(educationLevel = ExtendedEduLevel.HIGH_SCHOOL, cvText = cv)
+        ).criteria.first { it.area == "Eğitim" }
+        val any = education("Ortaöğretim (lise) kurumlarının herhangi bir\nalanından mezun olmak.")
+        assertEquals(CriterionState.MET, any.state)
+        val named = education(
+            "Ortaöğretim kurumlarının Elektrik-Elektronik Teknolojisi Alanı ve Dallarından mezun olmak.",
+            cv = "Elektrik-Elektronik Teknolojisi alanı mezunuyum."
+        )
+        assertEquals(CriterionState.MET, named.state)
+    }
 }
