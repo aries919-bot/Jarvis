@@ -275,7 +275,7 @@ object CareerLocalStore {
                             val id = CareerSearchEngine.fingerprint(title, url)
                             val cv = ContentValues().apply {
                                 put("id", id)
-                                put("body", body.take(20_000))
+                                put("body", body.take(120_000))
                             }
                             db.insertWithOnConflict(CareerLocalDbHelper.TABLE_LISTING_TEXT, null, cv, SQLiteDatabase.CONFLICT_IGNORE)
                         }
@@ -405,7 +405,7 @@ object CareerLocalStore {
     }
 
     fun saveListingBodyText(context: Context, idOrUrl: String, title: String, bodyText: String) {
-        val clean = bodyText.trim().take(20_000)
+        val clean = bodyText.trim().take(120_000)
         if (clean.isBlank()) return
         val key = if (idOrUrl.startsWith("https://") || idOrUrl.startsWith("content://")) {
             CareerSearchEngine.fingerprint(title.ifBlank { idOrUrl }, idOrUrl)

@@ -26,7 +26,7 @@ data class PdfOcrResult(
 object CareerPdfOcrEngine {
     private const val MAX_PDF_BYTES = 10 * 1024 * 1024 // 10 MB safety cap
     private const val MAX_OCR_PAGES = 8
-    private const val MAX_TEXT_CHARS = 20_000
+    private const val MAX_TEXT_CHARS = 120_000
 
     fun isPdfBoxAvailable(): Boolean = runCatching {
         Class.forName("com.tom_roush.pdfbox.pdmodel.PDDocument")

@@ -5023,7 +5023,7 @@ class CareerActivity : Activity() {
             // 5. TAMAMINI OKU (açılır/kapanır temiz ilan metni)
             val fullTextSource = (meta?.fullCleanText?.takeIf { it.isNotBlank() }
                 ?: hit.snippet.takeIf { it.isNotBlank() })
-                ?.let { if (it.length > 20_000) it.take(20_000) + "\n…" else it }
+                ?.let { if (it.length > 120_000) it.take(120_000) + "\n…" else it }
             if (!fullTextSource.isNullOrBlank()) {
                 val fullTextCard = CareerUiComponents.glassPanel(this)
                 var fullExpanded = false
