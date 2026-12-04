@@ -3,16 +3,18 @@
 ## KESINLIKLE YAPILACAK
 Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisisel bilgi yazma).
 
-## Durum (4 Aralik 2026, 22:20)
+## Durum (4 Aralik 2026, 22:30)
 Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
-- Derleme 47404861948 YESIL (HEAD 1ab1b5c): testler, Lint, APK basarili. Telefon denemesi bekliyor.
+- Dal is/nitelik-yas-iptal, HEAD 4b7e893. Merge YOK.
+- ADIM 3a 61c939a CareerPositionParser (9 test); gercek ilan metninde 20 kadro ayrildi.
+- ADIM 3b 4b7e893 ayrinti ekraninda kadro karti (profile gore gruplu).
+- Derleme 47406563186 YESIL: testler, Lint, APK.
 - APK: https://github.com/aries919-bot/Jarvis/releases/download/test-apk/Aries.apk
-- ADIM 3 BASLADI: 3a kadro ayristirici (saf Kotlin + test), 3b ekranda kadro listesi.
-- Ilan tam metni Cem'den alindi (SBB Doga Koruma, 406 kisi).
-
-- ADIM 3a GONDERILDI: 61c939a CareerPositionParser (7 test burada gecti; gercek metinde 20 kadro). Ekrana henuz bagli degil.
-- ADIM 3b GONDERILDI: 4b7e893 kadro karti. Derleme 47406563186 Claude tarafindan baslatildi (gh calisiyor); sonuc bekleniyor.
+- Derleme Claude oturumundan: gh workflow run "Android APK" --repo aries919-bot/Jarvis --ref is/nitelik-yas-iptal
+- Yerel test: android SDK yok; saf Kotlin dosyalari gradle icindeki kotlin derleyicisiyle sinanir.
 
 ## Siradaki
-1. 3a CareerCadreParser.kt  2. 3b ekran  3. ADIM 4 ayrinti ekrani + rehber.
-- Acik: "Tarih yok" grubu kontrol; gorev yeri tek il gorunuyor.
+1. Telefon denemesi: PDF/OCR Oku yeniden, kadro karti.
+2. Uygunluk motoru ve belge ozeti hala ilk 20.000 karakter (normalizeTurkish siniri); kadro sonucuna baglanacak.
+3. ADIM 4 ayrinti ekrani sade + sabit alt 3 dugme; sonra basvuru rehberi.
+- Acik: "Tarih yok" grubu kontrol; gorev yeri tek il gorunuyor; il bazli kontenjan tablosu okunmuyor.
