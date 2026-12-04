@@ -11,7 +11,7 @@ Cem: isi Claude yapsin, kucuk adimlar, her adim buraya, az token.
 - Ilan tam metni Cem'den alindi (SBB Doga Koruma, 406 kisi).
 
 - ADIM 3a GONDERILDI: 61c939a CareerPositionParser (7 test burada gecti; gercek metinde 20 kadro). Ekrana henuz bagli degil.
-- SIMDI: 3b ayrinti ekraninda kadro karti.
+- ADIM 3b GONDERILDI: 4b7e893 kadro karti. Derleme 47406563186 Claude tarafindan baslatildi (gh calisiyor); sonuc bekleniyor.
 
 ## Siradaki
 1. 3a CareerCadreParser.kt  2. 3b ekran  3. ADIM 4 ayrinti ekrani + rehber.
