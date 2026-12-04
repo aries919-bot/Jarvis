@@ -225,11 +225,13 @@ object CareerPdfOcrEngine {
             isScanned && usedMlKitOcr ->
                 "Taranmış PDF görüntüsü cihaz içi OCR ile çözümlendi; tarih, kontenjan ve nitelik kodlarını resmî ilandan teyit edin."
             isScanned && !usedMlKitOcr ->
-                "Bu PDF taranmış görüntü sayfası içeriyor (metin katmanı yok veya sıkıştırılmış). Tam tarama için ELLE EKLENECEK bölümündeki PDFBox + ML Kit OCR kütüphanelerini ekleyin."
-            !usedPdfBox && combined.isNotBlank() ->
-                "Dahili PDF okuyucu ile çözümlendi; sıkıştırılmış tablo akışları için PDFBox önerilir."
-            !usedPdfBox && combined.isBlank() ->
-                "PDF metin akışı sıkıştırılmış. Tam PDF okuma için PDFBox bağımlılığını projeye ekleyin."
+                "Bu PDF taranmış görüntü; yazısı okunamadı. Bu sürümde görüntüden yazı tanıma (OCR) yok. Resmî ilanı tarayıcıdan inceleyin."
+            combined.isBlank() ->
+                "PDF'ten yazı çıkarılamadı. Resmî ilanı tarayıcıdan inceleyin."
+            !usedPdfBox ->
+                "Yedek okuyucu kullanıldı; metin eksik olabilir. Resmî ilandan teyit edin."
+            pageCount > 0 && combined.length >= MAX_TEXT_CHARS ->
+                "Belge çok uzun; sonu okunmamış olabilir."
             else -> null
         }
 

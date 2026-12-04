@@ -778,7 +778,7 @@ internal object CareerFeatureSheets {
         val t = ThemeManager.current
         fun lbl(text: String, sp: Float, bold: Boolean, color: Int): TextView =
             this@CareerFeatureSheets.lbl(activity, text, sp, bold, color)
-        UiEffects.showBottomSheet(activity, "PDF / OCR Belge Çözümleme") { body, _ ->
+        UiEffects.showBottomSheet(activity, "PDF Belge Okuma") { body, _ ->
             body.addView(lbl(title, 13f, true, t.text), lp(activity, bottomDp = 4))
             val engineLabel = buildString {
                 append("Sayfa: ${result.pageCount}")
@@ -795,8 +795,23 @@ internal object CareerFeatureSheets {
             }
             val bodyBox = CareerUiComponents.glassPanel(activity)
             val txt = result.text.ifBlank { "Belgeden metin çıkarılamadı. Resmî ilanı tarayıcıdan inceleyin." }
-            bodyBox.addView(lbl(txt.take(12_000), 11.5f, false, t.text))
+            // Metin parça parça gösterilir; eskiden ilk 12.000 karakterden sonrası hiç görünmüyordu.
+            val pages = txt.chunked(12_000)
+            if (result.text.isNotBlank()) {
+                body.addView(lbl("${result.text.length} karakter okundu", 11f, true, t.blue), lp(activity, bottomDp = 4))
+            }
+            bodyBox.addView(lbl(pages.first(), 11.5f, false, t.text))
             body.addView(bodyBox)
+            var shown = 1
+            if (pages.size > 1) {
+                lateinit var more: View
+                more = actionBtn(activity, "Metnin devamını göster", false) {
+                    bodyBox.addView(lbl(pages[shown], 11.5f, false, t.text))
+                    shown++
+                    if (shown >= pages.size) more.visibility = View.GONE
+                }
+                body.addView(more, lp(activity, topDp = 6))
+            }
         }
     }
 
@@ -894,7 +909,7 @@ internal object CareerFeatureSheets {
         box.addView(lbl(expanded.disclaimerNote, 10f, false, t.muted), lp(activity, topDp = 4, bottomDp = 6))
 
         val actionsRow1 = Ui.row(activity)
-        val pdfActionLabel = if ((hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true))) "PDF / OCR Oku" else "Cihazdan PDF Oku"
+        val pdfActionLabel = if ((hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true))) "PDF Oku" else "Cihazdan PDF Oku"
         actionsRow1.addView(actionBtn(activity, pdfActionLabel, false) {
             if ((hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true))) onInspectOnlinePdf() else onLaunchPdfPicker()
         }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
