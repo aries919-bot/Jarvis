@@ -9,6 +9,9 @@ import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.ByteArrayOutputStream
@@ -28,8 +31,7 @@ data class PdfOcrResult(
 )
 
 object CareerPdfOcrEngine {
-    private const val MAX_PDF_BYTES = 10 * 1024 * 1024 // 10 MB safety cap
-    private const val MAX_OCR_PAGES = 8
+    private const val MAX_PDF_BYTES = 25 * 1024 * 1024 // taranmış PDF büyük olur; 25 MB sınır
     private const val MAX_TEXT_CHARS = 120_000
 
     fun isPdfBoxAvailable(): Boolean = runCatching {
@@ -155,61 +157,42 @@ object CareerPdfOcrEngine {
             return PdfOcrResult("", 0, false, usedPdfBox = false, usedMlKitOcr = false, errorNote = "PDF dosyası boş.")
         }
 
-        var usedPdfBox = false
-        var usedMlKitOcr = false
-        var extractedText = ""
+        // 1) PDFBox ile sayfa sayfa yazı katmanı
+        val boxPages = readPagesViaPdfBox(context, file)
+        val usedPdfBox = boxPages != null
+        val fallback = if (boxPages == null || boxPages.all { it.isBlank() }) {
+            runCatching { extractUncompressedPdfText(file.readBytes()) }.getOrDefault("")
+        } else ""
 
-        // 1) Optional PDFBox reflection extraction
-        val pdfBoxAttempt = extractViaPdfBoxReflection(context, file)
-        if (pdfBoxAttempt != null) {
-            usedPdfBox = true
-            extractedText = pdfBoxAttempt
-        }
-
-        // 2) Built-in uncompressed PDF literal text fallback when PDFBox isn't linked or returned empty
-        if (extractedText.isBlank()) {
-            val rawBytes = runCatching { file.readBytes() }.getOrNull()
-            if (rawBytes != null) {
-                extractedText = extractUncompressedPdfText(rawBytes)
-            }
-        }
-
-        // 3) Inspect page count + run reflection ML Kit OCR if scanned / minimal text layer
+        // 2) Yazı katmanı olmayan (resimli) sayfalar cihaz içinde yazı tanımaya gider
         var pageCount = 0
-        var ocrText = ""
+        var pageTexts = boxPages.orEmpty()
+        var scanned = emptyList<Int>()
+        val recognizedPages = LinkedHashMap<Int, String>()
         val pfd = runCatching { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
         if (pfd != null) {
             var renderer: PdfRenderer? = null
             try {
                 renderer = PdfRenderer(pfd)
                 pageCount = renderer.pageCount
-                val needsOcr = extractedText.trim().length < 60 && pageCount > 0
-                if (needsOcr && isMlKitOcrAvailable()) {
-                    val sb = StringBuilder()
-                    val pagesToRead = minOf(pageCount, MAX_OCR_PAGES)
-                    for (idx in 0 until pagesToRead) {
-                        val page = renderer.openPage(idx)
-                        var bitmap: Bitmap? = null
-                        try {
-                            val targetWidth = 1240
-                            val targetHeight = ((page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()) * targetWidth)
-                                .toInt().coerceIn(320, 2000)
-                            bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                            Canvas(bitmap).drawColor(Color.WHITE)
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            val recognized = recognizeBitmap(bitmap)
-                            if (!recognized.isNullOrBlank()) {
-                                usedMlKitOcr = true
-                                if (sb.isNotEmpty()) sb.append("\n\n")
-                                sb.append("--- Sayfa ${idx + 1} ---\n").append(recognized.trim())
-                            }
-                        } finally {
-                            bitmap?.recycle()
-                            page.close()
-                        }
-                        if (sb.length >= MAX_TEXT_CHARS) break
+                if (boxPages == null && fallback.trim().length < 60) pageTexts = List(pageCount) { "" }
+                scanned = CareerPdfPages.needingOcr(pageTexts)
+                for (idx in scanned.filter { it < pageCount }.take(CareerPdfPages.MAX_OCR_PAGES)) {
+                    val page = renderer.openPage(idx)
+                    var bitmap: Bitmap? = null
+                    try {
+                        val targetWidth = 1654
+                        val targetHeight = ((page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()) * targetWidth)
+                            .toInt().coerceIn(320, 2400)
+                        bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                        Canvas(bitmap).drawColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val recognized = recognizeBitmap(bitmap)?.let(::stripWatermark)
+                        if (!recognized.isNullOrBlank()) recognizedPages[idx] = recognized
+                    } finally {
+                        bitmap?.recycle()
+                        page.close()
                     }
-                    ocrText = sb.toString().take(MAX_TEXT_CHARS)
                 }
             } catch (_: Throwable) {
                 // Non-fatal: corrupted PDF or unsupported security handler
@@ -219,23 +202,13 @@ object CareerPdfOcrEngine {
             }
         }
 
-        val combined = when {
-            ocrText.length > extractedText.length -> ocrText
-            else -> extractedText
-        }.trim().take(MAX_TEXT_CHARS)
-
-        val isScanned = extractedText.trim().length < 60 && pageCount > 0
-        val warning = when {
-            isScanned && usedMlKitOcr ->
-                "Taranmış PDF görüntüsü cihaz içi OCR ile çözümlendi; tarih, kontenjan ve nitelik kodlarını resmî ilandan teyit edin."
-            isScanned && !usedMlKitOcr ->
-                "Bu PDF taranmış görüntü; yazısı okunamadı. Bu sürümde görüntüden yazı tanıma (OCR) yok. Resmî ilanı tarayıcıdan inceleyin."
-            combined.isBlank() ->
-                "PDF'ten yazı çıkarılamadı. Resmî ilanı tarayıcıdan inceleyin."
-            !usedPdfBox ->
-                "Yedek okuyucu kullanıldı; metin eksik olabilir. Resmî ilandan teyit edin."
-            pageCount > 0 && combined.length >= MAX_TEXT_CHARS ->
-                "Belge çok uzun; sonu okunmamış olabilir."
+        val combined = CareerPdfPages.merge(pageTexts, recognizedPages).ifBlank { fallback }.trim().take(MAX_TEXT_CHARS)
+        val isScanned = scanned.isNotEmpty()
+        val usedMlKitOcr = recognizedPages.isNotEmpty()
+        val warning = CareerPdfPages.note(scanned.size, recognizedPages.size) ?: when {
+            combined.isBlank() -> "PDF'ten yazı çıkarılamadı. Resmî ilanı tarayıcıdan inceleyin."
+            !usedPdfBox -> "Yedek okuyucu kullanıldı; metin eksik olabilir. Resmî ilandan teyit edin."
+            combined.length >= MAX_TEXT_CHARS -> "Belge çok uzun; sonu okunmamış olabilir."
             else -> null
         }
 
@@ -260,40 +233,17 @@ object CareerPdfOcrEngine {
         )
     }
 
-    private fun extractViaPdfBoxReflection(context: Context, file: File): String? {
-        return runCatching {
-            val loaderClass = Class.forName("com.tom_roush.pdfbox.android.PDFBoxResourceLoader")
-            loaderClass.getMethod("init", Context::class.java).invoke(null, context.applicationContext)
-
-            val docClass = Class.forName("com.tom_roush.pdfbox.pdmodel.PDDocument")
-            val loadMethod = docClass.getMethod("load", File::class.java)
-            val document = loadMethod.invoke(null, file) ?: return@runCatching null
-            try {
-                val stripperClass = Class.forName("com.tom_roush.pdfbox.text.PDFTextStripper")
-                val stripper = stripperClass.getDeclaredConstructor().newInstance()
-                runCatching {
-                    stripperClass.getMethod("setSortByPosition", Boolean::class.javaPrimitiveType)
-                        .invoke(stripper, true)
-                }
-                val text = stripperClass.getMethod("getText", docClass)
-                    .invoke(stripper, document) as? String
-                text?.let(::stripWatermark)?.trim()?.take(MAX_TEXT_CHARS)
-            } finally {
-                runCatching { docClass.getMethod("close").invoke(document) }
+    private fun readPagesViaPdfBox(context: Context, file: File): List<String>? = runCatching {
+        PDFBoxResourceLoader.init(context.applicationContext)
+        PDDocument.load(file).use { document ->
+            val stripper = PDFTextStripper().apply { sortByPosition = true }
+            (1..document.numberOfPages).map { page ->
+                stripper.startPage = page
+                stripper.endPage = page
+                stripWatermark(stripper.getText(document)).trim()
             }
-        }.getOrNull()
-    }
-
-    private fun recognizeBitmap(bitmap: Bitmap): String? {
-        val client = runCatching { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }.getOrNull() ?: return null
-        return try {
-            Tasks.await(client.process(InputImage.fromBitmap(bitmap, 0)), 20L, TimeUnit.SECONDS).text.trim()
-        } catch (_: Exception) {
-            null
-        } finally {
-            client.close()
         }
-    }
+    }.getOrNull()
 
     /**
      * Extracts plain literal strings inside uncompressed PDF BT...ET blocks (`(...) Tj`, `[...] TJ`).
@@ -405,7 +355,7 @@ object CareerPdfOcrEngine {
             if (n <= 0) break
             total += n
             if (total > maxBytes) {
-                throw IllegalStateException("PDF boyutu 10 MB sınırını aşıyor.")
+                throw IllegalStateException("PDF boyutu 25 MB sınırını aşıyor.")
             }
             output.write(buf, 0, n)
         }
