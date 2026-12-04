@@ -122,7 +122,7 @@ class CareerEligibilityRulesTest {
         assertEquals(CriterionState.PARTIAL, result.criteria.first { it.area == "İkamet / Görev Yeri" }.state)
     }
 
-    private val branchDocument = "Ortaöğretim (lise ve dengi) mezunu işçi alınacaktır.\n" +
+    private val branchDocument = "İşçiler ortaöğretim (lise ve dengi) düzeyinde alınacaktır.\n" +
         "Elektrik-Elektronik Teknolojisi Alanı;\n-Elektrik Tesisatları ve Pano Montörlüğü\n-Endüstriyel Bakım Onarım"
 
     private fun branchResult(cv: String, residence: String = "") = CareerExpandedEligibility.evaluate(
