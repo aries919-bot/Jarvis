@@ -103,4 +103,23 @@ class CareerPositionParserTest {
         assertEquals(CareerPositionFit.NOT_FIT, fit("Teknisyen (Elektrik-Elektronik)", "Merkez", score = 45.0))
         assertEquals(CareerPositionFit.CHECK, fit("Teknisyen (Elektrik-Elektronik)", "Merkez", cv = ""))
     }
+
+    @Test
+    fun higherDegreeHolderNeedsMatchingScoreForLowerLevelPositions() {
+        val driver = find("Destek Personeli (Şoför)", "Merkez")
+        assertEquals(CareerPositionFit.ANY_FIELD, CareerPositionParser.fit(driver, CareerPositionLevel.ASSOCIATE, 63.0, ""))
+        assertEquals(CareerPositionFit.CHECK, CareerPositionParser.fit(driver, CareerPositionLevel.ASSOCIATE, null, ""))
+        assertEquals(CareerPositionFit.CHECK, CareerPositionParser.fit(driver, CareerPositionLevel.UNKNOWN, 63.0, ""))
+    }
+
+    @Test
+    fun labelsNeverPresentGroupTotalAsPositionQuota() {
+        assertEquals("12 kişi", CareerPositionParser.quotaLabel(find("Biolog", "Taşra")))
+        assertEquals(
+            "Sayısı okunamadı · birimdeki unvan toplamı 150",
+            CareerPositionParser.quotaLabel(find("Destek Personeli (Şoför)", "Taşra"))
+        )
+        assertEquals("KPSS P94 en az 50", CareerPositionParser.kpssLabel(find("Destek Personeli (Şoför)", "Merkez")))
+        assertEquals("KPSS okunamadı", CareerPositionParser.kpssLabel(find("Mühendis (Orman)", "Taşra")))
+    }
 }

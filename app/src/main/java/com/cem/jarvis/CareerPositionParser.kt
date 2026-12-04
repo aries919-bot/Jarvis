@@ -93,14 +93,26 @@ object CareerPositionParser {
         )
     }
 
+    fun quotaLabel(position: CareerPosition): String = when {
+        position.quota != null -> "${position.quota} kişi"
+        position.groupQuota != null -> "Sayısı okunamadı · birimdeki unvan toplamı ${position.groupQuota}"
+        else -> "Sayısı okunamadı"
+    }
+
+    fun kpssLabel(position: CareerPosition): String =
+        if (position.kpssType != null && position.kpssMin != null) "KPSS ${position.kpssType} en az ${position.kpssMin}"
+        else "KPSS okunamadı"
+
     private fun counts(norm: String, regex: Regex): Map<String, Int> {
         val list = regex.find(norm)?.groupValues?.get(1) ?: return emptyMap()
         return countRegex.findAll(list).associate { it.groupValues[2].trim() to it.groupValues[1].toInt() }
     }
 
     fun fit(position: CareerPosition, level: CareerPositionLevel, kpssScore: Double?, cvText: String): CareerPositionFit {
-        if (position.level == CareerPositionLevel.UNKNOWN) return CareerPositionFit.CHECK
-        if (position.level != level) return CareerPositionFit.NOT_FIT
+        if (position.level == CareerPositionLevel.UNKNOWN || level == CareerPositionLevel.UNKNOWN) return CareerPositionFit.CHECK
+        if (position.level.ordinal > level.ordinal) return CareerPositionFit.NOT_FIT
+        // Üst öğrenimdeki aday alt düzey kadroya ancak o puan türünde puanı varsa değerlendirilir.
+        if (position.level != level && kpssScore == null) return CareerPositionFit.CHECK
         val min = position.kpssMin
         if (min != null && kpssScore != null && kpssScore < min) return CareerPositionFit.NOT_FIT
         if (position.anyField) return CareerPositionFit.ANY_FIELD

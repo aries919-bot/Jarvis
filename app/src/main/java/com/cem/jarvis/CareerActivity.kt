@@ -4788,8 +4788,10 @@ class CareerActivity : Activity() {
             body.addView(summaryCard, params(-1, -2, 0, 8, 0, 10))
 
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
+            val positions = CareerPositionParser.parse(documentText.orEmpty())
+            if (positions.isNotEmpty()) addPositionsCard(body, positions)
             val branches = meta?.branches.orEmpty()
-            if (branches.isNotEmpty()) {
+            if (positions.isEmpty() && branches.isNotEmpty()) {
                 val branchCard = CareerUiComponents.glassPanel(this)
                 val bHdr = Ui.row(this).apply { setPadding(0, 0, 0, dp(6)) }
                 bHdr.addView(label("Alım yapılacak kadrolar", 14f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
@@ -7363,6 +7365,65 @@ class CareerActivity : Activity() {
             setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
+    }
+
+    /** Belgeden ayrılan kadrolar: profile uyanlar üstte, uymayanlar kapalı gelir. */
+    private fun addPositionsCard(body: LinearLayout, positions: List<CareerPosition>) {
+        val profile = CareerExpandedEligibility.loadProfile(prefs)
+        val level = CareerPositionLevel.valueOf(profile.educationLevel.name)
+        val cvText = profile.cvText + " " + profile.departmentKeywords.joinToString(" ")
+        val grouped = positions.groupBy { p ->
+            val score = p.kpssType?.let { type ->
+                profile.kpssScores[type] ?: profile.kpssScore?.takeIf { profile.kpssType == type }
+            }
+            CareerPositionParser.fit(p, level, score, cvText)
+        }
+        val card = CareerUiComponents.glassPanel(this)
+        card.addView(label("Kadrolar · ${positions.size} pozisyon okundu", 15f, true, primaryText))
+        card.addView(label("Belgeden otomatik ayrıldı; başvurmadan önce resmî ilandan teyit et.", 10f, false, muted))
+
+        fun item(parent: LinearLayout, p: CareerPosition) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                background = rounded(surfaceRaised, borderColor)
+            }
+            box.addView(label(p.name, 12f, true, primaryText))
+            box.addView(label(listOf(p.unit, CareerPositionParser.kpssLabel(p)).filter { it.isNotBlank() }.joinToString(" · "), 11f, false, accentTextColor))
+            box.addView(label(CareerPositionParser.quotaLabel(p), 11f, false, muted))
+            if (!p.anyField && p.education.isNotBlank()) {
+                box.addView(label("Mezuniyet: ${p.education}", 10f, false, muted).apply {
+                    maxLines = 3
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+            }
+            // Ek şartlar kısaltılmaz: ehliyet, tecrübe gibi engeller sonda yazabilir.
+            p.extraConditions.forEach { box.addView(label("• $it", 10f, false, primaryText)) }
+            parent.addView(box, params(-1, -2, 0, 4, 0, 2))
+        }
+
+        fun group(fit: CareerPositionFit, title: String, color: Int, collapsed: Boolean) {
+            val list = grouped[fit].orEmpty()
+            if (list.isEmpty()) return
+            val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (collapsed) {
+                holder.visibility = android.view.View.GONE
+                card.addView(button("$title (${list.size}) · göster / gizle") {
+                    holder.visibility = if (holder.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE
+                    if (holder.childCount == 0) list.forEach { item(holder, it) }
+                }, params(-1, -2, 0, 8, 0, 0))
+            } else {
+                card.addView(label("$title (${list.size})", 12f, true, color))
+                list.forEach { item(holder, it) }
+            }
+            card.addView(holder)
+        }
+
+        group(CareerPositionFit.OWN_FIELD, "Alanına uygun", successColor, false)
+        group(CareerPositionFit.ANY_FIELD, "Herhangi bir alan · ek şartlara bak", accentTextColor, false)
+        group(CareerPositionFit.CHECK, "Kendin kontrol et", warningColor, false)
+        group(CareerPositionFit.NOT_FIT, "Öğrenim, alan veya puan uymuyor", muted, true)
+        body.addView(card, params(-1, -2, 0, 0, 0, 10))
     }
 
     private fun button(value: String, action: () -> Unit) = Button(this).apply {
