@@ -218,7 +218,7 @@ object CareerDashboardEngine {
         }
 
         val out = ArrayList<CareerRichListing>(merged.size)
-        for ((hit, seenAt, dupCount) in merged) {
+        for ((hit, seenAtRaw, dupCount) in merged) {
             if (!CareerContentClassifier.classify(hit.title, hit.snippet, hit.url).isJobListing) continue
             val meta = CareerListingDetailStore.get(prefs, hit.url)
             val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
@@ -254,6 +254,8 @@ object CareerDashboardEngine {
             val loc = meta?.workLocation?.takeIf { it.isNotBlank() }
                 ?: CareerCityFilter.extractCityOrNull(hit.title, hit.snippet, hit.url)
 
+            // S9: ilk gorulme gunu kalici; yenilemeyle kaymaz.
+            val seenAt = CareerFirstSeenStore.pin(prefs, hit.url, seenAtRaw, nowMillis)
             val startDayMs = parseTurkishDateDayMillis(startText)
             val deadlineDayMs = parseTurkishDateDayMillis(deadlineText)
             if (recentExpiredDays > 0 &&
@@ -288,6 +290,7 @@ object CareerDashboardEngine {
                 publishFromSeen = publishFromSeen
             )
         }
+        CareerFirstSeenStore.flush(prefs, nowMillis)
         return out
     }
 
@@ -472,6 +475,7 @@ object CareerDashboardEngine {
         val publishRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
             ?: CareerListingParser.publicationDate(notice)
         return parseTurkishDateDayMillis(publishRaw)
+            ?: prefs?.let { CareerFirstSeenStore.peek(it, hit.url) }?.let(::startOfDayMillis)
     }
 
     /** Yeniden eskiye; tarihi okunamayanlar sonda. Aynı günün kendi sırası korunur. */
