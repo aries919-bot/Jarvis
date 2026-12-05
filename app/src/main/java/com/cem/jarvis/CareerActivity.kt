@@ -4398,15 +4398,15 @@ class CareerActivity : Activity() {
             is CareerCardStructuredFields.PublicFields -> {
                 addFieldLine(card, "Kurum / Şirket", structured.institution)
                 addFieldLine(card, "Pozisyon", structured.cadreTitle)
-                addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
-                addFieldLine(card, "Kadro Sayısı", structured.quotaText)
+                if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
+                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText)
                 if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
             }
             is CareerCardStructuredFields.PrivateFields -> {
                 addFieldLine(card, "Kurum / Şirket", structured.company)
                 addFieldLine(card, "Pozisyon", structured.position)
-                addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
-                addFieldLine(card, "Kadro Sayısı", structured.quotaText)
+                if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
+                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText)
                 if (structured.workType != "--") addFieldLine(card, "Çalışma Biçimi", structured.workType)
                 if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
             }
