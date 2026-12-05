@@ -155,6 +155,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        val startAt = android.os.SystemClock.elapsedRealtime()
+        val processMs = startAt - android.os.Process.getStartElapsedRealtime()
         ThemeManager.init(this)
         ioExecutor.execute { com.cem.jarvis.media.TmdbAuth.refresh(applicationContext) }
         ThemeManager.syncSystemBars(window)
@@ -173,8 +175,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }
 
         store = Store(this)
+        val storeAt = android.os.SystemClock.elapsedRealtime()
         ThemeManager.addListener(themeListener)
         buildUi()
+        val uiAt = android.os.SystemClock.elapsedRealtime()
         lastAppliedThemeSig = themeSignature()
         val currentConv = store.current()
         val startupConv = if (store.flag("yeniAcilis", false) && currentConv.msgs.isNotEmpty()) {
@@ -205,6 +209,19 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         FootballMatchScheduler.scheduleIfSelected(applicationContext)
         CareerMonitorScheduler.scheduleIfEnabled(applicationContext)
         if (requestedPage == PAGE_HOME) sayGizli(greeting())
+        // GECICI olcum (siyah ekran): yalniz soguk acilista gosterilir, neden bulununca kaldirilacak.
+        if (b == null && processMs < 30_000L) {
+            window.decorView.post {
+                window.decorView.post {
+                    val total = processMs + android.os.SystemClock.elapsedRealtime() - startAt
+                    android.widget.Toast.makeText(
+                        this,
+                        "Açılış ms: süreç $processMs · kayıt ${storeAt - startAt} · arayüz ${uiAt - storeAt} · toplam $total",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -1469,7 +1486,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     }
 
     private fun keyField(col: LinearLayout, hintText: String, prefKey: String) {
-        val hasStoredKey = if (prefKey == "finnhub") FinanceKeyStore.hasKey(this) else store.str(prefKey).isNotBlank()
+        // Acilista Keystore cozmesi yapilmaz; yalniz kaydin varligina bakilir.
+        val hasStoredKey = SecureStore.has(this, prefKey) || (prefKey == "finnhub" && FinanceKeyStore.hasKey(this))
         val e = Ui.input(this, if (hasStoredKey) "$hintText (kayıtlı — değiştirmek için yaz)" else hintText)
         e.tag = hintText
         e.setSingleLine()
