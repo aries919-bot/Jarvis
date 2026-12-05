@@ -271,6 +271,17 @@ object CareerExpandedEligibility {
         }.map { it.value }.distinct().toList()
     }
 
+    // S7: ayni ilan + ayni profil + ayni yil icin sonucu yeniden hesaplama (ayrinti ekrani titremesi).
+    private data class EvalKey(
+        val title: String, val snippet: String, val url: String,
+        val bodyLen: Int, val bodyHash: Int,
+        val profile: ExtendedCandidateProfile, val nowYear: Int
+    )
+
+    private val evalCache = object : LinkedHashMap<EvalKey, ExpandedEligibilityResult>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<EvalKey, ExpandedEligibilityResult>?): Boolean = size > 96
+    }
+
     fun evaluate(
         title: String,
         snippet: String,
@@ -278,6 +289,21 @@ object CareerExpandedEligibility {
         fullBodyText: String = "",
         profile: ExtendedCandidateProfile,
         nowYear: Int = Calendar.getInstance().get(Calendar.YEAR)
+    ): ExpandedEligibilityResult {
+        val key = EvalKey(title, snippet, url, fullBodyText.length, fullBodyText.hashCode(), profile, nowYear)
+        synchronized(evalCache) { evalCache[key] }?.let { return it }
+        val result = evaluateUncached(title, snippet, url, fullBodyText, profile, nowYear)
+        synchronized(evalCache) { evalCache[key] = result }
+        return result
+    }
+
+    private fun evaluateUncached(
+        title: String,
+        snippet: String,
+        url: String,
+        fullBodyText: String,
+        profile: ExtendedCandidateProfile,
+        nowYear: Int
     ): ExpandedEligibilityResult {
         val combinedRaw = listOf(title, snippet, fullBodyText).filter { it.isNotBlank() }.joinToString(" ")
             .let(CareerPdfOcrEngine::stripWatermark).take(MAX_SCAN_CHARS)
