@@ -10,6 +10,8 @@ object CareerCvPdf {
     private const val WIDTH = 595
     private const val HEIGHT = 842
     private const val MARGIN = 48f
+    /** Baslik sayfa sonuna bu kadar yer kalmadan yazilmaz (baslik tek basina kalmasin). */
+    private const val HEADING_MIN_ROOM = 60f
 
     fun write(blocks: List<CareerCvDocument.Block>, out: OutputStream) {
         val doc = PdfDocument()
@@ -27,7 +29,16 @@ object CareerCvPdf {
                     }
                     typeface = if (block.kind == CareerCvDocument.Kind.BODY) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
                 }
-                if (block.kind == CareerCvDocument.Kind.HEADING) y += 12f
+                if (block.kind == CareerCvDocument.Kind.HEADING) {
+                    if (y + 12f + HEADING_MIN_ROOM > HEIGHT - MARGIN) {
+                        doc.finishPage(page)
+                        number++
+                        page = doc.startPage(PdfDocument.PageInfo.Builder(WIDTH, HEIGHT, number).create())
+                        y = MARGIN
+                    } else {
+                        y += 12f
+                    }
+                }
                 for (line in CareerCvDocument.wrap(block.text, WIDTH - 2 * MARGIN, paint::measureText)) {
                     if (y + paint.textSize > HEIGHT - MARGIN) {
                         doc.finishPage(page)
