@@ -26,3 +26,10 @@
 - ACIK: (a) sohbette konusurken dar sutun/alttan kesilme: kodda neden dogrulanamadi, ekran goruntusu gerek. (b) acilis siyah ekran: sure olcumu gerek (adaylar, dogrulanmadi: Store init migrateSecrets/loadConvs, buildUi). (c) kalan S8: istatistik katlama, ilk 20 + "Daha fazla", menu.
 
 - 5 Aralik 15:47: S9-S12 push edildi (a92a95b), derleme 47520973748 YESIL, test-apk yayini a92a95b. Telefon testi BEKLIYOR: ayrinti kapanip acilmiyor; Kariyer'e ikinci giriste liste aninda; "Oku" tek satir; ilk gorulme gunu yenilemede kaymiyor.
+
+## 5 Aralik 15:59 telefon testi (a92a95b) ve S13-S15
+- Test: ayrinti penceresi cok iyi; Kariyer'e tekrar giris EVET; yenilemede / gun icinde giriste uzun bekleme VAR; sohbet cevabi dar sutun ve alttan kesik; acilista siyah ekran VAR.
+- S13: dar sutun kok neden (koddan): oneri dugmeleri satiri cevap kutusunun genisligini belirliyordu, MATCH_PARENT metin eski yukseklikle daraltiliyordu. Aries kutusu tam genislik.
+- S14: yenilemede liste ekranda kalir; ayni aramada eski ilanlar (ilk gorulme <= 30 gun) yeniyle birlestirilir, basarisiz taramada liste silinmez; surec yeni acildiysa kayitli ilk 15 baslik hemen gorunur. CareerRefreshCarry + 2 test.
+- S15: ayarlar sayfasi acilista anahtar cozmuyor (SecureStore.has). Siyah ekranin tek nedeni oldugu OLCULMEDI; gecici toast "Acilis ms: surec/kayit/arayuz/toplam" eklendi, sonuca gore devam, sonra KALDIRILACAK.
+- Yama: yamalar/s13_s15.patch (a92a95b ustune). Kod dalina push YOK (onay bekliyor), derleme yok; sozdizimi taramasi temiz, CareerRefreshCarry testi 2/2.

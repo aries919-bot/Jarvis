@@ -1,0 +1,307 @@
+From f045147a15c82374ee771f74bf07d7303b4a70db Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 16:01:50 +0300
+Subject: [PATCH 1/3] S13: Aries cevabi tam genislik, metin kesilmiyor
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014T5c5uV8458taCrQ3XoQhQ
+---
+ app/src/main/java/com/cem/jarvis/Views.kt | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/com/cem/jarvis/Views.kt b/app/src/main/java/com/cem/jarvis/Views.kt
+index ee962b1..f606999 100644
+--- a/app/src/main/java/com/cem/jarvis/Views.kt
++++ b/app/src/main/java/com/cem/jarvis/Views.kt
+@@ -749,7 +749,8 @@ object Ui {
+             setPadding(dp(ctx, 16), dp(ctx, 6), dp(ctx, 16), dp(ctx, 6))
+         }
+         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+-        val lp = LinearLayout.LayoutParams(-2, -2).apply {
++        // Aries cevabi tam genislik: yoksa genisligi alttaki oneri dugmeleri belirler, metin kesilir.
++        val lp = LinearLayout.LayoutParams(if (me || sys) -2 else -1, -2).apply {
+             gravity = if (me) Gravity.END else Gravity.START
+         }
+         val tv = TextView(ctx).apply {
+-- 
+2.43.0
+
+
+From 340265e8969ceb21dc0fcd42f75306c57d805609 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 16:01:50 +0300
+Subject: [PATCH 2/3] S14: yenilemede mevcut ilanlar korunur, bekleme ekrani
+ yok
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014T5c5uV8458taCrQ3XoQhQ
+---
+ .../java/com/cem/jarvis/CareerActivity.kt     | 69 +++++++++++++++----
+ .../java/com/cem/jarvis/CareerRefreshCarry.kt | 11 +++
+ .../com/cem/jarvis/CareerRefreshCarryTest.kt  | 21 ++++++
+ 3 files changed, 88 insertions(+), 13 deletions(-)
+ create mode 100644 app/src/main/java/com/cem/jarvis/CareerRefreshCarry.kt
+ create mode 100644 app/src/test/java/com/cem/jarvis/CareerRefreshCarryTest.kt
+
+diff --git a/app/src/main/java/com/cem/jarvis/CareerActivity.kt b/app/src/main/java/com/cem/jarvis/CareerActivity.kt
+index da68c01..3fe5db0 100644
+--- a/app/src/main/java/com/cem/jarvis/CareerActivity.kt
++++ b/app/src/main/java/com/cem/jarvis/CareerActivity.kt
+@@ -1428,7 +1428,7 @@ class CareerActivity : Activity() {
+             ) {
+                 searchJobs(silent = true)
+             }
+-        } else if (isInitialCacheLoading && snap != null && !isSearching) {
++        } else if (snap != null && searchHits.isNotEmpty() && (isInitialCacheLoading || isSearching)) {
+             bindListingsDashboard(listingsDashboardSlot, snap)
+             bindSearchResults(snap, searchFailure != null)
+         } else if (isInitialCacheLoading || isSearching) {
+@@ -1933,6 +1933,23 @@ class CareerActivity : Activity() {
+                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)
+                 dupMap[fp] = (dupMap[fp] ?: 0) + 1
+             }
++            // Surec yeni acildiysa: hesap bitene kadar kayitli basliklar hemen gorunur.
++            if (!warmOk && loaded.isNotEmpty()) {
++                runOnUiThread {
++                    if (isFinishing || isDestroyed || !isInitialCacheLoading || preparedListingsSnapshot != null ||
++                        currentPage != CareerTabMapper.TAB_LISTINGS || !::results.isInitialized
++                    ) return@runOnUiThread
++                    results.removeAllViews()
++                    results.addView(label("Kayıtlı ilanlar · ayrıntılar hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
++                    loaded.take(15).forEach { h ->
++                        results.addView(label(CareerTextCleaner.cleanTitle(h.title).ifBlank { h.title }, 14f, true, primaryText).apply {
++                            setPadding(dp(12), dp(12), dp(12), dp(12))
++                            background = rounded(surfaceRaised, borderColor)
++                            setOnClickListener { openCareerListingUrl(h.url, "Bağlantı açılamadı.") }
++                        }, params(-1, -2, 0, 0, 0, 8))
++                    }
++                }
++            }
+             val sig = buildListingsSignature(
+                 cacheVersion = nextCacheVer,
+                 roleText = roleSnap,
+@@ -3769,10 +3786,15 @@ class CareerActivity : Activity() {
+         searchFailure = null
+         searchDiagnostic = ""
+         if (!silent && ::results.isInitialized) {
+-            results.removeAllViews()
+-            results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
+-                params(-1, -2, 0, 2, 0, 6))
+-            results.addView(CareerUiComponents.skeletonList(this, 3))
++            val shown = preparedListingsSnapshot
++            if (shown != null && searchHits.isNotEmpty()) {
++                bindSearchResults(shown)
++            } else {
++                results.removeAllViews()
++                results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
++                    params(-1, -2, 0, 2, 0, 6))
++                results.addView(CareerUiComponents.skeletonList(this, 3))
++            }
+         }
+         val reqSeq = ++searchSeq
+         val targetModeSnapshot = selectedTargetMode
+@@ -3782,6 +3804,9 @@ class CareerActivity : Activity() {
+         val associateGraduated = prefs.getBoolean("career_associate_graduated", false)
+         val cloudToken = SecureStore.read(this, "bulut")
+         val nextCacheVersion = searchCacheVersion + 1L
++        val previousHits = searchHits
++        val previousDup = searchDuplicateCounts
++        val queryKey = "$selectedCategory|${r.lowercase()}|${p.ifBlank { "Türkiye" }.lowercase()}"
+ 
+         ioExecutor.execute {
+             CareerListingDetailStore.prewarm(prefs)
+@@ -3840,10 +3865,22 @@ class CareerActivity : Activity() {
+                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)
+                 dupMap[fp] = (dupMap[fp] ?: 0) + 1
+             }
+-            val dedupedHits = CareerSearchEngine.deduplicateHits(rawHits).take(200)
+-            val updatedAtMs = if (dedupedHits.isNotEmpty()) System.currentTimeMillis() else searchUpdatedAtMs
+-            if (dedupedHits.isNotEmpty()) {
++            val freshHits = CareerSearchEngine.deduplicateHits(rawHits)
++            // Mevcut ilanlar korunur; yeni bulunanlar one eklenir.
++            val previousQuery = prefs.getString("career_listings_query_v1", null)
++            val nowForCarry = System.currentTimeMillis()
++            val carried = previousHits.filter {
++                CareerRefreshCarry.keep(previousQuery, queryKey, CareerFirstSeenStore.peek(prefs, it.url), nowForCarry)
++            }
++            carried.forEach { h ->
++                val fp = CareerSearchEngine.fingerprint(h.title, h.url)
++                if (fp !in dupMap) dupMap[fp] = previousDup[fp] ?: 1
++            }
++            val dedupedHits = CareerSearchEngine.deduplicateHits(freshHits + carried).take(200)
++            val updatedAtMs = if (freshHits.isNotEmpty()) nowForCarry else searchUpdatedAtMs
++            if (freshHits.isNotEmpty()) {
+                 saveCachedListings(dedupedHits, updatedAtMs)
++                prefs.edit().putString("career_listings_query_v1", queryKey).apply()
+             }
+             if (batch != null && batch.sourceHealth.isNotEmpty()) {
+                 CareerSourceHealthStore.save(prefs, batch.sourceHealth)
+@@ -3859,7 +3896,7 @@ class CareerActivity : Activity() {
+             if (pendingSavedId != null) {
+                 val saved = CareerSavedSearchStore.read(prefs).firstOrNull { it.id == pendingSavedId }
+                 if (saved != null) {
+-                    val validCount = dedupedHits.count {
++                    val validCount = freshHits.count {
+                         CareerContentClassifier.classify(it.title, it.snippet, it.url).isJobListing &&
+                             !CareerDateRules.isExpired(it.title, it.snippet)
+                     }
+@@ -4035,6 +4072,8 @@ class CareerActivity : Activity() {
+         val snap = preparedListingsSnapshot
+         if (!isSearching && !isInitialCacheLoading && snap != null && snap.signature == expectedSig) {
+             bindSearchResults(snap, failed)
++        } else if (isSearching && snap != null && searchHits.isNotEmpty()) {
++            bindSearchResults(snap, failed)
+         } else if (isSearching || isInitialCacheLoading) {
+             results.removeAllViews()
+             results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
+@@ -4049,10 +4088,14 @@ class CareerActivity : Activity() {
+         if (!::results.isInitialized) return
+         results.removeAllViews()
+         if (isSearching) {
+-            results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
+-                params(-1, -2, 0, 2, 0, 6))
+-            results.addView(CareerUiComponents.skeletonList(this, 3))
+-            return
++            val keepList = searchHits.isNotEmpty()
++            results.addView(label(
++                if (keepList) "Yeni ilanlar aranıyor · mevcut liste korunuyor" else "Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…",
++                12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
++            if (!keepList) {
++                results.addView(CareerUiComponents.skeletonList(this, 3))
++                return
++            }
+         }
+         val hasRefreshFailure = failed || searchFailure != null
+         if (hasRefreshFailure) {
+diff --git a/app/src/main/java/com/cem/jarvis/CareerRefreshCarry.kt b/app/src/main/java/com/cem/jarvis/CareerRefreshCarry.kt
+new file mode 100644
+index 0000000..6950061
+--- /dev/null
++++ b/app/src/main/java/com/cem/jarvis/CareerRefreshCarry.kt
+@@ -0,0 +1,11 @@
++package com.cem.jarvis
++
++/** Yenilemede eski ilan listede kalsin mi. Yalniz ayni aramada ve ilk gorulmesi 30 gunden yeni ise. */
++object CareerRefreshCarry {
++    private const val MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L
++
++    fun keep(previousQuery: String?, query: String, firstSeenMs: Long?, nowMs: Long): Boolean {
++        if (previousQuery != null && previousQuery != query) return false
++        return firstSeenMs == null || nowMs - firstSeenMs <= MAX_AGE_MS
++    }
++}
+diff --git a/app/src/test/java/com/cem/jarvis/CareerRefreshCarryTest.kt b/app/src/test/java/com/cem/jarvis/CareerRefreshCarryTest.kt
+new file mode 100644
+index 0000000..1544f79
+--- /dev/null
++++ b/app/src/test/java/com/cem/jarvis/CareerRefreshCarryTest.kt
+@@ -0,0 +1,21 @@
++package com.cem.jarvis
++
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class CareerRefreshCarryTest {
++    private val day = 24L * 60L * 60L * 1000L
++
++    @Test
++    fun keepsRecentListingOfSameQuery() {
++        assertTrue(CareerRefreshCarry.keep("a", "a", 90 * day, 100 * day))
++        assertTrue(CareerRefreshCarry.keep(null, "a", null, 100 * day))
++    }
++
++    @Test
++    fun dropsOtherQueryOrOldListing() {
++        assertFalse(CareerRefreshCarry.keep("a", "b", 99 * day, 100 * day))
++        assertFalse(CareerRefreshCarry.keep("a", "a", 60 * day, 100 * day))
++    }
++}
+-- 
+2.43.0
+
+
+From 0ffe74275abf2d20b5e99ad33030c90059418e92 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 16:01:50 +0300
+Subject: [PATCH 3/3] S15: acilista anahtar cozme yok + gecici acilis suresi
+ olcumu
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_014T5c5uV8458taCrQ3XoQhQ
+---
+ .../main/java/com/cem/jarvis/MainActivity.kt  | 20 ++++++++++++++++++-
+ .../main/java/com/cem/jarvis/SecureStore.kt   |  3 +++
+ 2 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/com/cem/jarvis/MainActivity.kt b/app/src/main/java/com/cem/jarvis/MainActivity.kt
+index 471b2a3..a5af8ff 100644
+--- a/app/src/main/java/com/cem/jarvis/MainActivity.kt
++++ b/app/src/main/java/com/cem/jarvis/MainActivity.kt
+@@ -155,6 +155,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
+ 
+     override fun onCreate(b: Bundle?) {
+         super.onCreate(b)
++        val startAt = android.os.SystemClock.elapsedRealtime()
++        val processMs = startAt - android.os.Process.getStartElapsedRealtime()
+         ThemeManager.init(this)
+         ioExecutor.execute { com.cem.jarvis.media.TmdbAuth.refresh(applicationContext) }
+         ThemeManager.syncSystemBars(window)
+@@ -173,8 +175,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
+         }
+ 
+         store = Store(this)
++        val storeAt = android.os.SystemClock.elapsedRealtime()
+         ThemeManager.addListener(themeListener)
+         buildUi()
++        val uiAt = android.os.SystemClock.elapsedRealtime()
+         lastAppliedThemeSig = themeSignature()
+         val currentConv = store.current()
+         val startupConv = if (store.flag("yeniAcilis", false) && currentConv.msgs.isNotEmpty()) {
+@@ -205,6 +209,19 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
+         FootballMatchScheduler.scheduleIfSelected(applicationContext)
+         CareerMonitorScheduler.scheduleIfEnabled(applicationContext)
+         if (requestedPage == PAGE_HOME) sayGizli(greeting())
++        // GECICI olcum (siyah ekran): yalniz soguk acilista gosterilir, neden bulununca kaldirilacak.
++        if (b == null && processMs < 30_000L) {
++            window.decorView.post {
++                window.decorView.post {
++                    val total = processMs + android.os.SystemClock.elapsedRealtime() - startAt
++                    android.widget.Toast.makeText(
++                        this,
++                        "Açılış ms: süreç $processMs · kayıt ${storeAt - startAt} · arayüz ${uiAt - storeAt} · toplam $total",
++                        android.widget.Toast.LENGTH_LONG
++                    ).show()
++                }
++            }
++        }
+     }
+ 
+     override fun onResume() {
+@@ -1469,7 +1486,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
+     }
+ 
+     private fun keyField(col: LinearLayout, hintText: String, prefKey: String) {
+-        val hasStoredKey = if (prefKey == "finnhub") FinanceKeyStore.hasKey(this) else store.str(prefKey).isNotBlank()
++        // Acilista Keystore cozmesi yapilmaz; yalniz kaydin varligina bakilir.
++        val hasStoredKey = SecureStore.has(this, prefKey) || (prefKey == "finnhub" && FinanceKeyStore.hasKey(this))
+         val e = Ui.input(this, if (hasStoredKey) "$hintText (kayıtlı — değiştirmek için yaz)" else hintText)
+         e.tag = hintText
+         e.setSingleLine()
+diff --git a/app/src/main/java/com/cem/jarvis/SecureStore.kt b/app/src/main/java/com/cem/jarvis/SecureStore.kt
+index 7e9272c..8e52552 100644
+--- a/app/src/main/java/com/cem/jarvis/SecureStore.kt
++++ b/app/src/main/java/com/cem/jarvis/SecureStore.kt
+@@ -48,6 +48,9 @@ object SecureStore {
+         true
+     } catch (e: Exception) { false }
+ 
++    /** Kayit var mi; Keystore cozmesi yapmaz. */
++    fun has(ctx: Context, k: String): Boolean = prefs(ctx).contains(k)
++
+     fun remove(ctx: Context, k: String) {
+         prefs(ctx).edit().remove(k).apply()
+     }
+-- 
+2.43.0
+
