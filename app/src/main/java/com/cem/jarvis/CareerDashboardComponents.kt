@@ -44,7 +44,9 @@ data class CareerRichListing(
     val publishDayMs: Long?,
     val firstSeenAtMs: Long,
     val lastSeenAtMs: Long,
-    val dupCount: Int = 1
+    val dupCount: Int = 1,
+    /** true: publishDayMs yayin tarihinden degil, ilk gorulmeden turetildi. */
+    val publishFromSeen: Boolean = false
 ) {
     val cleanTitle: String get() = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
     val cleanSnippet: String get() = CareerTextCleaner.cleanSnippet(hit.snippet, cleanTitle)
@@ -54,7 +56,11 @@ data class CareerDayEvent(
     val listing: CareerRichListing,
     val kind: CareerDayEventKind,
     val dayMs: Long
-)
+) {
+    /** Yayin tarihi bilinmiyorsa 'Yayimlandi' denmez. */
+    val label: String
+        get() = if (kind == CareerDayEventKind.PUBLISH && listing.publishFromSeen) "İlk görüldü" else kind.label
+}
 
 data class CareerDayBucket(
     val dayStartMs: Long,
@@ -245,8 +251,10 @@ object CareerDashboardEngine {
 
             val startDayMs = parseTurkishDateDayMillis(startText)
             val deadlineDayMs = parseTurkishDateDayMillis(deadlineText)
-            val publishDayMs = parseTurkishDateDayMillis(publishText)
+            val parsedPublishDayMs = parseTurkishDateDayMillis(publishText)
+            val publishDayMs = parsedPublishDayMs
                 ?: seenAt.takeIf { it > 0L }?.let(::startOfDayMillis)
+            val publishFromSeen = parsedPublishDayMs == null && publishDayMs != null
 
             out += CareerRichListing(
                 hit = hit,
@@ -267,7 +275,8 @@ object CareerDashboardEngine {
                 publishDayMs = publishDayMs,
                 firstSeenAtMs = seenAt,
                 lastSeenAtMs = seenAt,
-                dupCount = dupCount
+                dupCount = dupCount,
+                publishFromSeen = publishFromSeen
             )
         }
         return out
