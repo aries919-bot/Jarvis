@@ -4504,6 +4504,7 @@ class CareerActivity : Activity() {
         listingStatus: String?,
         storedDeadline: String?,
         documentText: String? = null,
+        reuse: Pair<LinearLayout, android.app.Dialog>? = null,
         onSaved: () -> Unit = {}
     ) {
         val cleanedTitle = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
@@ -4617,7 +4618,7 @@ class CareerActivity : Activity() {
             else -> accentTextColor
         }
 
-        UiEffects.showBottomSheet(this, "İlan Ayrıntısı") { body, dlg ->
+        val fillSheet: (LinearLayout, android.app.Dialog) -> Unit = { body, dlg ->
             // Üst aksiyon çubuğu: geri, zil, paylaş, kaydet
             var isSavedNow = isUrlSaved(hit.url)
             val topActions = LinearLayout(this).apply {
@@ -4690,11 +4691,12 @@ class CareerActivity : Activity() {
             topActions.addView(sheetBookmarkBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(4) })
             body.addView(topActions)
 
+            // Pencere kapanmaz; belge gelince icerik ayni pencerede yenilenir.
             fun reopenWithDocument(text: String) {
-                dlg.dismiss()
+                if (!dlg.isShowing) return
                 showHitDetailSheet(
                     hit, categoryLabel, eligibility, matchScore, matchReason,
-                    facts, classification, listingStatus, storedDeadline, text, onSaved
+                    facts, classification, listingStatus, storedDeadline, text, body to dlg, onSaved
                 )
             }
 
@@ -5205,6 +5207,21 @@ class CareerActivity : Activity() {
                 openCareerListingUrl(appLink, "Bağlantı açılamadı.")
             }, LinearLayout.LayoutParams(0, dp(48), 1.15f))
             body.addView(bottomBar)
+        }
+        if (reuse == null) {
+            UiEffects.showBottomSheet(this, "İlan Ayrıntısı", fillSheet)
+        } else {
+            val (body, dlg) = reuse
+            body.removeAllViews()
+            fillSheet(body, dlg)
+            // Icerik buyurse pencere yuksekligi yine %82 ile sinirli kalir.
+            val sheet = body.parent?.parent as? android.view.View
+            sheet?.post {
+                val maxH = (resources.displayMetrics.heightPixels * 0.82f).toInt()
+                if (sheet.height > maxH) {
+                    sheet.layoutParams = FrameLayout.LayoutParams(-1, maxH, Gravity.BOTTOM)
+                }
+            }
         }
     }
 
