@@ -25,6 +25,11 @@ class CareerActivity : Activity() {
     companion object {
         const val EXTRA_OPEN_KPSS = "open_kpss"
         private const val REQ_PICK_PDF_OCR = 9401
+
+        // S5: ayni surecte Kariyer ekranina tekrar girince JSON cozme ve ozet hesabini atla.
+        @Volatile private var warmKey: String? = null
+        @Volatile private var warmHits: List<Net.Hit>? = null
+        @Volatile private var warmSnap: Any? = null
     }
 
     private val prefs by lazy { getSharedPreferences("j", MODE_PRIVATE) }
@@ -1872,7 +1877,14 @@ class CareerActivity : Activity() {
 
         ioExecutor.execute {
             CareerListingDetailStore.prewarm(prefs)
-            val arr = runCatching { JSONArray(raw) }.getOrNull()
+            val warmKeyNow = buildListingsSignature(
+                cacheVersion = nextCacheVer, roleText = roleSnap, placeText = placeSnap, targetMode = modeSnap,
+                sectorFilter = sectorSnap, eduFilter = eduSnap, tabFilter = filterSnap, advFilter = advSnap,
+                associateGraduated = assocSnap, cvSnapshot = cvSnap
+            ) + "|" + cachedTs + "|" + raw.length + "|" + prefs.all.hashCode() + "|" +
+                ((System.currentTimeMillis() + java.util.TimeZone.getDefault().rawOffset) / 86_400_000L)
+            val warmOk = warmKey == warmKeyNow && warmHits != null && warmSnap != null
+            val arr = if (warmOk) null else runCatching { JSONArray(raw) }.getOrNull()
             val loaded = ArrayList<Net.Hit>(arr?.length() ?: 0)
             if (arr != null) {
                 for (i in 0 until arr.length()) {
@@ -1885,6 +1897,7 @@ class CareerActivity : Activity() {
                     }
                 }
             }
+            if (warmOk) loaded.addAll(warmHits.orEmpty())
             val dupMap = HashMap<String, Int>(loaded.size.coerceAtLeast(16))
             loaded.forEach { h ->
                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)
@@ -1902,7 +1915,7 @@ class CareerActivity : Activity() {
                 associateGraduated = assocSnap,
                 cvSnapshot = cvSnap
             )
-            val snapshot = computePreparedListingsSnapshotBg(
+            val snapshot = if (warmOk) (warmSnap as PreparedListingsSnapshot) else computePreparedListingsSnapshotBg(
                 signature = sig,
                 hits = loaded,
                 dupMap = dupMap,
@@ -1918,6 +1931,9 @@ class CareerActivity : Activity() {
                 existingRich = null,
                 existingDashboardSig = ""
             )
+            if (!warmOk && loaded.isNotEmpty()) {
+                warmHits = loaded; warmSnap = snapshot; warmKey = warmKeyNow
+            }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 isInitialCacheLoading = false
@@ -1927,7 +1943,7 @@ class CareerActivity : Activity() {
                     searchDuplicateCounts = dupMap
                     searchCacheVersion = nextCacheVer
                     hasSearchRun = true
-                    searchDiagnostic = "Önbellekten yüklendi (${loaded.size} kayıt)"
+                    searchDiagnostic = "Önbellekten yüklendi (${loaded.size} kayıt)" + (if (warmOk) " · hızlı" else "")
                     preparedListingsSnapshot = snapshot
                     lastObservedResumeSig = resumeDataSignature()
                     if (::search.isInitialized) search.text = "Yenile"
