@@ -40,3 +40,6 @@ Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisi
 1. S7 ayrinti titremesi (uygunluk onbellegi: CareerExpandedEligibility.kt onbellek anahtari + CareerActivity), S8 gun seridi, S9 CV formu, S10 kaynaklar, S11 OCR testi, S12 kadro bazinda uygunluk + sabit alt cubuk, S13 AI Studio metni.
 2. S1-S6 icin TEK derleme + push (Cem onayiyla), sonra telefon testi: SBB ilaninda beyaz ekran yok; sohbette klavye kapanmiyor; iptal ilan kartinda "Iptal edildi"; ikinci cip satiri adlari; Kariyer ikinci giriste "hizli"; soguk acilista siyah kare yok.
 - Acik: "Tarih yok" grubu kontrol; gorev yeri tek il gorunuyor; il bazli kontenjan tablosu okunmuyor; uygunluk motoru 20.000 karakter.
+
+## Güncel (5 Aralık 23:00)
+- Güncel plan ve işaretler: gorevler/plan_s29_s32.md. Adım kayıtları: gorevler/sNN_kayit.md.
