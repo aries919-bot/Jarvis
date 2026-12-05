@@ -3,14 +3,20 @@
 Not: harita.sh bu oturumda çalıştırılamadı (kabuk yok); docs/HARITA.md (190 KB) yeniden üretilmedi. Bu ek, el ile yazıldı. Repo ile çelişirse repo doğrudur. Dal: is/nitelik-yas-iptal (son kod commit'i 88eafc4).
 
 ## CV modülü (app/src/main/java/com/cem/jarvis/)
-Bu oturumda dosyalar okunarak doğrulandı:
-- CareerCvSections.kt (2,9 KB): CV düz metnini 9 bölüme ayırır (split) ve geri birleştirir (join). Bölüm: Ad soyad ve iletişim, Profil özeti, Eğitim, İş/staj, Beceriler, Sertifika/belge/ehliyet, Projeler, KPSS, İş hedefi. Başlık takma adları tanınır; tanınmayan satır bulunduğu bölümde kalır. isFilled: [yer tutucu] ve etiket dışında yazı varsa bölüm dolu.
+Dosyalar bu oturumda okunarak doğrulandı:
+- CareerCvSections.kt (2,9 KB): CV düz metnini 9 bölüme ayırır (split) ve geri birleştirir (join). Bölümler: Ad soyad ve iletişim, Profil özeti, Eğitim, İş/staj, Beceriler, Sertifika/belge/ehliyet, Projeler, KPSS, İş hedefi. Başlık takma adları tanınır; tanınmayan satır bulunduğu bölümde kalır. isFilled: [yer tutucu] ve etiket dışında yazı varsa bölüm dolu.
 - CareerCvDocument.kt (2,4 KB): CV'yi önizleme ve PDF için Block(TITLE/HEADING/BODY) listesine çevirir; doldurulmamış [yer tutucu] çıkmaz. wrap: kelime kaydırma, sığmayan tek kelime harflerden bölünür.
 - CareerCvPdf.kt (2,6 KB): A4 PDF'i yalnız cihazda üretir (PdfDocument). S37: başlık için sayfa sonunda en az 60 pt yer şartı.
 - CareerCvAi.kt (3,0 KB): Boş bölümlere satır dağıtmak için AI istemi. AI yalnız "satır=bölüm" numarası döndürür, metin yazmaz. Ad, iletişim, adres, e-posta, telefon, bağlantı içeren satırlar ve adın geçtiği satırlar gönderilmez. apply: yalnız ayrılmamış satırlar veya boş bölüme gidecek satırlar taşınır, metin değişmez.
 - Testler: CareerCvSectionsTest, CareerCvDocumentTest, CareerCvAiTest, CareerPdfPagesTest.
 
-Yalnız dosya adı ve boyutu görüldü, içerik bu oturumda okunmadı: CareerPdfPages.kt (1,1 KB), CareerCancelNotice.kt (0,5 KB), CareerRefreshCarry.kt (0,5 KB), CareerFirstSeenStore.kt (2,5 KB), CareerSourceGaps.kt (0,8 KB), CareerTitleQuota.kt (1,4 KB).
+## İlan yardımcıları (hepsi saf Kotlin, okundu)
+- CareerPdfPages.kt: sayfa bazında karar. 60 karakterden az yazı katmanı olan sayfa OCR'a gider (en çok 30 sayfa, MAX_OCR_PAGES); merge uzun olanı seçer; note kullanıcıya "okunamadı / OCR ile okundu, resmî ilandan teyit edin" notu üretir.
+- CareerTitleQuota.kt: başlıktaki "20 uzman yardımcısı alacak" gibi ifadelerden kadro sayısı (S25). İki sayı yalnız "7 engelli ve 6 eski ..." gibi bağlanmışsa toplanır; 1..100.000 dışı null.
+- CareerCancelNotice.kt: yalnız başlıkta "iptal" sözcüğü varsa iptal sayar; tahmin yok.
+- CareerRefreshCarry.kt: yenilemede eski ilan yalnız aynı aramada ve ilk görülmesi 30 günden yeniyse listede kalır.
+- CareerSourceGaps.kt: katalogda olup tarama raporunda kaydı olmayan kaynaklar (alan adına göre bir kez); needsLogin = kariyerkapisi.gov.tr, turkiye.gov.tr, cbiko.gov.tr. UYARI: ExternalLinks.needsEDevletLogin ile aynı mantığın ikinci kopyası; esube.iskur.gov.tr yalnız ExternalLinks'te var. Birleştirme CareerSourceGapsTest etkileyebilir, test çalıştırılabilen oturumda yapılmalı.
+- Okunmadı: CareerFirstSeenStore.kt (2,5 KB).
 
 ## Dış bağlantılar
 - ExternalLinks.kt (2,5 KB): tüm dış https adresleri UrlSafety'den geçer. SBB ilanDetay adresi ana girişe çevrilir (Referer olmadan sahte 404). S38: kariyerkapisi.gov.tr, kariyerkapisi.cbiko.gov.tr, isealimkariyerkapisi.cbiko.gov.tr, turkiye.gov.tr, esube.iskur.gov.tr için "e-Devlet ile giriş gerekir" notu (needsEDevletLogin). Test: ExternalLinksTest.
