@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- S6: Android 12+ sistem acilis ekrani koyu arka planla acilsin (siyah kare olmasin).
+         Hedef yol: app/src/main/res/values-v31/themes.xml. values/themes.xml ile ayni ogeler + splash ogesi. -->
+    <style name="AriesTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">#0A0714</item>
+        <item name="android:colorAccent">#8B5CF6</item>
+        <item name="android:colorBackground">#0A0714</item>
+        <item name="android:textColorPrimary">#F5F3FF</item>
+        <item name="android:textColorSecondary">#B8AEDC</item>
+        <item name="android:textColorHighlight">#408B5CF6</item>
+        <item name="android:windowSplashScreenBackground">#0A0714</item>
+    </style>
+</resources>
