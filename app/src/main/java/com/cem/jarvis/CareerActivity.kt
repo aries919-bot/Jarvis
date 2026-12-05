@@ -1383,15 +1383,28 @@ class CareerActivity : Activity() {
         } else {
             "Gelişmiş Filtre"
         }
-        quickToolsRow.addView(chipButton(advLabel, advancedFilter.hasActiveFilters()) {
-            showAdvancedFilterSheet(isDaily = false)
-        }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("Haritada Ara (OSM)", false) {
-            showOsmJobMapSheet()
-        }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("Kaynak Kontrol Paneli", false) {
-            showSourceHealthSheet()
-        }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
+        // S19: Gelismis Filtre, Haritada Ara ve Kaynak Kontrol tek menude.
+        var toolsChipRef: android.view.View? = null
+        val toolsLabel = if (advancedFilter.hasActiveFilters()) "Araçlar (${advancedFilter.activeCount()}) ▾" else "Araçlar ▾"
+        val toolsChip = chipButton(toolsLabel, advancedFilter.hasActiveFilters()) {
+            toolsChipRef?.let { anchor ->
+                val pm = android.widget.PopupMenu(this, anchor)
+                pm.menu.add(0, 1, 0, advLabel)
+                pm.menu.add(0, 2, 1, "Haritada Ara (OSM)")
+                pm.menu.add(0, 3, 2, "Kaynak Kontrol Paneli")
+                pm.setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> showAdvancedFilterSheet(isDaily = false)
+                        2 -> showOsmJobMapSheet()
+                        3 -> showSourceHealthSheet()
+                    }
+                    true
+                }
+                pm.show()
+            }
+        }
+        toolsChipRef = toolsChip
+        quickToolsRow.addView(toolsChip, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
         quickToolsRow.addView(chipButton("Detaylı Profil (9)", false) {
             CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
                 requestListingsSnapshotRefresh(showDashboardSkeleton = false)
