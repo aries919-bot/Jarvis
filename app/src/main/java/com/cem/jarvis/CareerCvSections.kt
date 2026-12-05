@@ -23,6 +23,14 @@ object CareerCvSections {
         (s.aliases + s.heading).filter { it.isNotEmpty() }.map { key(it) to i }
     }.toMap()
 
+    private val placeholder = Regex("\\[[^\\]]*\\]")
+
+    /** Yer tutucu, etiket ve tire disinda yazi varsa bolum dolu sayilir. */
+    fun isFilled(body: String): Boolean = placeholder.replace(body, "").lines().any { line ->
+        val rest = line.trim().trim('-', '•', ' ')
+        rest.isNotEmpty() && !rest.endsWith(":")
+    }
+
     fun split(text: String): List<String> {
         val parts = List(sections.size) { StringBuilder() }
         var current = 0

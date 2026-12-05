@@ -3192,11 +3192,6 @@ class CareerActivity : Activity() {
         ringRow.addView(ringInfo, LinearLayout.LayoutParams(0, -2, 1f))
         ringCard.addView(ringRow)
 
-        val missingWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        ringCard.addView(missingWrap)
         pageContent.addView(ringCard, params(-1, -2, 0, 2, 0, 10))
 
         val cvCard = panel()
@@ -3215,11 +3210,41 @@ class CareerActivity : Activity() {
         }
         sectionBox.addView(button("CV PDF yükle") { launchCvPdfPicker() }, params(-1, dp(48), 0, 8, 0, 0))
         sectionBox.addView(button("AI ile boş bölümleri doldur") { fillCvSectionsWithAi() }, params(-1, dp(48), 0, 8, 0, 0))
+        val sectionBadges = ArrayList<TextView>()
+        val sectionArrows = ArrayList<TextView>()
         CareerCvSections.sections.forEachIndexed { index, section ->
-            sectionBox.addView(label(section.label, 13f, true, primaryText), params(-1, -2, 0, 10, 0, 4))
-            val input = field(CareerCvSections.split(cvValue)[index], section.label, true).apply {
+            val header = Ui.row(this).apply {
+                background = rounded(bgColor, borderColor)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                minimumHeight = dp(52)
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+            }
+            header.addView(label(section.label, 13f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
+            val badge = label("", 11f, true, muted)
+            val arrow = label("▾", 14f, true, muted)
+            header.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
+            header.addView(arrow)
+            sectionBadges.add(badge)
+            sectionArrows.add(arrow)
+            sectionBox.addView(header, params(-1, -2, 0, 8, 0, 0))
+            val input = field(CareerCvSections.split(cvValue)[index], "${section.label} bilgilerini yaz", true).apply {
+                minLines = 2
                 setHorizontallyScrolling(false)
                 background = rounded(bgColor, borderColor)
+                visibility = android.view.View.GONE
+            }
+            header.setOnClickListener {
+                val open = input.visibility == android.view.View.GONE
+                sectionFields.forEachIndexed { i, other ->
+                    other.visibility = android.view.View.GONE
+                    sectionArrows[i].text = "▾"
+                }
+                if (open) {
+                    input.visibility = android.view.View.VISIBLE
+                    arrow.text = "▴"
+                }
             }
             input.addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -3232,7 +3257,7 @@ class CareerActivity : Activity() {
                 }
             })
             sectionFields.add(input)
-            sectionBox.addView(input, params(-1, -2, 0, 0, 0, 0))
+            sectionBox.addView(input, params(-1, -2, 0, 4, 0, 0))
         }
         sectionBox.addView(button("Uygunluk bilgileri (doğum yılı, askerlik...)") {
             CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
@@ -3247,82 +3272,21 @@ class CareerActivity : Activity() {
         cvCard.addView(cv, params(-1, dp(400), 0, 8, 0, 8))
         val counter = label("", 11f, false, muted)
 
-        fun jumpToPlaceholder(placeholder: String) {
-            val fullText = cv.text.toString()
-            val start = fullText.indexOf(placeholder)
-            if (start < 0) return
-            cv.visibility = android.view.View.VISIBLE
-            val end = (start + placeholder.length).coerceAtMost(fullText.length)
-            cv.requestFocus()
-            cv.setSelection(start, end)
-            pageScroll.post {
-                val targetY = (cvCard.top + cv.top - dp(12)).coerceAtLeast(0)
-                pageScroll.smoothScrollTo(0, targetY)
-            }
-            toast("Eksik alan seçildi; doğrudan yazarak doldurabilirsin.")
-        }
-
         fun updateCounter() {
             val rawText = cv.text.toString()
-            val analysis = CareerCvMetrics.analyze(rawText)
-            ringView.progress = analysis.completionPercent / 100f
-            ringView.centerText = "%${analysis.completionPercent}"
-            val missingPlaceholderCount = analysis.missingPlaceholders.size
-            val missingSectionCount = analysis.missingSections.size
-            val totalMissingCount = missingPlaceholderCount + missingSectionCount
-            if (totalMissingCount == 0 && analysis.wordCount >= 35) {
-                ringSummary.text = "%${analysis.completionPercent} tamamlandı · ${analysis.wordCount} kelime"
-                ringSummary.setTextColor(successColor)
-            } else {
-                ringSummary.text = "${analysis.wordCount} kelime · $totalMissingCount eksik/kontrol alanı"
-                ringSummary.setTextColor(accentTextColor)
+            val values = CareerCvSections.split(rawText)
+            val filled = values.map { CareerCvSections.isFilled(it) }
+            val done = filled.count { it }
+            val total = CareerCvSections.sections.size
+            ringView.progress = done / total.toFloat()
+            ringView.centerText = "$done/$total"
+            ringSummary.text = "$done/$total bölüm dolu"
+            ringSummary.setTextColor(if (done == total) successColor else accentTextColor)
+            filled.forEachIndexed { i, ok ->
+                sectionBadges[i].text = if (ok) "✓" else "Eksik"
+                sectionBadges[i].setTextColor(if (ok) successColor else warningColor)
             }
-            counter.text = "Kelime: ${analysis.wordCount} · Yer tutucu: $missingPlaceholderCount · Eksik başlık: $missingSectionCount"
-
-            missingWrap.removeAllViews()
-            if (analysis.missingPlaceholders.isEmpty() && analysis.missingSections.isEmpty()) {
-                missingWrap.addView(
-                    CareerUiComponents.statusPill(
-                        this,
-                        "Temel CV alanları tamam",
-                        successColor,
-                        androidx.core.graphics.ColorUtils.setAlphaComponent(tokens.greenFill, if (tokens.isLight) 26 else 38),
-                        androidx.core.graphics.ColorUtils.setAlphaComponent(successColor, 120)
-                    ),
-                    LinearLayout.LayoutParams(-2, -2)
-                )
-            } else {
-                val hintLabel = if (analysis.missingPlaceholders.isNotEmpty()) "DOKUNUP TAMAMLA" else "EKSİK TEMEL BİLGİLER"
-                missingWrap.addView(label(hintLabel, 10f, true, muted))
-                val scroller = HorizontalScrollView(this).apply {
-                    isHorizontalScrollBarEnabled = false
-                    overScrollMode = android.view.View.OVER_SCROLL_NEVER
-                }
-                val chipsRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                analysis.missingPlaceholders.take(10).forEach { token ->
-                    val shortTitle = token.removePrefix("[").removeSuffix("]").let {
-                        if (it.length > 26) it.take(24) + "…" else it
-                    }
-                    chipsRow.addView(chipButton(shortTitle, false) {
-                        jumpToPlaceholder(token)
-                    }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-                }
-                analysis.missingSections.take(5).forEach { sec ->
-                    chipsRow.addView(chipButton("+ $sec", false) {
-                        val addition = "\n$sec: "
-                        cv.visibility = android.view.View.VISIBLE
-                        cv.append(addition)
-                        cv.requestFocus()
-                        cv.setSelection(cv.text.length)
-                        toast("$sec satırı eklendi; bilginizi yazabilirsiniz.")
-                    }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-                }
-                scroller.addView(chipsRow)
-                missingWrap.addView(scroller, params(-1, dp(52), 0, 2, 0, 0))
-            }
+            counter.text = "Kelime: ${CareerCvMetrics.analyze(rawText).wordCount}"
         }
 
         cv.addTextChangedListener(object : android.text.TextWatcher {
@@ -3393,13 +3357,6 @@ class CareerActivity : Activity() {
         cvCard.addView(cvActions, params(-1, dp(48), 0, 8, 0, 0))
         pageContent.addView(cvCard, params(-1, -2, 0, 0, 0, 10))
 
-        val note = panel()
-        note.addView(label("Tamamlaman gereken bilgiler", 15f, true, primaryText))
-        note.addView(label(
-            "• Ad-soyad ve iletişim bilgileri\n• Mezun olduğun lisenin tam adı ve mezuniyet yılı\n• Varsa staj / iş deneyimi, kurum ve tarihler\n• Varsa sertifikalar, ehliyet ve ek belgeler\n• Varsa tamamladığın projeler ve ölçülebilir görevler",
-            12f, false, muted
-        ))
-        pageContent.addView(note, params(-1, -2, 0, 0, 0, 12))
     }
 
     private fun buildTrackingPage() {

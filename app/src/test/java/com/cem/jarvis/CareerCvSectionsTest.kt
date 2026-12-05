@@ -16,4 +16,12 @@ class CareerCvSectionsTest {
         assertEquals(once, CareerCvSections.join(CareerCvSections.split(once)))
         assertEquals("Ad\n\nTEKNİK BECERİLER\nPLC\n\nKPSS\n-", once)
     }
+
+    @Test fun placeholdersAndDashesAreNotFilled() {
+        assertEquals(false, CareerCvSections.isFilled(""))
+        assertEquals(false, CareerCvSections.isFilled("-\n[YILI EKLE]"))
+        assertEquals(false, CareerCvSections.isFilled("Lise adı: [OKULUN TAM\nADINI EKLE]\nAlan: [DAL]"))
+        assertEquals(true, CareerCvSections.isFilled("Lise adı: Örnek Lisesi\nAlan: [DAL]"))
+        assertEquals(true, CareerCvSections.isFilled("PLC"))
+    }
 }
