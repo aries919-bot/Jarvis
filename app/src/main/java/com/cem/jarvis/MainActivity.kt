@@ -1735,7 +1735,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             val (r, t) = m
             chatBox.addView(Ui.line(this, labelOf(r), t, emptyList(), { speakNow(t) }, { v -> oyGonder(v, t) }, emptyList(), null, i == lastAries))
         }
-        chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        chatScroll.post { chatScroll.getChildAt(0)?.let { chatScroll.scrollTo(0, it.bottom) } }
     }
 
     private fun oyGonder(v: Int, t: String) {
@@ -1754,7 +1754,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val onSuggest: ((String) -> Unit)? = if (oneri) { s -> suggestTap(s) } else null
         chatBox.addView(Ui.line(this, who, text, srcs, { speakNow(text) }, { v -> oyGonder(v, text) },
             if (oneri) listOf("Başka bir fikir", "Daha kısa anlat") else emptyList(), onSuggest, aries))
-        chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        chatScroll.post { chatScroll.getChildAt(0)?.let { chatScroll.scrollTo(0, it.bottom) } }
     }
 
     private fun clearSuggest() {
@@ -1781,7 +1781,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val v = Ui.line(this, "J", "Düşünüyorum…")
         thinkingView = v
         chatBox.addView(v)
-        chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        chatScroll.post { chatScroll.getChildAt(0)?.let { chatScroll.scrollTo(0, it.bottom) } }
     }
 
     private fun orbThink(st: Int) {
