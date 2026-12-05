@@ -2531,7 +2531,7 @@ class CareerActivity : Activity() {
                         background = Ui.pressable(this@CareerActivity, rounded(surfaceRaised, borderColor), 12)
                         isClickable = true
                         isFocusable = true
-                        contentDescription = "${ev.kind.label}: ${ev.listing.cleanTitle}"
+                        contentDescription = "${ev.label}: ${ev.listing.cleanTitle}"
                         setOnClickListener {
                             ThemeManager.performHaptic(this)
                             openRichListingDetail(ev.listing)
@@ -2540,7 +2540,7 @@ class CareerActivity : Activity() {
                     row.addView(
                         CareerUiComponents.statusPill(
                             this,
-                            ev.kind.label,
+                            ev.label,
                             tagColor,
                             androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, if (tokens.isLight) 24 else 38),
                             androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, 110)
@@ -2766,7 +2766,7 @@ class CareerActivity : Activity() {
                 card.addView(
                     CareerUiComponents.statusPill(
                         this,
-                        ev.kind.label,
+                        ev.label,
                         tagColor,
                         androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, if (tokens.isLight) 24 else 38),
                         androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, 110)
