@@ -776,6 +776,9 @@ object Ui {
             tv.setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
         } else {
             tv.setTextColor(t.text)
+            tv.typeface = android.graphics.Typeface.SERIF
+            tv.setLineSpacing(0f, 1.35f)
+            tv.setPadding(dp(ctx, 4), 0, dp(ctx, 4), 0)
         }
         box.addView(tv, LinearLayout.LayoutParams(if (me || sys) -2 else -1, -2))
         outer.addView(box, lp)
