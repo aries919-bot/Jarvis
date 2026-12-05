@@ -4407,6 +4407,8 @@ class CareerActivity : Activity() {
         parent.addView(row)
     }
 
+    private val expandedCards = HashSet<String>()
+
     private fun showHitPrepared(
         index: Int,
         prepared: PreparedCardItem,
@@ -4538,12 +4540,15 @@ class CareerActivity : Activity() {
         }
         card.addView(metaRow)
 
+        // Kapali kart: baslik, uygunluk, son basvuru, kadro. Kalani dokununca acilir.
+        val more = Ui.column(this)
+
         val badgeTone = when (verificationLevel) {
             CareerVerificationLevel.OFFICIAL_DIRECT -> successColor
             CareerVerificationLevel.TRUSTED_INDEXED -> accentTextColor
             CareerVerificationLevel.SEARCH_UNVERIFIED -> warningColor
         }
-        card.addView(label(verificationLabel, 10f, true, badgeTone))
+        more.addView(label(verificationLabel, 10f, true, badgeTone))
 
         val deadlineTone = when {
             isInactive -> dangerColor
@@ -4561,30 +4566,30 @@ class CareerActivity : Activity() {
         }
         when (structured) {
             is CareerCardStructuredFields.PublicFields -> {
-                addFieldLine(card, "Kurum / Şirket", structured.institution)
-                addFieldLine(card, "Pozisyon", structured.cadreTitle)
+                addFieldLine(more, "Kurum / Şirket", structured.institution)
+                addFieldLine(more, "Pozisyon", structured.cadreTitle)
                 if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
                 if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText.takeIf { it.isNotBlank() && it != "--" } ?: displayQuota?.takeIf { it.isNotBlank() }?.let { q -> val d = q.filter { c -> c.isDigit() || c == '.' }; if (d.isNotBlank()) "$d kadro" else q } ?: structured.quotaText)
-                if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
+                if (structured.salaryText != "--") addFieldLine(more, "Ücret / Maaş", structured.salaryText, successColor)
             }
             is CareerCardStructuredFields.PrivateFields -> {
-                addFieldLine(card, "Kurum / Şirket", structured.company)
-                addFieldLine(card, "Pozisyon", structured.position)
+                addFieldLine(more, "Kurum / Şirket", structured.company)
+                addFieldLine(more, "Pozisyon", structured.position)
                 if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
                 if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText.takeIf { it.isNotBlank() && it != "--" } ?: displayQuota?.takeIf { it.isNotBlank() }?.let { q -> val d = q.filter { c -> c.isDigit() || c == '.' }; if (d.isNotBlank()) "$d kadro" else q } ?: structured.quotaText)
-                if (structured.workType != "--") addFieldLine(card, "Çalışma Biçimi", structured.workType)
-                if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
+                if (structured.workType != "--") addFieldLine(more, "Çalışma Biçimi", structured.workType)
+                if (structured.salaryText != "--") addFieldLine(more, "Ücret / Maaş", structured.salaryText, successColor)
             }
         }
         if (prepared.duplicateSourceCount > 1) {
-            card.addView(label("${prepared.duplicateSourceCount} kaynakta görüldü · eşleşme %$matchScore", 10f, true, accentTextColor))
+            more.addView(label("${prepared.duplicateSourceCount} kaynakta görüldü · eşleşme %$matchScore", 10f, true, accentTextColor))
         } else if (documentResult != null) {
             val basis = if (documentResult.verdict == ExpandedVerdict.NOT_ELIGIBLE) "Resmî belgeye göre engel şart var"
                 else if (documentResult.percentText.isBlank()) "Belgeden şartlar doğrulanamadı"
                 else "Resmî belgeye göre eşleşme: ${documentResult.percentText}"
-            card.addView(label(basis, 10f, false, muted))
+            more.addView(label(basis, 10f, false, muted))
         } else {
-            card.addView(label("Profil ön eşleşmesi: %$matchScore", 10f, false, muted))
+            more.addView(label("Profil ön eşleşmesi: %$matchScore", 10f, false, muted))
         }
 
         val actions = LinearLayout(this).apply {
@@ -4612,18 +4617,22 @@ class CareerActivity : Activity() {
         actions.addView(primaryButton(if (isKariyerKapisi) "Resmî sayfada aç" else "İlanı aç") {
             openCareerListingUrl(hit.url, "Bağlantı açılamadı.")
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) })
-        card.addView(actions)
+        more.addView(actions)
+        val toggle = label("", 11f, true, accentTextColor).apply { gravity = Gravity.END }
+        fun showMore(open: Boolean) {
+            more.visibility = if (open) android.view.View.VISIBLE else android.view.View.GONE
+            toggle.text = if (open) "Kapat ▴" else "Ayrıntılar ▾"
+        }
+        showMore(hit.url in expandedCards)
+        card.addView(toggle)
+        card.addView(more)
 
         outerCard.isClickable = true
         outerCard.setOnClickListener {
             ThemeManager.performHaptic(outerCard)
-            showHitDetailSheet(
-                hit, categoryLabel, eligibility, matchScore, matchReason,
-                facts, classification, prepared.listingStatus, storedDeadline
-            ) {
-                savedNow = isUrlSaved(hit.url)
-                Ui.swapIcon(bookmarkBtn, "bookmark", if (savedNow) Pal.ACCENT_TEXT else Pal.MUTED)
-            }
+            val open = hit.url !in expandedCards
+            if (open) expandedCards.add(hit.url) else expandedCards.remove(hit.url)
+            showMore(open)
         }
         parent.addView(outerCard, params(-1, -2, 0, 0, 0, 8))
     }
