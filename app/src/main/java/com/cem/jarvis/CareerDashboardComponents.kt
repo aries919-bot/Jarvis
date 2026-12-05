@@ -59,7 +59,11 @@ data class CareerDayEvent(
 ) {
     /** Yayin tarihi bilinmiyorsa 'Yayimlandi' denmez. */
     val label: String
-        get() = if (kind == CareerDayEventKind.PUBLISH && listing.publishFromSeen) "İlk görüldü" else kind.label
+        get() = when {
+            kind == CareerDayEventKind.PUBLISH && listing.publishFromSeen -> "İlk görüldü"
+            kind == CareerDayEventKind.DEADLINE && listing.deadlineSummary.isExpired -> "Süresi doldu"
+            else -> kind.label
+        }
 }
 
 data class CareerDayBucket(
@@ -176,7 +180,8 @@ object CareerDashboardEngine {
     fun collectRichListings(
         prefs: SharedPreferences,
         searchHits: List<Net.Hit>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        recentExpiredDays: Int = 0
     ): List<CareerRichListing> {
         CareerListingDetailStore.prewarm(prefs)
         val merged = ArrayList<Triple<Net.Hit, Long, Int>>()
@@ -222,7 +227,7 @@ object CareerDashboardEngine {
                 listOfNotNull(hit.snippet, meta?.deadlineDate?.let { "Son başvuru tarihi: $it" }).joinToString(" "),
                 nowMillis
             )
-            if (deadlineSummary.isExpired) continue
+            if (deadlineSummary.isExpired != (recentExpiredDays > 0)) continue
 
             val facts = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url, nowMillis)
             val startText = meta?.startDate?.takeIf { it.isNotBlank() }
@@ -251,6 +256,10 @@ object CareerDashboardEngine {
 
             val startDayMs = parseTurkishDateDayMillis(startText)
             val deadlineDayMs = parseTurkishDateDayMillis(deadlineText)
+            if (recentExpiredDays > 0 &&
+                (deadlineDayMs == null ||
+                    deadlineDayMs < startOfDayMillis(nowMillis) - TimeUnit.DAYS.toMillis(recentExpiredDays.toLong()))
+            ) continue
             val parsedPublishDayMs = parseTurkishDateDayMillis(publishText)
             val publishDayMs = parsedPublishDayMs
                 ?: seenAt.takeIf { it > 0L }?.let(::startOfDayMillis)
@@ -286,11 +295,12 @@ object CareerDashboardEngine {
         listings: List<CareerRichListing>,
         dayCount: Int = 7,
         nowMillis: Long = System.currentTimeMillis(),
-        deadlineOnly: Boolean = false
+        deadlineOnly: Boolean = false,
+        daysBack: Int = 0
     ): List<CareerDayBucket> {
         val todayStart = startOfDayMillis(nowMillis)
-        val out = ArrayList<CareerDayBucket>(dayCount)
-        for (offset in 0 until dayCount) {
+        val out = ArrayList<CareerDayBucket>(dayCount + daysBack)
+        for (offset in -daysBack until dayCount) {
             val cal = Calendar.getInstance(istanbulTz, trLocale).apply {
                 timeInMillis = todayStart
                 add(Calendar.DAY_OF_YEAR, offset)
@@ -305,10 +315,10 @@ object CareerDashboardEngine {
                 if (item.deadlineDayMs == dayStart) {
                     events += CareerDayEvent(item, CareerDayEventKind.DEADLINE, dayStart)
                 }
-                if (!deadlineOnly && item.startDayMs == dayStart) {
+                if (!deadlineOnly && !item.deadlineSummary.isExpired && item.startDayMs == dayStart) {
                     events += CareerDayEvent(item, CareerDayEventKind.START, dayStart)
                 }
-                if (!deadlineOnly && item.publishDayMs == dayStart) {
+                if (!deadlineOnly && !item.deadlineSummary.isExpired && item.publishDayMs == dayStart) {
                     events += CareerDayEvent(item, CareerDayEventKind.PUBLISH, dayStart)
                 }
             }
