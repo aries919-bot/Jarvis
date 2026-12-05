@@ -25,6 +25,7 @@ class CareerActivity : Activity() {
     companion object {
         const val EXTRA_OPEN_KPSS = "open_kpss"
         private const val REQ_PICK_PDF_OCR = 9401
+        private const val REQ_PICK_CV_PDF = 9402
 
         // S5: ayni surecte Kariyer ekranina tekrar girince JSON cozme ve ozet hesabini atla.
         @Volatile private var warmKey: String? = null
@@ -3212,6 +3213,7 @@ class CareerActivity : Activity() {
             setLineSpacing(dp(3).toFloat(), 1.05f)
             background = rounded(bgColor, borderColor)
         }
+        sectionBox.addView(button("CV PDF yükle") { launchCvPdfPicker() }, params(-1, dp(48), 0, 8, 0, 0))
         CareerCvSections.sections.forEachIndexed { index, section ->
             sectionBox.addView(label(section.label, 13f, true, primaryText), params(-1, -2, 0, 10, 0, 4))
             val input = field(CareerCvSections.split(cvValue)[index], section.label, true).apply {
@@ -3368,6 +3370,11 @@ class CareerActivity : Activity() {
                     body.addView(button("Eksik alanları kontrol et") {
                         dlg.dismiss()
                         showCvMissingFields()
+                    }, params(-1, dp(48), 0, 0, 0, 6))
+                    body.addView(button("PDF yüklemeden önceki CV'yi geri getir") {
+                        dlg.dismiss()
+                        val old = prefs.getString("career_cv_backup", null)
+                        if (old == null) toast("Yedek yok.") else cv.setText(old)
                     }, params(-1, dp(48), 0, 0, 0, 6))
                     body.addView(button("Başlangıç CV taslağını yeniden yükle") {
                         dlg.dismiss()
@@ -6200,9 +6207,55 @@ class CareerActivity : Activity() {
         }
     }
 
+    private fun launchCvPdfPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+        }
+        runCatching { startActivityForResult(intent, REQ_PICK_CV_PDF) }
+            .onFailure { toast("Dosya seçici açılamadı.") }
+    }
+
+    /** CV PDF'i yalniz cihazda okunur; metin ilan deposuna yazilmaz, buluta gonderilmez. */
+    private fun importCvPdf(uri: android.net.Uri) {
+        if (ioExecutor.isShutdown) return
+        toast("CV okunuyor…")
+        ioExecutor.execute {
+            val result = CareerPdfOcrEngine.extractFromUri(applicationContext, uri, persist = false)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !::cv.isInitialized) return@runOnUiThread
+                if (result.text.isBlank()) {
+                    toast(result.errorNote ?: result.warningNote ?: "PDF'ten yazı çıkarılamadı.")
+                    return@runOnUiThread
+                }
+                val values = CareerCvSections.split(result.text)
+                val summary = CareerCvSections.sections.indices.joinToString("\n") { i ->
+                    "• ${CareerCvSections.sections[i].label}: ${if (values[i].isBlank()) "boş" else "dolu"}"
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("CV alanlara yerleştirilsin mi?")
+                    .setMessage(
+                        summary + "\n\nMevcut CV metninin yerine geçer (eskisi yedeklenir). Sonra bölümleri kontrol et." +
+                            result.warningNote?.let { "\n\n$it" }.orEmpty()
+                    )
+                    .setNegativeButton("Vazgeç", null)
+                    .setPositiveButton("Yerleştir") { _, _ ->
+                        prefs.edit().putString("career_cv_backup", cv.text.toString()).apply()
+                        cv.setText(CareerCvSections.join(values))
+                        saveCv(showToast = true)
+                    }
+                    .show()
+            }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_CV_PDF) {
+            if (resultCode == RESULT_OK) data?.data?.let { importCvPdf(it) }
+            return
+        }
         if (requestCode != REQ_PICK_PDF_OCR || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         val keyUrl = pendingPdfListingUrl

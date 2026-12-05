@@ -48,7 +48,8 @@ object CareerPdfOcrEngine {
         context: Context,
         uri: Uri,
         persistKey: String? = null,
-        listingTitle: String? = null
+        listingTitle: String? = null,
+        persist: Boolean = true
     ): PdfOcrResult {
         val tempFile = File(context.cacheDir, "aries_pick_${System.currentTimeMillis()}.pdf")
         return try {
@@ -64,7 +65,7 @@ object CareerPdfOcrEngine {
                 usedMlKitOcr = false,
                 errorNote = "Seçilen PDF dosyası açılamadı."
             )
-            extractFromFile(context, tempFile, persistKey ?: uri.toString(), listingTitle)
+            extractFromFile(context, tempFile, if (persist) persistKey ?: uri.toString() else null, listingTitle)
         } catch (e: Exception) {
             PdfOcrResult(
                 text = "",

@@ -7,13 +7,13 @@ object CareerCvSections {
     val sections = listOf(
         Section("", "Ad soyad ve iletişim", listOf("iletişim", "iletişim bilgileri", "kişisel bilgiler")),
         Section("PROFİL ÖZETİ", "Profil özeti", listOf("profil", "özet", "hakkımda")),
-        Section("EĞİTİM", "Eğitim", listOf("eğitim bilgileri", "öğrenim")),
-        Section("İŞ / STAJ DENEYİMİ", "İş ve staj deneyimi", listOf("iş deneyimi", "staj", "deneyim", "iş tecrübesi")),
-        Section("TEKNİK BECERİLER", "Beceriler", listOf("beceriler", "yetenekler")),
-        Section("SERTİFİKALAR VE BELGELER", "Sertifika, belge ve ehliyet", listOf("sertifikalar", "belgeler", "ehliyet")),
+        Section("EĞİTİM", "Eğitim", listOf("eğitim bilgileri", "eğitim durumu", "öğrenim")),
+        Section("İŞ / STAJ DENEYİMİ", "İş ve staj deneyimi", listOf("iş deneyimi", "staj", "deneyim", "iş tecrübesi", "iş deneyimleri", "mesleki deneyim")),
+        Section("TEKNİK BECERİLER", "Beceriler", listOf("beceriler", "yetenekler", "kişisel beceriler", "teknik yetenekler")),
+        Section("SERTİFİKALAR VE BELGELER", "Sertifika, belge ve ehliyet", listOf("sertifikalar", "belgeler", "ehliyet", "sertifikalar ve eğitimler")),
         Section("ATÖLYE / UYGULAMA / PROJELER", "Projeler ve atölye", listOf("projeler", "projeler / uygulamalar")),
         Section("KPSS", "KPSS", listOf("kpss bilgileri", "sınav bilgileri")),
-        Section("İŞ HEDEFİ VE TERCİH EDİLEN BÖLGE", "İş hedefi ve tercih edilen bölge", listOf("iş hedefi", "kariyer hedefi", "hedef"))
+        Section("İŞ HEDEFİ VE TERCİH EDİLEN BÖLGE", "İş hedefi ve tercih edilen bölge", listOf("iş hedefi", "kariyer hedefi", "kariyer amacı", "hedef"))
     )
 
     private fun key(line: String) = line.trim().trimEnd(':').trim()
