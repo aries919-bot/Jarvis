@@ -12,32 +12,58 @@ Telefon testi sonucu "Telefon" satırına yazılır.
   - Kabul: ikinci açılışta liste 1 sn altında görünür.
 
 - [ ] **S-02 Ana ekranda "Araçlar" bölümü ilanlara göre görünür olsun.** Cem'in ifadesi kesin değil, netleştirilecek.
+  - Referans: diğer uygulamada alt menü "İlanlar · Bana Uygun · KPSS · Sertifika · Profil" şeklinde. Bizde de benzer bir alt menü düşünülebilir.
 
 - [ ] **S-03 Son gün ilanları öne çıksın.** Ana ekranda "Son 3 gün" kartı var ama tıklayınca sadece 1 ilan görünüyor. Son gün ilanları ayrı ve belirgin bir bölüm olmalı.
+  - Referans: "Son başvuruya 1 gün kaldı" rozeti, "Son gün 7 Aralık" satırı.
 
-- [ ] **S-04 İlan kartında kurum amblemi.** Referans: İŞKUR uygulamasında kurum logosu görünüyor.
+- [ ] **S-04 İlan kartında kurum amblemi.** Referans: İŞKUR ve diğer uygulamalarda kurum logosu var.
   - Öneri: kurumun resmî sitesinden logo çekme yerine, şimdilik kurum adının baş harfleri. Telif ve izin riski var.
 
-- [ ] **S-05 KPSS şartsız / düşük KPSS filtresi yok.** İŞKUR uygulamasında "KPSS Şartsız / Düşük KPSS" kategorisi var (19 ilan).
-  - Kanıt: Cem'in ekran görüntüsü. Uygulamada KPSS şartsız modu bulunamadı (DEVIR_NOTU_6 K7).
+- [ ] **S-05 KPSS şartsız / düşük KPSS filtresi yok.** Referans: İŞKUR'da "KPSS Şartsız / Düşük KPSS" kategorisi (19 ilan).
+  - Kanıt: DEVIR_NOTU_6 K7. Uygulamamızda KPSS şartsız modu bulunamadı.
   - Öneri: ilan metninde "KPSS şartı aranmaz" veya taban puan (50/55/60) bilgisine göre kategori.
 
-- [ ] **S-06 İŞKUR & Sürekli İşçi kategorisi yok.** İŞKUR uygulamasında ayrı kategori var (7 ilan).
+- [ ] **S-06 İŞKUR & Sürekli İşçi kategorisi yok.** Referans: 7 ilan.
 
-- [ ] **S-07 Kurum kategorileri yok.** İŞKUR uygulamasında: Bakanlıklar & Merkezî Atama, Üniversite Personel Alımı, Belediyeler, Adalet & Güvenlik, Sağlık & Hastaneler.
+- [ ] **S-07 Kurum kategorileri yok.** Referans: Bakanlıklar & Merkezî Atama (31), Üniversite Personel Alımı (7), Belediyeler (21), Adalet & Güvenlik (5), Sağlık & Hastaneler (3).
 
 - [ ] **S-08 Tarih başlıkları yanıltıcı.** "Dün · 2 ilan" gibi başlıklar yayın tarihi yerine ilk görülme tarihine göre.
   - Kanıt: S45 bulgu. Öneri: "İlk görüldü" etiketi.
 
-- [ ] **S-09 Kaynak kapsamı dar.** Katalogda ~100 kaynak var, ancak düzenli okunan 3-5 kaynak.
-  - Kanıt: S50, S51. İŞKUR açık iş ilanları çekilmiyor (esube girişi/yapısı).
+- [ ] **S-09 Kaynak kapsamı dar.** Katalogda ~100 kaynak var, ama düzenli okunan sadece birkaçı.
+  - Kanıt: S50, S51. İŞKUR açık iş ilanları çekilmiyor.
 
 - [ ] **S-10 Kariyer Kapısı ilanları çekilmiyor.** Giriş gerektiği için kapalı. Yalnız yönlendirme var.
+
+- [ ] **S-11 SGK günü ile ilan eşleştirme.** Referans uygulama "Toplam SGK günün (staj dahil)" soruyor, bu gün sayısına göre uygun ilanları gösteriyor. Ayrıca e-Devlet'te "SGK Tescil ve Hizmet Dökümü"nden gün sayısını nasıl bulacağını adım adım anlatıyor.
+  - Risk: SGK günü kişisel veri. AGENTS.md'ye göre kişisel veri kodda, logda, yapay zekâ isteminde veya buluta gitmemeli. Yalnız cihazda saklanmalı.
+  - Öneri: ilan metninde "X gün sigortalı çalışma" şartı varsa karşılaştır; sonuç yalnız cihazda kalsın.
+
+- [ ] **S-12 "Puanın yaklaştı" ekranı.** Kapanmış ilanlarda son giren kişinin puanını gösterir ve "Belgen olsaydı bu kadroya puanın yetiyordu" der.
+  - Referans: 63 ilan, Gençlik ve Spor Bakanlığı örneği "son giren 58,3".
+  - Gereken: geçmiş ilan ve son giren puanı verisi. Bizde bu veri yok; kaynağı bulunmalı. Veri yoksa bu özellik yapılamaz.
+
+- [ ] **S-13 "Hangi belge işe yarar?" ekranı.** Belge türüne göre kaç geçmiş ilana başvurulabileceğini gösterir: Kurs belgesi (4), Güvenlik kartı (11), Ehliyet (11), Ustalık (2), Puanın yaklaştı (63).
+  - Öneri: ilan metnindeki belge şartlarını sayıp, profilde olmayan belgeyi öne çıkarmak. Bu bir öneri listesi; sayılar ancak elimizde geçmiş ilan verisi varsa doğru olur.
+
+- [ ] **S-14 İlindeki kurslar (Halk Eğitim).** Referans: kurs adı, başlangıç-bitiş, kontenjan, ücretsiz rozeti ve "Kurumun başvuru sayfasını aç" düğmesi. Kaynak: MEB e-Yaygın (e-yaygin.meb.gov.tr).
+  - Kanıt: e-Yaygın sayfasında il/ilçe seçen bir form var; boş arama sonucu döndü. Otomatik çekim için robots.txt ve form yapısı kontrol edilmeli.
+  - Öneri: önce yalnız "kursu aç" bağlantısı; çekim sonra.
+
+- [ ] **S-15 Eksik bilgi kartı.** Ana sayfada "Tamamlaman iyi olur (2)" kartı: SGK günü eklemek, pil optimizasyonunu kapatmak gibi öneriler. Kapat / Ekle düğmeleriyle.
+
+- [ ] **S-16 Merkezi atama geri sayımı.** Referans: "Tercihlere 11 gün kaldı", "Tercihler: 17–24 Aralık (beklenen tarih, kesin değil)" ve "Hazırlığın 1/5 tamam" çubuğu.
+  - Risk: AGENTS.md'ye göre tarih tahmin edilmez. Tarih ancak resmî kaynaktan doğrulanırsa gösterilir.
+
+- [ ] **S-17 Takip edilen kurum/kurs listesi.** Referans: "Takip ettiklerim" sekmesi ve "Kurs bildirimlerini aç" düğmesi. Bizde kurum takibi (Takip sekmesi) var ama kurs takibi yok.
+
+- [ ] **S-18 İlan kartı bilgi düzeni.** Referans kart sırası: başlık, kurum, kadro sayısı, şehir, son gün, KPSS taban puanı, tek satırda özet. Bizdeki kart düzenini bu sıraya göre karşılaştır.
 
 ## Telefonda denenecek (kod tamam, test bekliyor)
 
 - [ ] **T-01 e-Devlet / İŞKUR "Başvur" düğmesi.** S49, derleme 47577465090. SGK ilanında kariyerkapisi.gov.tr açmalı.
-- [ ] **T-02 "Başvuru açıldı" aşaması.** S48, derleme 47576984222. Başlangıç tarihi gelecekse yanlış aşama gösterilmemeli.
+- [ ] **T-02 "Başvuru açıldı" aşaması.** S48, derleme 47576984222. Başlangıç tarihi gelecekse yanlış aşama gösterilmemeli. Referans: "Başvuru 7 Aralık'ta açılıyor" ilanı.
 - [ ] **T-03 TPAO ve TTK taraması.** S51, derleme 47582046586. Kaynak Kontrol Paneli'nde ilan sayısı.
 - [ ] **T-04 CV PDF bölüm başlığı.** S37. Uzun CV'de başlık sayfa sonunda tek kalmamalı.
 
