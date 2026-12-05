@@ -4556,14 +4556,14 @@ class CareerActivity : Activity() {
                 addFieldLine(card, "Kurum / Şirket", structured.institution)
                 addFieldLine(card, "Pozisyon", structured.cadreTitle)
                 if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
-                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText)
+                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText.takeIf { it.isNotBlank() && it != "--" } ?: displayQuota?.takeIf { it.isNotBlank() }?.let { q -> val d = q.filter { c -> c.isDigit() || c == '.' }; if (d.isNotBlank()) "$d kadro" else q } ?: structured.quotaText)
                 if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
             }
             is CareerCardStructuredFields.PrivateFields -> {
                 addFieldLine(card, "Kurum / Şirket", structured.company)
                 addFieldLine(card, "Pozisyon", structured.position)
                 if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
-                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText)
+                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText.takeIf { it.isNotBlank() && it != "--" } ?: displayQuota?.takeIf { it.isNotBlank() }?.let { q -> val d = q.filter { c -> c.isDigit() || c == '.' }; if (d.isNotBlank()) "$d kadro" else q } ?: structured.quotaText)
                 if (structured.workType != "--") addFieldLine(card, "Çalışma Biçimi", structured.workType)
                 if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
             }
