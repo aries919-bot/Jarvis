@@ -33,3 +33,4 @@
 - S14: yenilemede liste ekranda kalir; ayni aramada eski ilanlar (ilk gorulme <= 30 gun) yeniyle birlestirilir, basarisiz taramada liste silinmez; surec yeni acildiysa kayitli ilk 15 baslik hemen gorunur. CareerRefreshCarry + 2 test.
 - S15: ayarlar sayfasi acilista anahtar cozmuyor (SecureStore.has). Siyah ekranin tek nedeni oldugu OLCULMEDI; gecici toast "Acilis ms: surec/kayit/arayuz/toplam" eklendi, sonuca gore devam, sonra KALDIRILACAK.
 - Yama: yamalar/s13_s15.patch (a92a95b ustune). Kod dalina push YOK (onay bekliyor), derleme yok; sozdizimi taramasi temiz, CareerRefreshCarry testi 2/2.
+- 5 Aralik 16:12: S13-S15 push edildi (0ffe742), derleme 47522931200. Ilk deneme "APK derle"de Maven Central 429 (pdfbox indirilemedi; test+lint gecmisti), kod degismeden 2. deneme YESIL; test-apk 0ffe742. Telefon testi BEKLIYOR: cevap tam genislik; yenilemede liste kalir; "Acilis ms" yazisinin goruntusu. Cem'in yerel dali icin: git pull --ff-only.
