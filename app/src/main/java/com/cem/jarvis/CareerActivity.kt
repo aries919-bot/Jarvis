@@ -1428,7 +1428,7 @@ class CareerActivity : Activity() {
             ) {
                 searchJobs(silent = true)
             }
-        } else if (isInitialCacheLoading && snap != null && !isSearching) {
+        } else if (snap != null && searchHits.isNotEmpty() && (isInitialCacheLoading || isSearching)) {
             bindListingsDashboard(listingsDashboardSlot, snap)
             bindSearchResults(snap, searchFailure != null)
         } else if (isInitialCacheLoading || isSearching) {
@@ -1932,6 +1932,23 @@ class CareerActivity : Activity() {
             loaded.forEach { h ->
                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)
                 dupMap[fp] = (dupMap[fp] ?: 0) + 1
+            }
+            // Surec yeni acildiysa: hesap bitene kadar kayitli basliklar hemen gorunur.
+            if (!warmOk && loaded.isNotEmpty()) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || !isInitialCacheLoading || preparedListingsSnapshot != null ||
+                        currentPage != CareerTabMapper.TAB_LISTINGS || !::results.isInitialized
+                    ) return@runOnUiThread
+                    results.removeAllViews()
+                    results.addView(label("Kayıtlı ilanlar · ayrıntılar hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
+                    loaded.take(15).forEach { h ->
+                        results.addView(label(CareerTextCleaner.cleanTitle(h.title).ifBlank { h.title }, 14f, true, primaryText).apply {
+                            setPadding(dp(12), dp(12), dp(12), dp(12))
+                            background = rounded(surfaceRaised, borderColor)
+                            setOnClickListener { openCareerListingUrl(h.url, "Bağlantı açılamadı.") }
+                        }, params(-1, -2, 0, 0, 0, 8))
+                    }
+                }
             }
             val sig = buildListingsSignature(
                 cacheVersion = nextCacheVer,
@@ -3769,10 +3786,15 @@ class CareerActivity : Activity() {
         searchFailure = null
         searchDiagnostic = ""
         if (!silent && ::results.isInitialized) {
-            results.removeAllViews()
-            results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
-                params(-1, -2, 0, 2, 0, 6))
-            results.addView(CareerUiComponents.skeletonList(this, 3))
+            val shown = preparedListingsSnapshot
+            if (shown != null && searchHits.isNotEmpty()) {
+                bindSearchResults(shown)
+            } else {
+                results.removeAllViews()
+                results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
+                    params(-1, -2, 0, 2, 0, 6))
+                results.addView(CareerUiComponents.skeletonList(this, 3))
+            }
         }
         val reqSeq = ++searchSeq
         val targetModeSnapshot = selectedTargetMode
@@ -3782,6 +3804,9 @@ class CareerActivity : Activity() {
         val associateGraduated = prefs.getBoolean("career_associate_graduated", false)
         val cloudToken = SecureStore.read(this, "bulut")
         val nextCacheVersion = searchCacheVersion + 1L
+        val previousHits = searchHits
+        val previousDup = searchDuplicateCounts
+        val queryKey = "$selectedCategory|${r.lowercase()}|${p.ifBlank { "Türkiye" }.lowercase()}"
 
         ioExecutor.execute {
             CareerListingDetailStore.prewarm(prefs)
@@ -3840,10 +3865,22 @@ class CareerActivity : Activity() {
                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)
                 dupMap[fp] = (dupMap[fp] ?: 0) + 1
             }
-            val dedupedHits = CareerSearchEngine.deduplicateHits(rawHits).take(200)
-            val updatedAtMs = if (dedupedHits.isNotEmpty()) System.currentTimeMillis() else searchUpdatedAtMs
-            if (dedupedHits.isNotEmpty()) {
+            val freshHits = CareerSearchEngine.deduplicateHits(rawHits)
+            // Mevcut ilanlar korunur; yeni bulunanlar one eklenir.
+            val previousQuery = prefs.getString("career_listings_query_v1", null)
+            val nowForCarry = System.currentTimeMillis()
+            val carried = previousHits.filter {
+                CareerRefreshCarry.keep(previousQuery, queryKey, CareerFirstSeenStore.peek(prefs, it.url), nowForCarry)
+            }
+            carried.forEach { h ->
+                val fp = CareerSearchEngine.fingerprint(h.title, h.url)
+                if (fp !in dupMap) dupMap[fp] = previousDup[fp] ?: 1
+            }
+            val dedupedHits = CareerSearchEngine.deduplicateHits(freshHits + carried).take(200)
+            val updatedAtMs = if (freshHits.isNotEmpty()) nowForCarry else searchUpdatedAtMs
+            if (freshHits.isNotEmpty()) {
                 saveCachedListings(dedupedHits, updatedAtMs)
+                prefs.edit().putString("career_listings_query_v1", queryKey).apply()
             }
             if (batch != null && batch.sourceHealth.isNotEmpty()) {
                 CareerSourceHealthStore.save(prefs, batch.sourceHealth)
@@ -3859,7 +3896,7 @@ class CareerActivity : Activity() {
             if (pendingSavedId != null) {
                 val saved = CareerSavedSearchStore.read(prefs).firstOrNull { it.id == pendingSavedId }
                 if (saved != null) {
-                    val validCount = dedupedHits.count {
+                    val validCount = freshHits.count {
                         CareerContentClassifier.classify(it.title, it.snippet, it.url).isJobListing &&
                             !CareerDateRules.isExpired(it.title, it.snippet)
                     }
@@ -4035,6 +4072,8 @@ class CareerActivity : Activity() {
         val snap = preparedListingsSnapshot
         if (!isSearching && !isInitialCacheLoading && snap != null && snap.signature == expectedSig) {
             bindSearchResults(snap, failed)
+        } else if (isSearching && snap != null && searchHits.isNotEmpty()) {
+            bindSearchResults(snap, failed)
         } else if (isSearching || isInitialCacheLoading) {
             results.removeAllViews()
             results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
@@ -4049,10 +4088,14 @@ class CareerActivity : Activity() {
         if (!::results.isInitialized) return
         results.removeAllViews()
         if (isSearching) {
-            results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
-                params(-1, -2, 0, 2, 0, 6))
-            results.addView(CareerUiComponents.skeletonList(this, 3))
-            return
+            val keepList = searchHits.isNotEmpty()
+            results.addView(label(
+                if (keepList) "Yeni ilanlar aranıyor · mevcut liste korunuyor" else "Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…",
+                12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
+            if (!keepList) {
+                results.addView(CareerUiComponents.skeletonList(this, 3))
+                return
+            }
         }
         val hasRefreshFailure = failed || searchFailure != null
         if (hasRefreshFailure) {
