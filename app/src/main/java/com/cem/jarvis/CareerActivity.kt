@@ -26,6 +26,7 @@ class CareerActivity : Activity() {
         const val EXTRA_OPEN_KPSS = "open_kpss"
         private const val REQ_PICK_PDF_OCR = 9401
         private const val REQ_PICK_CV_PDF = 9402
+        private const val REQ_SAVE_CV_PDF = 9403
 
         // S5: ayni surecte Kariyer ekranina tekrar girince JSON cozme ve ozet hesabini atla.
         @Volatile private var warmKey: String? = null
@@ -3320,6 +3321,14 @@ class CareerActivity : Activity() {
         updateCounter()
         cvCard.addView(counter)
 
+        val outputActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        outputActions.addView(
+            button("Önizle") { showCvPreview() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) }
+        )
+        outputActions.addView(button("PDF indir") { launchCvPdfSave() }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        cvCard.addView(outputActions, params(-1, dp(48), 0, 8, 0, 0))
+
         val cvActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         cvActions.addView(
             primaryButton("Kaydet") { saveCv(true) },
@@ -6165,6 +6174,63 @@ class CareerActivity : Activity() {
         }
     }
 
+    private fun cvBlocks(): List<CareerCvDocument.Block> =
+        CareerCvDocument.blocks(if (::cv.isInitialized) cv.text.toString() else prefs.getString("career_cv", "").orEmpty())
+
+    private fun showCvPreview() {
+        val blocks = cvBlocks()
+        if (blocks.isEmpty()) {
+            toast("Önizlenecek bilgi yok.")
+            return
+        }
+        UiEffects.showBottomSheet(this, "CV Önizleme") { body, dlg ->
+            val paper = Ui.column(this).apply {
+                background = rounded(android.graphics.Color.WHITE, borderColor)
+                setPadding(dp(18), dp(16), dp(18), dp(18))
+            }
+            val ink = 0xFF1A1A2E.toInt()
+            blocks.forEach { block ->
+                when (block.kind) {
+                    CareerCvDocument.Kind.TITLE -> paper.addView(label(block.text, 20f, true, ink))
+                    CareerCvDocument.Kind.HEADING -> paper.addView(label(block.text, 13f, true, ink), params(-1, -2, 0, 12, 0, 4))
+                    CareerCvDocument.Kind.BODY -> paper.addView(label(block.text, 12f, false, ink))
+                }
+            }
+            body.addView(paper, params(-1, -2, 0, 0, 0, 8))
+            body.addView(primaryButton("PDF indir") {
+                dlg.dismiss()
+                launchCvPdfSave()
+            }, params(-1, dp(48), 0, 0, 0, 0))
+        }
+    }
+
+    private fun launchCvPdfSave() {
+        if (cvBlocks().isEmpty()) {
+            toast("PDF için bilgi yok.")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_TITLE, "CV.pdf")
+        }
+        runCatching { startActivityForResult(intent, REQ_SAVE_CV_PDF) }
+            .onFailure { toast("Kaydetme ekranı açılamadı.") }
+    }
+
+    private fun saveCvPdf(uri: android.net.Uri) {
+        if (ioExecutor.isShutdown) return
+        val blocks = cvBlocks()
+        ioExecutor.execute {
+            val ok = blocks.isNotEmpty() && runCatching {
+                contentResolver.openOutputStream(uri, "wt")!!.use { CareerCvPdf.write(blocks, it) }
+            }.isSuccess
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) toast(if (ok) "CV PDF kaydedildi." else "PDF kaydedilemedi.")
+            }
+        }
+    }
+
     private fun launchCvPdfPicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -6210,6 +6276,10 @@ class CareerActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SAVE_CV_PDF) {
+            if (resultCode == RESULT_OK) data?.data?.let { saveCvPdf(it) }
+            return
+        }
         if (requestCode == REQ_PICK_CV_PDF) {
             if (resultCode == RESULT_OK) data?.data?.let { importCvPdf(it) }
             return
