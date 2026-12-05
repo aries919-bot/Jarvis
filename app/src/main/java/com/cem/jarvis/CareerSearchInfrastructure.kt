@@ -738,6 +738,8 @@ object CareerSourceAdapters {
         AdapterSpec("osym_duyuru", "ÖSYM Duyurular", "https://www.osym.gov.tr/Duyurular/Index"),
         AdapterSpec("kamu_ilan_sbb", "Kamu İlan Sistemi (SBB)", "https://kamuilan.sbb.gov.tr/"),
         AdapterSpec("iskur_esube", "İŞKUR Açık İş / Duyurular", "https://www.iskur.gov.tr/duyurular"),
+        AdapterSpec("tpao_duyuru", "TPAO Duyurular", "https://www.tpao.gov.tr/duyurular"),
+        AdapterSpec("ttk_duyuru", "Taşkömürü (TTK) Duyurular", "https://www.taskomuru.gov.tr/duyuru/duyuru-list.php"),
         AdapterSpec(
             id = "ilan_gov",
             name = "Resmî İlan Portalı (ilan.gov.tr)",
