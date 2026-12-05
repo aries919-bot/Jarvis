@@ -99,7 +99,7 @@ class CareerActivity : Activity() {
     private var activeSavedSearchId: String? = null
     private var searchDuplicateCounts: Map<String, Int> = emptyMap()
     private val pageSize = 5
-    private val cardBatchSize = 60
+    private val cardBatchSize = 20
     private var searchVisibleLimit = cardBatchSize
     private var dailyVisibleLimit = cardBatchSize
     private var expiredVisibleLimit = cardBatchSize
@@ -3076,6 +3076,18 @@ class CareerActivity : Activity() {
         }
         deadlineChartCard.addView(lineChart, params(-1, dp(96), 0, 6, 0, 0))
         chartsRow.addView(deadlineChartCard, LinearLayout.LayoutParams(0, -2, 1f))
+        chartsRow.visibility = android.view.View.GONE
+        val chartsToggle = label("Grafikleri göster ▾", 12f, true, accentTextColor).apply {
+            minHeight = dp(48)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setOnClickListener {
+                val show = chartsRow.visibility != android.view.View.VISIBLE
+                chartsRow.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                text = if (show) "Grafikleri gizle ▴" else "Grafikleri göster ▾"
+            }
+        }
+        parent.addView(chartsToggle, params(-1, -2, 0, 0, 0, 4))
         parent.addView(chartsRow, params(-1, -2, 0, 0, 0, 12))
     }
 
