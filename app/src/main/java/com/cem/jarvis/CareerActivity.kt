@@ -1394,10 +1394,10 @@ class CareerActivity : Activity() {
                 openCareerListingUrl(u, "İŞKUR bağlantısı açılamadı.")
             }
         }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("EKPSS", false) {
+        quickToolsRow.addView(chipButton("EKPSS Portalı", false) {
             CareerFeatureSheets.showEkpssPortalSheet(this, prefs)
         }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("Akademik", false) {
+        quickToolsRow.addView(chipButton("Akademik Portalı", false) {
             CareerFeatureSheets.showAcademicPortalSheet(this, prefs, searchHits)
         }, LinearLayout.LayoutParams(-2, dp(48)))
         quickToolsScroll.addView(quickToolsRow)
