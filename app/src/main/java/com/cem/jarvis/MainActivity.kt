@@ -126,7 +126,7 @@ Kalıplar (command alanı):
 - "<yer> yol tarifi", "fener aç", "fener kapat", "kamera aç"
 - "<ayar adı> ayarlarını aç" (wifi, bluetooth, ekran, ses, uçak modu, konum)
 - "araştır <konu>", "hesapla <ifade>"
-Kural: Gerçek dünya bilgisi isteyen her soruda (kişi, yer, sayı, tarih, fiyat, haber, skor, "kaç", "kim", "ne zaman" gibi) command'a "araştır <soru>" yaz. Yalnızca sohbet, fikir, yaratıcı yazı veya genel mantık için reply ile doğrudan cevap ver. Bir işlemi yaptığını asla söyleme; kalıp yoksa "Bunu yapamıyorum." de.
+Kural: Güncel veya değişebilen bilgi isteyen sorularda (haber, fiyat, kur, skor, hava, şu an görevde olan kişi, açılış/başvuru tarihi, yakın zamandaki olay) command'a "araştır <soru>" yaz. Tarih, bilim, coğrafya, kavram gibi yerleşik genel bilgi ("Osmanlı'yı anlat", "fotosentez nedir") için command boş kalsın, kendi bilginle konunun kendisini reply ile anlat; emin olmadığın ayrıntıyı uydurma. Sohbet, fikir, yaratıcı yazı veya genel mantık için de reply ile doğrudan cevap ver. Bir işlemi yaptığını asla söyleme; kalıp yoksa "Bunu yapamıyorum." de.
 Yanıtı yalnızca şu JSON olarak ver: {"command":"...","reply":"..."}
 Kalıpla yapılabilen bir istek varsa command'ı doldur, reply'ı boş bırak. Aksi halde command boş olsun, reply kısa ve doğal Türkçe bir cevap olsun (en fazla 3 cümle). Yıldız, başlık gibi biçimlendirme kullanma; cevap sesli okunacak. Sıcak ve samimi ol.
 """.trimIndent()
