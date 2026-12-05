@@ -174,8 +174,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             return
         }
 
+        val preStoreAt = android.os.SystemClock.elapsedRealtime()
         store = Store(this)
         val storeAt = android.os.SystemClock.elapsedRealtime()
+        ioExecutor.execute { runCatching { ConditionalHttpCache.purgeLegacyBodies(store.prefs) } }
         ThemeManager.addListener(themeListener)
         buildUi()
         val uiAt = android.os.SystemClock.elapsedRealtime()
@@ -216,7 +218,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                     val total = processMs + android.os.SystemClock.elapsedRealtime() - startAt
                     android.widget.Toast.makeText(
                         this,
-                        "Açılış ms: süreç $processMs · kayıt ${storeAt - startAt} · arayüz ${uiAt - storeAt} · toplam $total",
+                        "süreç $processMs · önce ${preStoreAt - startAt} · kayıt ${storeAt - preStoreAt} · j ${java.io.File(applicationInfo.dataDir, "shared_prefs/j.xml").length() / 1024}KB · arayüz ${uiAt - storeAt}",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
