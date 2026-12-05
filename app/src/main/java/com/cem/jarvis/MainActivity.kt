@@ -694,6 +694,12 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }
     }
 
+    /** Sohbette bostayken dalga seridi gizlenir; alan mesajlara kalir. */
+    private fun updateWave() {
+        if (!::wave.isInitialized) return
+        wave.visibility = if (chatOpen && orbState == 0) View.GONE else View.VISIBLE
+    }
+
     private fun openChat() {
         if (chatOpen || !::homeMid.isInitialized) return
         chatOpen = true
@@ -710,12 +716,14 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         holo.bringToFront()
         chatOrbStatus?.visibility = View.VISIBLE
         chatOrbStatus?.bringToFront()
+        updateWave()
         placeOrb(true)
     }
 
     private fun closeChat() {
         if (!chatOpen || !::homeMid.isInitialized) return
         chatOpen = false
+        updateWave()
         hideKeyboard()
         homePanel?.visibility = View.VISIBLE
         homeGreet?.visibility = View.VISIBLE
@@ -1814,6 +1822,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         if (!::holo.isInitialized || !::holoV.isInitialized || !::wave.isInitialized || !::waveV.isInitialized) return
         holo.state = state
         wave.state = state
+        updateWave()
         holoV.state = state
         waveV.state = state
         val txt = when (state) {

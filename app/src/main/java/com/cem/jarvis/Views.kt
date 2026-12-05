@@ -746,7 +746,8 @@ object Ui {
         val t = ThemeManager.current
         val outer = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 16), dp(ctx, 6), dp(ctx, 16), dp(ctx, 6))
+            // Sohbet ekranin tamamini kullansin: dis bosluk zaten sayfadan geliyor.
+            setPadding(0, dp(ctx, 6), 0, dp(ctx, 6))
         }
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         // Aries cevabi tam genislik: yoksa genisligi alttaki oneri dugmeleri belirler, metin kesilir.
