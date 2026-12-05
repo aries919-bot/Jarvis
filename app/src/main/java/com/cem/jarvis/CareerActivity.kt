@@ -5350,7 +5350,7 @@ class CareerActivity : Activity() {
                 dlg.dismiss()
                 openCareerListingUrl(appLink, "Bağlantı açılamadı.")
             }, LinearLayout.LayoutParams(0, dp(48), 1.15f))
-            body.addView(bottomBar)
+            UiEffects.pinFooter(body, bottomBar)
         }
         if (reuse == null) {
             UiEffects.showBottomSheet(this, "İlan Ayrıntısı", fillSheet)

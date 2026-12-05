@@ -360,6 +360,20 @@ object UiEffects {
         return box
     }
 
+    private const val FOOTER_TAG = "sheet_footer"
+
+    /** Alt sayfada [footer] kaydirma alaninin altinda sabit kalir; yenisi eskisinin yerini alir. */
+    fun pinFooter(body: LinearLayout, footer: View) {
+        body.post {
+            val scroll = body.parent as? ScrollView ?: return@post
+            val sheet = scroll.parent as? LinearLayout ?: return@post
+            sheet.findViewWithTag<View>(FOOTER_TAG)?.let { sheet.removeView(it) }
+            footer.tag = FOOTER_TAG
+            scroll.layoutParams = LinearLayout.LayoutParams(-1, -2, 1f)
+            sheet.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(body.context, 8) })
+        }
+    }
+
     fun showBottomSheet(ctx: Context, title: String, contentBuilder: (LinearLayout, Dialog) -> Unit): Dialog {
         val t = ThemeManager.current
         val dialog = Dialog(ctx)
