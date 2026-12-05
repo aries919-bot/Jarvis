@@ -156,7 +156,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         ThemeManager.init(this)
-        com.cem.jarvis.media.TmdbAuth.refresh(this)
+        ioExecutor.execute { com.cem.jarvis.media.TmdbAuth.refresh(applicationContext) }
         ThemeManager.syncSystemBars(window)
 
         Thread.setDefaultUncaughtExceptionHandler { _, e ->
