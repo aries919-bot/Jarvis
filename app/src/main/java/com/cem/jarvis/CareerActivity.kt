@@ -3168,16 +3168,9 @@ class CareerActivity : Activity() {
 
     private fun buildCvPage() {
         val starter = buildDefaultCvText()
-        val legacyStarters = setOf(
-            "Elektrik Tesisatları ve Pano Montörlüğü meslek lisesi mezunuyum. Elektrik ön lisans öğrencisiyim; henüz mezun değilim (beklenen mezuniyet 2027). Atölye düzeyinde pano montajı, kablolama, kontaktör/röle kumanda, temel PLC, multimetre ile ölçüm ve teknik resim deneyimim var. Ortaöğretim KPSS P94: 63,23366. Malatya öncelikli; servis veya konaklama varsa il dışı işleri de değerlendirebilirim.",
-            "Elektrik Tesisatları ve Pano Montörlüğü meslek lisesi mezunuyum. Elektrik ön lisans öğrencisiyim; henüz mezun değilim. Atölye düzeyinde pano montajı, kablolama, kontaktör/röle kumanda, temel PLC, multimetre ile ölçüm ve teknik resim deneyimim var. Ortaöğretim KPSS P94: 63,23366. Malatya öncelikli; servis veya konaklama varsa il dışı işleri de değerlendirebilirim."
-        )
         val storedCv = prefs.getString("career_cv", null)
-        val oldGeneratedTemplate = !storedCv.isNullOrBlank() &&
-            storedCv.contains("63,23366") &&
-            storedCv.contains("Beklenen mezuniyet: 2027")
-        val cvValue = if (storedCv == null || storedCv in legacyStarters || oldGeneratedTemplate) starter else storedCv
-        if (storedCv == null || storedCv in legacyStarters || oldGeneratedTemplate) {
+        val cvValue = storedCv ?: starter
+        if (storedCv == null) {
             prefs.edit().putString("career_cv", cvValue).apply()
         }
 
@@ -3562,7 +3555,7 @@ class CareerActivity : Activity() {
 
     private fun buildDefaultCvText(): String = """
         PROFİL ÖZETİ
-        Elektrik ön lisans programında eğitimine devam eden teknik personel adayıyım. Elektrik bakım, pano montajı ve üretim alanlarında çalışmayı hedefliyorum.
+        [Kendini ve hedeflediğin çalışma alanını bir iki cümleyle yaz.]
 
         EĞİTİM
         Lise adı: [OKULUN TAM ADINI EKLE]
@@ -3595,7 +3588,7 @@ class CareerActivity : Activity() {
         [Kamu başvurularında puan türü ve geçerlilik bilgisini ilgili ilanla karşılaştır.]
 
         İŞ HEDEFİ VE TERCİH EDİLEN BÖLGE
-        Elektrik teknisyenliği, pano montajı, bakım-onarım, üretim ve uygun diğer başlangıç pozisyonları.
+        [Hedeflediğin pozisyonları yaz.]
         Tercih edilen konum: Türkiye geneli / [ŞEHİR EKLE]
 
         İLETİŞİM
