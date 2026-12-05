@@ -3199,7 +3199,11 @@ class CareerActivity : Activity() {
         pageContent.addView(ringCard, params(-1, -2, 0, 2, 0, 10))
 
         val cvCard = panel()
-        cvCard.addView(label("CV METNİ", 10f, true, accentTextColor))
+        cvCard.addView(label("CV BİLGİLERİ", 10f, true, accentTextColor))
+        val sectionBox = Ui.column(this)
+        val sectionFields = ArrayList<EditText>()
+        var fromSections = false
+        var fillingSections = false
         cv = field(cvValue, "CV bilgilerini buraya yaz", true).apply {
             minLines = 15
             maxLines = 60
@@ -3208,6 +3212,35 @@ class CareerActivity : Activity() {
             setLineSpacing(dp(3).toFloat(), 1.05f)
             background = rounded(bgColor, borderColor)
         }
+        CareerCvSections.sections.forEachIndexed { index, section ->
+            sectionBox.addView(label(section.label, 13f, true, primaryText), params(-1, -2, 0, 10, 0, 4))
+            val input = field(CareerCvSections.split(cvValue)[index], section.label, true).apply {
+                setHorizontallyScrolling(false)
+                background = rounded(bgColor, borderColor)
+            }
+            input.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    if (fillingSections) return
+                    fromSections = true
+                    cv.setText(CareerCvSections.join(sectionFields.map { it.text.toString() }))
+                    fromSections = false
+                }
+            })
+            sectionFields.add(input)
+            sectionBox.addView(input, params(-1, -2, 0, 0, 0, 0))
+        }
+        sectionBox.addView(button("Uygunluk bilgileri (doğum yılı, askerlik...)") {
+            CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+            }
+        }, params(-1, dp(48), 0, 10, 0, 0))
+        cvCard.addView(sectionBox, params(-1, -2, 0, 0, 0, 8))
+        cv.visibility = android.view.View.GONE
+        cvCard.addView(button("Tam metni göster / gizle") {
+            cv.visibility = if (cv.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE
+        }, params(-1, dp(48), 0, 0, 0, 0))
         cvCard.addView(cv, params(-1, dp(400), 0, 8, 0, 8))
         val counter = label("", 11f, false, muted)
 
@@ -3215,6 +3248,7 @@ class CareerActivity : Activity() {
             val fullText = cv.text.toString()
             val start = fullText.indexOf(placeholder)
             if (start < 0) return
+            cv.visibility = android.view.View.VISIBLE
             val end = (start + placeholder.length).coerceAtMost(fullText.length)
             cv.requestFocus()
             cv.setSelection(start, end)
@@ -3276,6 +3310,7 @@ class CareerActivity : Activity() {
                 analysis.missingSections.take(5).forEach { sec ->
                     chipsRow.addView(chipButton("+ $sec", false) {
                         val addition = "\n$sec: "
+                        cv.visibility = android.view.View.VISIBLE
                         cv.append(addition)
                         cv.requestFocus()
                         cv.setSelection(cv.text.length)
@@ -3291,6 +3326,11 @@ class CareerActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
+                if (!fromSections) {
+                    fillingSections = true
+                    CareerCvSections.split(cv.text.toString()).forEachIndexed { i, value -> sectionFields[i].setText(value) }
+                    fillingSections = false
+                }
                 cvAnalyzeRunnable?.let { cvSaveHandler.removeCallbacks(it) }
                 val analyzeTask = Runnable {
                     if (!isFinishing && !isDestroyed && ::cv.isInitialized) {
