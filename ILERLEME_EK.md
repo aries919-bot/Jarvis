@@ -25,3 +25,4 @@
 - Yama: yamalar/s10_s12.patch (git am; S9 299f5d3 ustune). KOD DALINA PUSH YOK. Android derlemesi YOK; yalniz Kotlin sozdizimi taramasi (CareerActivity, Views) ve saf testler 5/5 (FirstSeenStore, CancelNotice; SharedPreferences taklidiyle).
 - ACIK: (a) sohbette konusurken dar sutun/alttan kesilme: kodda neden dogrulanamadi, ekran goruntusu gerek. (b) acilis siyah ekran: sure olcumu gerek (adaylar, dogrulanmadi: Store init migrateSecrets/loadConvs, buildUi). (c) kalan S8: istatistik katlama, ilk 20 + "Daha fazla", menu.
 
+- 5 Aralik 15:47: S9-S12 push edildi (a92a95b), derleme 47520973748 YESIL, test-apk yayini a92a95b. Telefon testi BEKLIYOR: ayrinti kapanip acilmiyor; Kariyer'e ikinci giriste liste aninda; "Oku" tek satir; ilk gorulme gunu yenilemede kaymiyor.
