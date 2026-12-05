@@ -9,7 +9,8 @@ object CareerCvDocument {
     private const val MARK = "\u0001"
 
     private fun clean(body: String): List<String> = placeholder.replace(body, MARK).lines().mapNotNull { raw ->
-        val line = raw.replace(MARK, "").trim()
+        var line = raw.replace(MARK, "").trim()
+        if (raw.contains(MARK)) line = line.trimEnd('/', ',', '·', '|', ' ')
         val bare = line.trim('-', '•', ' ')
         when {
             bare.isEmpty() -> null

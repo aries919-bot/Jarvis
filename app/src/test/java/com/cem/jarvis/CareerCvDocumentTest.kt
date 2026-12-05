@@ -12,6 +12,13 @@ class CareerCvDocumentTest {
         )
     }
 
+    @Test fun dropsSeparatorLeftBehindByPlaceholder() {
+        assertEquals(
+            listOf("Konum: Türkiye geneli"),
+            CareerCvDocument.blocks("EĞİTİM\nKonum: Türkiye geneli / [ŞEHİR]").drop(1).map { it.text }
+        )
+    }
+
     @Test fun emptyCvHasNoBlocks() {
         assertEquals(0, CareerCvDocument.blocks("KPSS\n[PUAN]").size)
     }
