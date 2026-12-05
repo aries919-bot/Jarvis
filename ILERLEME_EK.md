@@ -17,3 +17,11 @@
 4. Acilis siyah ekran (MainActivity.onCreate).
 5. Kalan S8: istatistik katlama, ilk 20 kayit + "Daha fazla", menu tasima.
 - NOT: GitHub aramasi buyuk dosyalari indekslemiyor (CareerMonitor/CareerActivity/MainActivity); bunlar icin Cem'den Termux grep/sed -n ciktisi gerekir.
+
+## 5 Aralik 15:34 sonrasi oturum (depo kopyasiyla; buyuk dosyalar artik okunabiliyor)
+- S10 ayrinti titremesi: neden DOGRULANDI (reopenWithDocument pencereyi kapatip yeniden aciyordu); artik ayni pencerede icerik yenileniyor.
+- S11 Kariyer girisi: ayni surecte son liste ilk karede gosterilir, hesap arkada; yenilemede eski liste ekranda kalir. Sinir: uygulama sureci kapandiysa ilk giriste iskelet yine gorunur.
+- S12 sohbet: cevap altindaki dugmeler bolunmez, yana kayar (Views.line).
+- Yama: yamalar/s10_s12.patch (git am; S9 299f5d3 ustune). KOD DALINA PUSH YOK. Android derlemesi YOK; yalniz Kotlin sozdizimi taramasi (CareerActivity, Views) ve saf testler 5/5 (FirstSeenStore, CancelNotice; SharedPreferences taklidiyle).
+- ACIK: (a) sohbette konusurken dar sutun/alttan kesilme: kodda neden dogrulanamadi, ekran goruntusu gerek. (b) acilis siyah ekran: sure olcumu gerek (adaylar, dogrulanmadi: Store init migrateSecrets/loadConvs, buildUi). (c) kalan S8: istatistik katlama, ilk 20 + "Daha fazla", menu.
+
