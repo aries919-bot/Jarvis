@@ -4304,14 +4304,19 @@ class CareerActivity : Activity() {
             return
         }
 
-        val visibleCount = minOf(searchVisibleLimit, allCards.size)
+        // S20: sayfa numarali gezinme (sayfa = searchVisibleLimit / cardBatchSize).
+        val pageCount = maxOf(1, (allCards.size + cardBatchSize - 1) / cardBatchSize)
+        val pageIndex = ((searchVisibleLimit / cardBatchSize) - 1).coerceIn(0, pageCount - 1)
+        val pageStart = pageIndex * cardBatchSize
+        val pageEnd = minOf(allCards.size, pageStart + cardBatchSize)
+        val visibleCount = pageEnd - pageStart
         results.addView(label(
-            "${allCards.size} kayıt · $visibleCount gösteriliyor · Son güncelleme: ${ConditionalHttpCache.formatUpdatedClock(searchUpdatedAtMs)}",
+            "${allCards.size} kayıt · ${pageStart + 1}–$pageEnd gösteriliyor · Son güncelleme: ${ConditionalHttpCache.formatUpdatedClock(searchUpdatedAtMs)}",
             12f, true, accentTextColor
         ))
         if (searchDiagnostic.isNotBlank()) results.addView(label(searchDiagnostic, 10f, false, muted))
         var previousDayGroup = ""
-        allCards.take(visibleCount).forEachIndexed { index, card ->
+        allCards.drop(pageStart).take(visibleCount).forEachIndexed { index, card ->
             val dayGroup = card.dayGroupLabel
             if (dayGroup != previousDayGroup) {
                 val block = LinearLayout(this).apply {
@@ -4325,14 +4330,38 @@ class CareerActivity : Activity() {
                 results.addView(block, params(-1, -2, 0, 6, 0, 2))
                 previousDayGroup = dayGroup
             }
-            showHitPrepared(index + 1, card, parent = results)
+            showHitPrepared(pageStart + index + 1, card, parent = results)
         }
-        val remaining = allCards.size - visibleCount
-        if (remaining > 0) {
-            results.addView(button("Daha fazla göster (${minOf(cardBatchSize, remaining)} / $remaining ilan daha)") {
-                searchVisibleLimit += cardBatchSize
+        if (pageCount > 1) {
+            fun goToPage(target: Int) {
+                searchVisibleLimit = (target + 1) * cardBatchSize
                 bindSearchResults(snap, failed)
-            }, params(-1, dp(48), 0, 6, 0, 8))
+                var host: android.view.ViewParent? = results.parent
+                while (host != null && host !is android.widget.ScrollView) host = host.parent
+                (host as? android.widget.ScrollView)?.let { sv ->
+                    val r = android.graphics.Rect(0, 0, 0, 0)
+                    runCatching { sv.offsetDescendantRectToMyCoords(results, r) }
+                    sv.post { sv.smoothScrollTo(0, r.top) }
+                }
+            }
+            val hasPrev = pageIndex > 0
+            val hasNext = pageIndex < pageCount - 1
+            val prevBtn = button("‹ Önceki") { if (hasPrev) goToPage(pageIndex - 1) }
+            prevBtn.isEnabled = hasPrev
+            prevBtn.alpha = if (hasPrev) 1f else 0.4f
+            val nextBtn = button("Sonraki ›") { if (hasNext) goToPage(pageIndex + 1) }
+            nextBtn.isEnabled = hasNext
+            nextBtn.alpha = if (hasNext) 1f else 0.4f
+            val pageLabel = label("Sayfa ${pageIndex + 1} / $pageCount", 12f, true, accentTextColor)
+            pageLabel.textAlignment = android.view.View.TEXT_ALIGNMENT_CENTER
+            val pager = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            pager.addView(prevBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
+            pager.addView(pageLabel, LinearLayout.LayoutParams(0, dp(48), 1.2f))
+            pager.addView(nextBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
+            results.addView(pager, params(-1, -2, 0, 8, 0, 12))
         }
     }
 
