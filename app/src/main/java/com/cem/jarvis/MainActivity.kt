@@ -155,8 +155,6 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        val startAt = android.os.SystemClock.elapsedRealtime()
-        val processMs = startAt - android.os.Process.getStartElapsedRealtime()
         ThemeManager.init(this)
         ioExecutor.execute { com.cem.jarvis.media.TmdbAuth.refresh(applicationContext) }
         ThemeManager.syncSystemBars(window)
@@ -174,13 +172,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             return
         }
 
-        val preStoreAt = android.os.SystemClock.elapsedRealtime()
         store = Store(this)
-        val storeAt = android.os.SystemClock.elapsedRealtime()
         ioExecutor.execute { runCatching { ConditionalHttpCache.purgeLegacyBodies(store.prefs) } }
         ThemeManager.addListener(themeListener)
         buildUi()
-        val uiAt = android.os.SystemClock.elapsedRealtime()
         lastAppliedThemeSig = themeSignature()
         val currentConv = store.current()
         val startupConv = if (store.flag("yeniAcilis", false) && currentConv.msgs.isNotEmpty()) {
@@ -211,19 +206,6 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         FootballMatchScheduler.scheduleIfSelected(applicationContext)
         CareerMonitorScheduler.scheduleIfEnabled(applicationContext)
         if (requestedPage == PAGE_HOME) sayGizli(greeting())
-        // GECICI olcum (siyah ekran): yalniz soguk acilista gosterilir, neden bulununca kaldirilacak.
-        if (b == null && processMs < 30_000L) {
-            window.decorView.post {
-                window.decorView.post {
-                    val total = processMs + android.os.SystemClock.elapsedRealtime() - startAt
-                    android.widget.Toast.makeText(
-                        this,
-                        "süreç $processMs · önce ${preStoreAt - startAt} · kayıt ${storeAt - preStoreAt} · j ${java.io.File(applicationInfo.dataDir, "shared_prefs/j.xml").length() / 1024}KB · arayüz ${uiAt - storeAt}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
     }
 
     override fun onResume() {
