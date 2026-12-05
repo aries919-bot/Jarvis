@@ -5341,14 +5341,14 @@ class CareerActivity : Activity() {
             }
             bottomBar.addView(fitPill, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
 
-            val primaryCtaLabel = when {
-                appLink.contains("turkiye.gov.tr", true) || appMethodText.contains("e-Devlet", true) -> "e-Devlet"
-                appLink.contains("kariyerkapisi", true) -> "Kariyer Kapısı"
-                else -> "İlanı aç"
-            }
+            // Yalniz baslik/ozet/basvuru sekli: belge metnindeki "e-Devlet'ten belge alin" gibi ifadeler yonlendirmesin.
+            val route = CareerApplyRoute.from("${hit.title}\n${hit.snippet}\n$appMethodText", appLink)
+            val keepAppLink = route.kind == CareerApplyRoute.Kind.OFFICIAL || appLink.contains("turkiye.gov.tr", true)
+            val ctaUrl = if (keepAppLink) appLink else route.url ?: appLink
+            val primaryCtaLabel = if (route.kind == CareerApplyRoute.Kind.OFFICIAL) "İlanı aç" else route.label
             bottomBar.addView(primaryButton(primaryCtaLabel) {
                 dlg.dismiss()
-                openCareerListingUrl(appLink, "Bağlantı açılamadı.")
+                openCareerListingUrl(ctaUrl, "Bağlantı açılamadı.")
             }, LinearLayout.LayoutParams(0, dp(48), 1.15f))
             UiEffects.pinFooter(body, bottomBar)
         }
