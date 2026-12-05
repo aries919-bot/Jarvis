@@ -12,3 +12,4 @@ Cem: her adımda APK yok; her adım ayrı commit + bu dalda kayıt. Az token.
 - [x] S35 Kaynak Kontrolü ekranı
 
 Görsel örnekteki CV "ana sayfa" yapılmayacak. Mevcut tema kullanılacak.
+- [x] S36 inceleme düzeltmesi. Devam: gorevler/devam_s36.md

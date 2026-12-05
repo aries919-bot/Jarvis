@@ -43,3 +43,4 @@ Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisi
 
 ## Güncel (5 Aralık 23:00)
 - Güncel plan ve işaretler: gorevler/plan_s29_s32.md. Adım kayıtları: gorevler/sNN_kayit.md.
+- 5 Aralık gece: S29-S36 push edildi, derlenmedi. Devam: gorevler/devam_s36.md
