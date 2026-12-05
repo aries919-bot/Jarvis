@@ -141,6 +141,13 @@ object CareerSourceCatalog {
         Source("ROKETSAN Kariyer – tüm açık pozisyonlar", "https://kariyer.roketsan.com.tr/jobs", "Özel sektör"),
         Source("TEI Kariyer", "https://yetenek.tei.com.tr/jobs", "Özel sektör"),
         Source("HAVELSAN Kariyer", "https://www.havelsan.com/tr/kariyer", "Özel sektör"),
+        Source("Baykar Kariyer", "https://kariyer.baykartech.com/tr/open-positions/", "Özel sektör"),
+        Source("Türk Hava Yolları Kariyer", "https://careers.turkishairlines.com/", "Devlet ortaklı şirket / kariyer"),
+        Source("Ford Otosan Kariyer", "https://www.fordotosan.com.tr/en/careers", "Özel sektör"),
+        Source("Erdemir Kariyer", "https://erdemir.com.tr/en/career/career-opportunities", "Özel sektör"),
+        Source("OYAK Kariyer", "https://www.oyak.com.tr/en/career", "Özel sektör"),
+        Source("TPAO Duyurular", "https://www.tpao.gov.tr/duyurular", "Kamu şirketi"),
+        Source("Türkiye Taşkömürü Kurumu (TTK) Duyurular", "https://www.taskomuru.gov.tr/duyuru/duyuru-list.php", "Kamu şirketi"),
         Source("Enerjisa Kariyer", "https://www.enerjisa.com.tr/tr/enerjisa-hakkinda/kariyer", "Özel sektör")
     )
 
