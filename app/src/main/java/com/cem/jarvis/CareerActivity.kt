@@ -30,6 +30,7 @@ class CareerActivity : Activity() {
         @Volatile private var warmKey: String? = null
         @Volatile private var warmHits: List<Net.Hit>? = null
         @Volatile private var warmSnap: Any? = null
+        @Volatile private var warmDup: Map<String, Int>? = null
     }
 
     private val prefs by lazy { getSharedPreferences("j", MODE_PRIVATE) }
@@ -123,6 +124,7 @@ class CareerActivity : Activity() {
     private var searchCacheVersion = 0L
     private var isInitialCacheLoading = false
     private var preparedListingsSnapshot: PreparedListingsSnapshot? = null
+    private var primedHits: List<Net.Hit>? = null
     private var preparedDailySnapshot: PreparedDailySnapshot? = null
     private var preparedExpiredSnapshot: PreparedExpiredSnapshot? = null
     private var savedUrlsCache: MutableSet<String>? = null
@@ -325,6 +327,7 @@ class CareerActivity : Activity() {
         ViewCompat.requestApplyInsets(root)
         lastAppliedThemeSig = themeSignature()
         isInitialCacheLoading = !prefs.getString("career_listings_cache_v1", null).isNullOrBlank()
+        if (isInitialCacheLoading) primeFromWarmCache()
         renderTabBar()
         renderPage(currentPage, animateTransition = false)
         // KPSS-2026/2 tercih hatırlatmaları günlük ilan taramasından bağımsızdır.
@@ -1425,6 +1428,9 @@ class CareerActivity : Activity() {
             ) {
                 searchJobs(silent = true)
             }
+        } else if (isInitialCacheLoading && snap != null && !isSearching) {
+            bindListingsDashboard(listingsDashboardSlot, snap)
+            bindSearchResults(snap, searchFailure != null)
         } else if (isInitialCacheLoading || isSearching) {
             listingsDashboardSlot.addView(CareerUiComponents.skeletonList(this, 1), params(-1, -2, 0, 0, 0, 8))
             results.addView(label("İlan verileri hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
@@ -1808,9 +1814,15 @@ class CareerActivity : Activity() {
             listingsDashboardSlot.removeAllViews()
             listingsDashboardSlot.addView(CareerUiComponents.skeletonList(this, 1), params(-1, -2, 0, 0, 0, 8))
         }
-        results.removeAllViews()
-        results.addView(label("İlanlar filtreleniyor ve hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
-        results.addView(CareerUiComponents.skeletonList(this, 3))
+        // Eski liste varsa ekranda kalir; hesap arkada yapilir.
+        val old = preparedListingsSnapshot
+        if (old == null) {
+            results.removeAllViews()
+            results.addView(label("İlanlar filtreleniyor ve hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
+            results.addView(CareerUiComponents.skeletonList(this, 3))
+        } else if (results.childCount == 0) {
+            bindSearchResults(old, searchFailure != null)
+        }
 
         val hitsSnap = searchHits
         val dupSnap = searchDuplicateCounts
@@ -1861,6 +1873,18 @@ class CareerActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Ayni surecte son hesaplanan listeyi ilk karede gosterir; guncelleme arkadan gelir. */
+    private fun primeFromWarmCache() {
+        val hits = warmHits ?: return
+        val snap = warmSnap as? PreparedListingsSnapshot ?: return
+        primedHits = hits
+        searchHits = hits
+        searchDuplicateCounts = warmDup.orEmpty()
+        searchUpdatedAtMs = prefs.getLong("career_listings_cache_ts_v1", 0L)
+        hasSearchRun = true
+        preparedListingsSnapshot = snap
     }
 
     private fun restoreCachedListingsAsync() {
@@ -1938,12 +1962,13 @@ class CareerActivity : Activity() {
                 existingDashboardSig = ""
             )
             if (!warmOk && loaded.isNotEmpty()) {
-                warmHits = loaded; warmSnap = snapshot; warmKey = warmKeyNow
+                warmHits = loaded; warmSnap = snapshot; warmDup = dupMap; warmKey = warmKeyNow
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 isInitialCacheLoading = false
-                if (loaded.isNotEmpty() && searchHits.isEmpty()) {
+                if (loaded.isNotEmpty() && (searchHits.isEmpty() || searchHits === primedHits)) {
+                    primedHits = null
                     searchUpdatedAtMs = cachedTs
                     searchHits = loaded
                     searchDuplicateCounts = dupMap
@@ -1959,6 +1984,10 @@ class CareerActivity : Activity() {
                     ) {
                         bindListingsDashboard(listingsDashboardSlot, snapshot)
                         bindSearchResults(snapshot, searchFailure != null)
+                        // Yukleme surerken suzgec degistiyse yeni secimle tekrar hesapla.
+                        if (snapshot.signature != currentListingsSignature()) {
+                            requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                        }
                         if (ConditionalHttpCache.isStaleOrMissing(cachedTs) && !isSearching) {
                             searchJobs(silent = true)
                         }
