@@ -3,6 +3,7 @@ package com.cem.jarvis
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import java.io.File
 import java.io.OutputStream
 
 /** A4 CV PDF'i; yalniz cihazda uretilir. */
@@ -12,6 +13,22 @@ object CareerCvPdf {
     private const val MARGIN = 48f
     /** Baslik sayfa sonuna bu kadar yer kalmadan yazilmaz (baslik tek basina kalmasin). */
     private const val HEADING_MIN_ROOM = 60f
+
+    /**
+     * Yarim PDF kalmasin: once ayni klasorde gecici dosyaya yazar, basariyla bitince hedefin uzerine tasir.
+     * Hata olursa gecici dosya silinir ve mevcut hedef dosyaya dokunulmaz.
+     */
+    fun writeToFile(blocks: List<CareerCvDocument.Block>, target: File) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        try {
+            tmp.outputStream().use { write(blocks, it) }
+            if (target.exists() && !target.delete()) throw java.io.IOException("Eski dosya silinemedi")
+            if (!tmp.renameTo(target)) throw java.io.IOException("Gecici dosya yeniden adlandirilamadi")
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+    }
 
     fun write(blocks: List<CareerCvDocument.Block>, out: OutputStream) {
         val doc = PdfDocument()
