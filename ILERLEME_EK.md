@@ -1,24 +1,19 @@
 # ILERLEME_EK (S7 ve sonrasi; ILERLEME.md ile birlikte oku, oturum sonunda ILERLEME'ye katlanir)
 
-- S7 YAPILDI (60ec880): CareerExpandedEligibility.evaluate 96 girisli LRU onbellek (evaluateUncached).
-- S8a YAPILDI (8ead349 + dfd89ac): publishFromSeen, CareerDayEvent.label ("Ilk goruldu"), CareerActivity 3 yerde ev.label.
-- S8b YAPILDI (c5fd0e0): Yeni ilan sayaci ve 7 gun grafigi ilk gorulmeleri saymaz.
-- S8c YAPILDI (b4d753f): collectRichListings(recentExpiredDays), buildDayBuckets(daysBack), "Suresi doldu".
-- S8d YAPILDI (8cbfa70): serit 14 gun geri + 14 ileri, kaydirmali, varsayilan secim bugun.
-- S1-S8d PUSH EDILDI (b4ea235..8cbfa70; main'e merge YOK). DERLEME 47512837007 YESIL (testler, Lint, APK). APK: https://github.com/aries919-bot/Jarvis/releases/download/test-apk/Aries.apk
+- S7 (60ec880) uygunluk onbellegi; S8a (8ead349, dfd89ac) Ilk goruldu etiketi; S8b (c5fd0e0) Yeni ilan sayaci; S8c (b4d753f) gecmis gun verisi; S8d (8cbfa70) 28 gunluk kaydirmali serit. S1-S8d PUSH EDILDI, derleme 47512837007 YESIL. APK: https://github.com/aries919-bot/Jarvis/releases/download/test-apk/Aries.apk
+- S9 YAPILDI (yerel 299f5d3, PUSH YOK, derlenmedi; yamalar/s9_ilk_gorulme_kalici.py): CareerFirstSeenStore.kt (prefs "career_first_seen_v1", URL -> ilk gorulme ms, bir kez yazilir, guncellenmez, 180 gun sonra temizlenir) + CareerFirstSeenStoreTest (3 test). collectRichListings seenAt'i pin() ile alir, sonunda flush(); publishDayMillisForHit yayin tarihi yoksa peek() ile ilk gorulme gunune duser ("Tarih yok" grubu azalir). Sinir: yama oncesi kaymis ilanlar geri alinmaz; ilan uygulamada ilk goruldugu gunde sabitlenir.
 
 ## TELEFON TESTI 5 Aralik 14:35 (Cem, 5 ekran goruntusu)
-- S2 DOGRULANDI: sohbette cevap gelince klavye kapanmiyor (Cem: iyi).
-- S6 CIKMADI: acilista hala siyah ekran var, biraz sonra uygulama aciliyor. values-v31 temasi + Keystore arka plana yetmedi; MainActivity.onCreate / Application baslangici okunmali.
-- SOHBET DUZENI (Cem istegi): Aries konusurken cevap kucuk bir pencerede kisitli, metin dar sutunda (x~680'e kadar) ve alttan kesiliyor; "Merhaba" gibi kisa cevap tam gorunuyor. Cem cevabin dogrudan, tam ve duzgun gorunmesini istiyor (Claude'daki gibi tam genislik). "." gonderince duzeliyor (son hal tam genislikte). Ayrica aksiyon satirinda "Oku" dugmesi iki satira bolunuyor ("Ok/u"); "." gonderilince "Bunu yapamiyorum." cevabi geliyor (not).
-- KARIYER (Cem istegi): "Is & Kariyer" her giriste iskelet + "Ilan verileri hazirlaniyor" ile bekletiyor; azaltilsin. Ilanlar surekli degismiyor: bugun bak, yenisi icin yenile.
-- GUN MANTIGI (Cem karari): ilan hangi gun ilk bulunduysa O GUNDE KALIR; basvuru/yayin tarihi okunamayan ilan her yenilemede 5'e, 6'ya kaymasin (ilk gorulme gunu sabitlenir, guncellenmez). Mantigi Claude kuracak.
-- AYRINTI (Cem istegi): ilan ayrintisini acinca ekran bir gidip dolu sekilde geri geliyor (titreme); sayfa HIC kapanmasin, yukleme gostergesi olsun, dogrulama arka planda sayfa acikken yapilsin.
+- S2 DOGRULANDI: sohbette klavye kapanmiyor.
+- S6 CIKMADI: acilista hala siyah ekran; MainActivity.onCreate / Application baslangici okunmali.
+- SOHBET DUZENI: Aries konusurken cevap kucuk pencerede kisitli, dar sutunda (x~680) ve alttan kesiliyor; "." gonderince tam genislikte duzeliyor. "Oku" dugmesi iki satira bolunuyor ("Ok/u"). Cem: cevap dogrudan, tam, Claude gibi duzgun gorunsun.
+- KARIYER: her giriste iskelet + "Ilan verileri hazirlaniyor"; azaltilsin (onbellekten aninda goster, arkada yenile).
+- AYRINTI: acinca ekran bir gidip dolu geri geliyor; sayfa HIC kapanmasin, yerinde yukleme gostergesi, dogrulama arkada.
 
-## SIRADA (oncelik sirasiyla)
-1. Kariyer: ilk gorulme gununu kalici sabitle (URL anahtarli, bir kez yaz, guncelleme yok); CareerMonitor createdAt/lastSeenAt akisini oku.
-2. Kariyer: onbellekten aninda goster, arkada yenile (iskelet yerine eski liste).
-3. Ayrinti: kapanip acilma/titreme kaldir, yerinde yukleme.
-4. Sohbet: konusma sirasinda tam genislik, tam metin, "Oku" dugmesi tek satir.
-5. Acilis siyah ekran: onCreate agir isleri.
-6. Kalan S8: istatistik katlama, ilk 20 kayit + "Daha fazla", menu tasima.
+## SIRADA
+1. Kariyer: onbellekten aninda goster, arkada yenile (CareerActivity onCreate/ilk yukleme akisi okunmali).
+2. Ayrinti: kapanip acilma/titreme kaldir.
+3. Sohbet: konusma sirasinda tam genislik/tam metin, "Oku" tek satir (MainActivity).
+4. Acilis siyah ekran (MainActivity.onCreate).
+5. Kalan S8: istatistik katlama, ilk 20 kayit + "Daha fazla", menu tasima.
+- NOT: GitHub aramasi buyuk dosyalari indekslemiyor (CareerMonitor/CareerActivity/MainActivity); bunlar icin Cem'den Termux grep/sed -n ciktisi gerekir.
