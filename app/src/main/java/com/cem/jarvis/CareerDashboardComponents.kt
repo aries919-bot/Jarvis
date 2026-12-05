@@ -307,6 +307,7 @@ object CareerDashboardEngine {
             ) continue
             val parsedPublishDayMs = parseTurkishDateDayMillis(publishText)
                 ?: looseDateDayMillis(hit.title, hit.snippet, hit.url, nowMillis, setOfNotNull(startDayMs, deadlineDayMs))
+                ?: startDayMs?.takeIf { it <= startOfDayMillis(nowMillis) }
             val publishDayMs = parsedPublishDayMs
                 ?: seenAt.takeIf { it > 0L }?.let(::startOfDayMillis)
             val publishFromSeen = parsedPublishDayMs == null && publishDayMs != null
@@ -365,7 +366,9 @@ object CareerDashboardEngine {
                 if (!deadlineOnly && !item.deadlineSummary.isExpired && item.startDayMs == dayStart) {
                     events += CareerDayEvent(item, CareerDayEventKind.START, dayStart)
                 }
-                if (!deadlineOnly && !item.deadlineSummary.isExpired && item.publishDayMs == dayStart) {
+                if (!deadlineOnly && !item.deadlineSummary.isExpired && item.publishDayMs == dayStart &&
+                    item.startDayMs != dayStart
+                ) {
                     events += CareerDayEvent(item, CareerDayEventKind.PUBLISH, dayStart)
                 }
             }
@@ -518,12 +521,14 @@ object CareerDashboardEngine {
         val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
         val publishRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
             ?: CareerListingParser.publicationDate(notice)
+        val startDay = parseTurkishDateDayMillis(meta?.startDate ?: extractStartDateText(hit.title, hit.snippet))
         val excluded = setOfNotNull(
-            parseTurkishDateDayMillis(meta?.startDate ?: extractStartDateText(hit.title, hit.snippet)),
+            startDay,
             parseTurkishDateDayMillis(meta?.deadlineDate ?: CareerListingParser.deadlineDate(notice))
         )
         return parseTurkishDateDayMillis(publishRaw)
             ?: looseDateDayMillis(hit.title, hit.snippet, hit.url, System.currentTimeMillis(), excluded)
+            ?: startDay?.takeIf { it <= startOfDayMillis(System.currentTimeMillis()) }
             ?: prefs?.let { CareerFirstSeenStore.peek(it, hit.url) }?.let(::startOfDayMillis)
     }
 
