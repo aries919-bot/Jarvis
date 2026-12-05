@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * Kurum/şirket takibi ve standartlaştırılmış 7 aşamalı ilan yaşam döngüsü.
@@ -141,9 +142,13 @@ enum class CareerLifecycleStage(
 }
 
 object CareerLifecycleMapper {
+    /** Başlangıç tarihi bu kadar günden uzaksa (yıl tahmini hatası olabilir) başvuru "açılmadı" sayılmaz. */
+    private const val MAX_FUTURE_START_DAYS = 60L
+
     /**
      * Yalnızca gerçekten iş ilanı olan kayıtlar için yaşam döngüsü aşaması döndürür.
      * Haber / statik kurum sayfası asla iş ilanı yaşam döngüsüne karıştırılmaz.
+     * Başvuru başlangıç tarihi henüz gelmediyse (ör. yarın başlıyor) "Başvuru açıldı" denmez; YENI döner.
      */
     fun inferStageForListing(
         title: String,
@@ -157,6 +162,15 @@ object CareerLifecycleMapper {
         val deadlineSummary = CareerDateRules.analyzeDeadline(title, snippet, nowMillis)
         if (deadlineSummary.isExpired) return CareerLifecycleStage.GECMIS
 
+        val todayStart = CareerDashboardEngine.startOfDayMillis(nowMillis)
+        val startDayMs = runCatching {
+            CareerDashboardEngine.parseTurkishDateDayMillis(
+                CareerDashboardEngine.extractStartDateText(title, snippet)
+            )
+        }.getOrNull()
+        val notOpenYet = startDayMs != null && startDayMs > todayStart &&
+            startDayMs <= todayStart + TimeUnit.DAYS.toMillis(MAX_FUTURE_START_DAYS)
+
         val detectedProcess = CareerRecruitmentTracker.detectStage(title, snippet).orEmpty()
         return when {
             detectedProcess.startsWith("NİHAİ SONUÇ") ||
@@ -164,6 +178,7 @@ object CareerLifecycleMapper {
                 detectedProcess.startsWith("NOTER KURASI SONUCU") -> CareerLifecycleStage.SONUC
             detectedProcess.startsWith("KURA") -> CareerLifecycleStage.KURA
             detectedProcess.startsWith("SINAV") -> CareerLifecycleStage.SINAV
+            notOpenYet -> CareerLifecycleStage.YENI
             deadlineSummary.remainingDays != null && deadlineSummary.remainingDays >= 0L ->
                 CareerLifecycleStage.BASVURU_ACILDI
             detectedProcess == "BAŞVURU / YENİ ALIM" -> CareerLifecycleStage.BASVURU_ACILDI
