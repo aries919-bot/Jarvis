@@ -409,7 +409,7 @@ object CareerDashboardEngine {
         val resolvedUrgent = urgentSummary ?: buildUrgentSummary(listings, nowMillis)
         val todayStart = startOfDayMillis(nowMillis)
         val dayMs = TimeUnit.DAYS.toMillis(1)
-        val publishedToday = listings.count { it.publishDayMs == todayStart }
+        val publishedToday = listings.count { it.publishDayMs == todayStart && !it.publishFromSeen }
         val storedNew = prefs.getInt("career_monitor_new_count", 0)
         val newToday = if (publishedToday > 0) publishedToday else storedNew
 
@@ -431,7 +431,7 @@ object CareerDashboardEngine {
             }
             val dStart = cal.timeInMillis
             val label = shortDayNames[cal.get(Calendar.DAY_OF_WEEK)] ?: dateShortFmt.format(Date(dStart))
-            val cnt = listings.count { it.publishDayMs == dStart }
+            val cnt = listings.count { it.publishDayMs == dStart && !it.publishFromSeen }
             CareerChartPoint(label = label, count = cnt)
         }
 
