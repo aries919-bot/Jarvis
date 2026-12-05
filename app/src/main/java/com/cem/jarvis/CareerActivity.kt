@@ -3214,6 +3214,7 @@ class CareerActivity : Activity() {
             background = rounded(bgColor, borderColor)
         }
         sectionBox.addView(button("CV PDF yükle") { launchCvPdfPicker() }, params(-1, dp(48), 0, 8, 0, 0))
+        sectionBox.addView(button("AI ile boş bölümleri doldur") { fillCvSectionsWithAi() }, params(-1, dp(48), 0, 8, 0, 0))
         CareerCvSections.sections.forEachIndexed { index, section ->
             sectionBox.addView(label(section.label, 13f, true, primaryText), params(-1, -2, 0, 10, 0, 4))
             val input = field(CareerCvSections.split(cvValue)[index], section.label, true).apply {
@@ -3371,7 +3372,7 @@ class CareerActivity : Activity() {
                         dlg.dismiss()
                         showCvMissingFields()
                     }, params(-1, dp(48), 0, 0, 0, 6))
-                    body.addView(button("PDF yüklemeden önceki CV'yi geri getir") {
+                    body.addView(button("Son yerleştirmeden önceki CV'yi geri getir") {
                         dlg.dismiss()
                         val old = prefs.getString("career_cv_backup", null)
                         if (old == null) toast("Yedek yok.") else cv.setText(old)
@@ -6578,6 +6579,55 @@ class CareerActivity : Activity() {
     private val careerAiFindings = HashMap<String, CareerAiFindings>()
     private val careerAiWaiting = HashMap<String, (CareerAiFindings?) -> Unit>()
     private val careerAiExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Onayla: yalniz kisisel olmayan satirlar gider; AI satir numarasi dondurur, metin yazamaz. */
+    private fun fillCvSectionsWithAi() {
+        val before = cv.text.toString()
+        val request = CareerCvAi.request(CareerCvSections.split(before))
+        if (request == null) { toast("Dağıtılacak satır yok."); return }
+        val keys = mapOf(
+            "bulut" to SecureStore.read(this, "bulut"),
+            "groq" to SecureStore.read(this, "groq"),
+            "gemini" to SecureStore.read(this, "key"),
+            "mistral" to SecureStore.read(this, "mistral")
+        )
+        val order = (prefs.getString("order", "bulut,groq,gemini,mistral").orEmpty().split(",").map { it.trim() } +
+            listOf("bulut", "groq", "gemini", "mistral")).distinct().filter { !keys[it].isNullOrBlank() }
+        if (order.isEmpty()) { toast("AI sağlayıcısı ayarlı değil."); return }
+        val outgoing = Privacy.sanitizeCloudText(request.prompt)
+        AlertDialog.Builder(this)
+            .setTitle("Bu metin AI'a gönderilsin mi?")
+            .setMessage(outgoing)
+            .setNegativeButton("Vazgeç", null)
+            .setPositiveButton("Gönder") { _, _ ->
+                if (careerAiExecutor.isShutdown) return@setPositiveButton
+                toast("AI bölümleri ayırıyor…")
+                careerAiExecutor.execute {
+                    val answer = runCatching {
+                        Ai.chat(order, keys, emptyMap(), CareerCvAi.SYSTEM, listOf("user" to outgoing))
+                    }.getOrNull()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        val result = answer?.let { CareerCvSections.join(CareerCvAi.apply(request, it)) }
+                        if (result == null || result == CareerCvSections.join(CareerCvSections.split(before))) {
+                            toast("AI bir değişiklik önermedi.")
+                        } else if (cv.text.toString() == before) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Yeni yerleşim")
+                                .setMessage(result)
+                                .setNegativeButton("Vazgeç", null)
+                                .setPositiveButton("Uygula") { _, _ ->
+                                    prefs.edit().putString("career_cv_backup", before).apply()
+                                    cv.setText(result)
+                                    saveCv(showToast = true)
+                                }
+                                .show()
+                        }
+                    }
+                }
+            }
+            .show()
+    }
 
     private fun kpssConditionText(key: String, base: String, document: String): String =
         CareerAiDocumentCheck.mergeKpss(base, document, careerAiFindings[key] ?: CareerAiFindings())
