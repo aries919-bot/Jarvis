@@ -5780,6 +5780,26 @@ class CareerActivity : Activity() {
                     body.addView(outer, params(-1, -2, 0, 4, 0, 6))
                 }
             }
+            val gaps = CareerSourceGaps.list(
+                CareerSourceCatalog.sources.map { it.name to it.url },
+                items.map { it.url }
+            )
+            if (gaps.isNotEmpty()) {
+                val gapBox = Ui.column(this)
+                gapBox.visibility = android.view.View.GONE
+                body.addView(button("Tarama raporunda olmayan kaynaklar (${gaps.size})") {
+                    gapBox.visibility = if (gapBox.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE
+                }, params(-1, dp(48), 0, 4, 0, 0))
+                gaps.forEach { gap ->
+                    val note = if (gap.needsLogin) " · e-Devlet ile giriş gerekir" else ""
+                    gapBox.addView(label(gap.name + note, 12f, false, primaryText), params(-1, -2, 0, 8, 0, 2))
+                    gapBox.addView(button("Tarayıcıda aç") {
+                        dlg.dismiss()
+                        safeOpenUrl(gap.url, "Kaynak açılamadı.")
+                    }, params(-1, dp(48), 0, 0, 0, 0))
+                }
+                body.addView(gapBox)
+            }
             body.addView(primaryButton("Tüm kaynakları şimdi tara") {
                 dlg.dismiss()
                 renderPage(CareerTabMapper.TAB_TRACKING)
