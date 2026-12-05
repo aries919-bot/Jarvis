@@ -1627,6 +1627,7 @@ class CareerActivity : Activity() {
             ?: CareerSourceCatalog.sourceName(cleanHit.url).substringBefore(" – ").trim()
         val displayQuota = parsedMeta?.quota?.takeIf { it.isNotBlank() }
             ?: facts.quotaText?.takeIf { it.isNotBlank() }
+            ?: CareerTitleQuota.fromTitle(cleanHit.title)
         val dayGroupLabel = CareerDashboardEngine.dayGroupLabelForHit(prefs, cleanHit, nowMillis)
         val recruitmentGroup = CareerSourceCatalog.recruitmentGroup(cleanHit.title, cleanHit.snippet, cleanHit.url)
         val isSaved = savedUrls.contains(cleanHit.url.trim().lowercase(Locale.ROOT))
