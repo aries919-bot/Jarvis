@@ -749,7 +749,8 @@ object Ui {
             setPadding(dp(ctx, 16), dp(ctx, 6), dp(ctx, 16), dp(ctx, 6))
         }
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val lp = LinearLayout.LayoutParams(-2, -2).apply {
+        // Aries cevabi tam genislik: yoksa genisligi alttaki oneri dugmeleri belirler, metin kesilir.
+        val lp = LinearLayout.LayoutParams(if (me || sys) -2 else -1, -2).apply {
             gravity = if (me) Gravity.END else Gravity.START
         }
         val tv = TextView(ctx).apply {
