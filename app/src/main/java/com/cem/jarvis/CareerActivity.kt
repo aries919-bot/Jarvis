@@ -136,7 +136,7 @@ class CareerActivity : Activity() {
     private var kpssResult: KpssFetchResult? = null
     private var isLoadingKpss = false
     private var searchUpdatedAtMs: Long = 0L
-    private var selectedCalendarDayOffset: Int = 0
+    private var selectedCalendarDayOffset: Int = 14 // S8d: serit 14 gun geriden baslar, 14 = bugun
     private var selectedEducationFilter: Int = 0
     private var selectedTargetMode: CareerTargetMode = CareerTargetMode.PROFILE
     private var lastAppliedThemeSig = ""
@@ -1687,7 +1687,13 @@ class CareerActivity : Activity() {
                     CareerDashboardEngine.matchesTargetMode(prefs, it.hit, targetMode, cvSnapshot)
             }
             richListings = filteredRich
-            dayBuckets = CareerDashboardEngine.buildDayBuckets(filteredRich, dayCount = 7, nowMillis = nowMs)
+            val pastExpiredRich = CareerDashboardEngine.collectRichListings(prefs, hits, nowMs, recentExpiredDays = 14).filter {
+                CareerCityFilter.matchesLocation(it.hit.title, it.hit.snippet, it.hit.url, placeText) &&
+                    CareerDashboardEngine.matchesTargetMode(prefs, it.hit, targetMode, cvSnapshot)
+            }
+            dayBuckets = CareerDashboardEngine.buildDayBuckets(
+                filteredRich + pastExpiredRich, dayCount = 14, nowMillis = nowMs, daysBack = 14
+            )
             urgentSummary = CareerDashboardEngine.buildUrgentSummary(filteredRich, nowMillis = nowMs)
             todayOverview = CareerDashboardEngine.buildTodayOverview(prefs, filteredRich, urgentSummary, nowMillis = nowMs)
         }
@@ -2618,11 +2624,19 @@ class CareerActivity : Activity() {
                 dotRow.addView(makeCalendarDot(successColor), LinearLayout.LayoutParams(dp(6), dp(6)).apply { setMargins(dp(1), 0, dp(1), 0) })
             }
             dayCell.addView(dotRow)
-            stripRow.addView(dayCell, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            stripRow.addView(dayCell, LinearLayout.LayoutParams(dp(46), -2).apply {
                 if (idx < buckets.lastIndex) rightMargin = dp(4)
             })
         }
-        card.addView(stripRow)
+        val stripScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            addView(stripRow)
+        }
+        card.addView(stripScroll)
+        stripScroll.post {
+            stripRow.getChildAt(selectedCalendarDayOffset)?.let { stripScroll.scrollTo((it.left - dp(70)).coerceAtLeast(0), 0) }
+        }
         card.addView(timelineBox)
         renderTimelineForOffset(selectedCalendarDayOffset)
         parent.addView(card, params(-1, -2, 0, 0, 0, 12))
