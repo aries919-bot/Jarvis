@@ -157,6 +157,49 @@ object CareerDashboardEngine {
         return null
     }
 
+    private val looseUrlDateRegex = Regex("""/(20\d{2})/(\d{1,2})/(\d{1,2})(?:/|$|\?)""")
+    private val looseDmyRegex = Regex("""(?<!\d)(\d{1,2})[./](\d{1,2})[./](20\d{2})(?!\d)""")
+    private val looseIsoRegex = Regex("""(?<!\d)(20\d{2})-(\d{2})-(\d{2})(?!\d)""")
+
+    private fun dayMsOrNull(y: Int, m: Int, d: Int): Long? {
+        if (m !in 1..12 || d !in 1..31) return null
+        return runCatching {
+            val cal = Calendar.getInstance(istanbulTz, trLocale)
+            cal.isLenient = false
+            cal.clear()
+            cal.set(y, m - 1, d)
+            startOfDayMillis(cal.timeInMillis)
+        }.getOrNull()
+    }
+
+    /**
+     * Etiketsiz yayin tarihi tahmini: URL (/2026/12/03/), sonra baslik+ozetteki gg.aa.yyyy / yyyy-aa-gg.
+     * Gelecek tarih (son basvuru), 120 gunden eski tarih ve `excluded` (baslangic/son gun) elenir; kalanin en yenisi.
+     */
+    fun looseDateDayMillis(
+        title: String,
+        snippet: String,
+        url: String,
+        nowMillis: Long,
+        excluded: Set<Long>
+    ): Long? {
+        val today = startOfDayMillis(nowMillis)
+        val oldest = today - TimeUnit.DAYS.toMillis(120)
+        val fromUrl = looseUrlDateRegex.find(url)?.let { m ->
+            dayMsOrNull(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
+        }
+        if (fromUrl != null && fromUrl in oldest..today && fromUrl !in excluded) return fromUrl
+        val text = "$title $snippet".let { if (it.length > MAX_EXTRACT_CHARS) it.take(MAX_EXTRACT_CHARS) else it }
+        val found = ArrayList<Long>()
+        looseDmyRegex.findAll(text).forEach { m ->
+            dayMsOrNull(m.groupValues[3].toInt(), m.groupValues[2].toInt(), m.groupValues[1].toInt())?.let { found += it }
+        }
+        looseIsoRegex.findAll(text).forEach { m ->
+            dayMsOrNull(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())?.let { found += it }
+        }
+        return found.filter { it in oldest..today && it !in excluded }.maxOrNull()
+    }
+
     fun formatDayWithWeekday(dayStartMs: Long): String {
         val cal = Calendar.getInstance(istanbulTz, trLocale).apply { timeInMillis = dayStartMs }
         val fmt = SimpleDateFormat("d MMMM EEEE", trLocale).apply { timeZone = istanbulTz }
@@ -263,6 +306,7 @@ object CareerDashboardEngine {
                     deadlineDayMs < startOfDayMillis(nowMillis) - TimeUnit.DAYS.toMillis(recentExpiredDays.toLong()))
             ) continue
             val parsedPublishDayMs = parseTurkishDateDayMillis(publishText)
+                ?: looseDateDayMillis(hit.title, hit.snippet, hit.url, nowMillis, setOfNotNull(startDayMs, deadlineDayMs))
             val publishDayMs = parsedPublishDayMs
                 ?: seenAt.takeIf { it > 0L }?.let(::startOfDayMillis)
             val publishFromSeen = parsedPublishDayMs == null && publishDayMs != null
@@ -474,7 +518,12 @@ object CareerDashboardEngine {
         val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
         val publishRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
             ?: CareerListingParser.publicationDate(notice)
+        val excluded = setOfNotNull(
+            parseTurkishDateDayMillis(meta?.startDate ?: extractStartDateText(hit.title, hit.snippet)),
+            parseTurkishDateDayMillis(meta?.deadlineDate ?: CareerListingParser.deadlineDate(notice))
+        )
         return parseTurkishDateDayMillis(publishRaw)
+            ?: looseDateDayMillis(hit.title, hit.snippet, hit.url, System.currentTimeMillis(), excluded)
             ?: prefs?.let { CareerFirstSeenStore.peek(it, hit.url) }?.let(::startOfDayMillis)
     }
 

@@ -757,6 +757,8 @@ object Ui {
             this.text = text
             textSize = t.scaledSp(if (sys) 14f else if (me) 15f else 16f)
             setLineSpacing(0f, 1.25f)
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
             setOnClickListener {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Aries", text))
@@ -775,7 +777,7 @@ object Ui {
         } else {
             tv.setTextColor(t.text)
         }
-        box.addView(tv)
+        box.addView(tv, LinearLayout.LayoutParams(if (me || sys) -2 else -1, -2))
         outer.addView(box, lp)
         if (who == "J" && text != "Düşünüyorum…" && showActions) {
             fun act(label: String, run: () -> Unit): TextView = TextView(ctx).apply {
