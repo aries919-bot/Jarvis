@@ -17,7 +17,8 @@ object CareerApplyRoute {
     const val EDEVLET_URL = "https://kariyerkapisi.gov.tr/isealim"
     const val ISKUR_URL = "https://iskur.gov.tr/"
 
-    private val edevletRegex = Regex("""e-?\s?devlet|kariyer\s*kapisi|kariyerkapisi""")
+    // "ile devlet" gibi sözcük sonları e-Devlet sayılmasın diye "e" sözcük başında aranır.
+    private val edevletRegex = Regex("""\be\s?-\s?devlet|\bedevlet|kariyer\s*kapisi|kariyerkapisi""")
     private val iskurRegex = Regex("""\biskur\b|turkiye is kurumu""")
 
     private fun norm(s: String): String = s.lowercase(Locale("tr", "TR"))

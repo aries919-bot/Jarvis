@@ -46,6 +46,12 @@ class CareerApplyRouteTest {
     }
 
     @Test
+    fun wordEndingInEBeforeDevletIsNotEdevlet() {
+        val r = CareerApplyRoute.from("Belediye ile devlet memurları aynı şartlara tabidir.", official)
+        assertEquals(CareerApplyRoute.Kind.OFFICIAL, r.kind)
+    }
+
+    @Test
     fun missingOfficialUrlGivesNullUrl() {
         assertNull(CareerApplyRoute.from("Başvuru ayrıntısı yok", null).url)
         assertNull(CareerApplyRoute.from("Başvuru ayrıntısı yok", "  ").url)
