@@ -788,7 +788,6 @@ object Ui {
             }
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                tag = "aksiyon"
             }
             row.addView(act("Kopyala") {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -857,7 +856,12 @@ object Ui {
                     }.show()
                 })
             }
-            box.addView(row)
+            // Sigmayan dugmeler alt satira bolunmez, yana kaydirilir.
+            box.addView(android.widget.HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false
+                tag = "aksiyon"
+                addView(row)
+            })
             if (suggestions.isNotEmpty() && onSuggest != null) {
                 val srow = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
