@@ -4354,6 +4354,7 @@ class CareerActivity : Activity() {
             nextBtn.alpha = if (hasNext) 1f else 0.4f
             val pageLabel = label("Sayfa ${pageIndex + 1} / $pageCount", 12f, true, accentTextColor)
             pageLabel.textAlignment = android.view.View.TEXT_ALIGNMENT_CENTER
+            (pageLabel as? android.widget.TextView)?.gravity = Gravity.CENTER
             val pager = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
