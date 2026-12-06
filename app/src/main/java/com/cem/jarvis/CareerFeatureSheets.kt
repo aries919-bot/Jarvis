@@ -187,6 +187,10 @@ internal object CareerFeatureSheets {
             hwRow.addView(weightEt, LinearLayout.LayoutParams(0, -2, 1f))
             body.addView(hwRow, lp(activity, bottomDp = 10))
 
+            body.addView(actionBtn(activity, "SGK günümü gir (yalnız cihazda)", false) {
+                CareerSgkDays.showSheet(activity, prefs)
+            }, lp(activity, bottomDp = 6))
+
             body.addView(actionBtn(activity, "Detaylı Profili Kaydet", primary = true) {
                 fun parseScore(e: EditText): Double? =
                     e.text.toString().replace(',', '.').trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
