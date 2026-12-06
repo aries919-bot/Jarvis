@@ -2181,6 +2181,7 @@ class CareerActivity : Activity() {
             showCadreRadar()
         }
         slot.addView(quickGrid, params(-1, -2, 0, 0, 0, 10))
+        addToolsGrid(slot)
 
         buildSevenDayStripCard(dayBuckets, parent = slot)
         buildTodaySummaryAndCharts(snap.todayOverview, parent = slot)
@@ -2229,6 +2230,32 @@ class CareerActivity : Activity() {
 
         radarScroll.addView(radarRow)
         slot.addView(radarScroll, params(-1, -2, 0, 0, 0, 12))
+    }
+
+    /** Ana ekrandaki "Araçlar": yalnız gerçekten çalışan işler listelenir. */
+    private fun addToolsGrid(slot: LinearLayout) {
+        slot.addView(label("Araçlar", 15f, true, primaryText), params(-1, -2, 0, 0, 0, 6))
+        val tools = listOf<Pair<String, () -> Unit>>(
+            "Başvurularım" to { renderPage(CareerTabMapper.TAB_APPLICATIONS) },
+            "CV oluştur" to { renderPage(CareerTabMapper.TAB_CV) },
+            "Uygunluk profilim" to {
+                CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+            },
+            "Halk Eğitim kursları" to {
+                safeOpenUrl(IskurLiveClient.MEB_COURSES_URL, "Kurs sayfası açılamadı.")
+            }
+        )
+        tools.chunked(2).forEach { pair ->
+            val row = Ui.row(this)
+            pair.forEachIndexed { index, (title, open) ->
+                row.addView(button(title) { open() }, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
+                    if (index == 0) rightMargin = dp(6)
+                })
+            }
+            slot.addView(row, params(-1, -2, 0, 0, 0, 6))
+        }
     }
 
     private fun maybeShowFirstLaunchProfileWizard() {
