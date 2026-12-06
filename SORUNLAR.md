@@ -87,6 +87,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **T-09 Yavaşlık ölçümü.** S56, derleme 47591349632. Kariyer ekranını kapatıp aç, kaç saniyede liste geldiğini not et. Önceki süreyle karşılaştıralım.
 - [ ] **T-04 CV PDF bölüm başlığı.** S37. Uzun CV'de başlık sayfa sonunda tek kalmamalı.
 
+- [ ] **T-10 Çip değişiminde bekleme.** S58, derleme 47594521745. Liste geldikten sonra çip değiştir, saniyeyi not et. Hedef modu değişince ve PDF okuduktan sonra kartın güncellendiğine bak.
+
 ## Çözüldü
 
 (henüz yok)
@@ -97,6 +99,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
   - Neden (tahmin, kod okunmalı): filtre değişince panonun hesaplama imzası değişiyor ve tüm liste yeniden hesaplanıyor.
   - Çözüm önerisi: çip ve sekme yalnız bellekteki listeyi süzsün; ağ ya da yeniden hesaplama yapmasın. İlk açılış yavaşlığı S-01'de.
   - Kabul: çip değişimi 1 sn altında.
+  - Kısmi çözüm: `a12a370` (S57, kart bellek önbelleği; derlemesi kırıktı) + `b4be981` (S58 düzeltmesi), derleme 47594521745 yeşil. Süre telefonda ölçülmedi (T-10).
 
 - [ ] **S-21 Çoğu çip boş ya da yanlış sonuç veriyor.** "KPSS şartsız / düşük" seçildiğinde "Bu filtrede kayıt yok". Hedef modu "Memur adayı (KPSS)" iken süzgeç çakışıyor olabilir (KPSS şartsız ilanlar bu modda elenmiş olabilir); doğrulanmalı.
   - "İŞKUR & işçi" ise 5 kayıt verdi, çalışıyor. Ekran: 4:20.
