@@ -1771,13 +1771,16 @@ class CareerActivity : Activity() {
         )
         val extProfile = CareerExpandedEligibility.loadProfile(prefs)
         val profileStamp = prefs.getString("career_extended_profile_v1", "").orEmpty().hashCode()
-        val dayStamp = startOfDayMillis(nowMs)
+        val dayStamp = CareerDashboardEngine.startOfDayMillis(nowMs)
+        // Karta giren diğer veriler değişirse eski kart kullanılmaz.
+        val dataStamp = "${selectedTargetMode.name}|${eligProfile.hashCode()}|" +
+            "${prefs.getString("career_listing_details_v1", "").orEmpty().hashCode()}|${CareerLocalStore.bodyTextRevision}"
         if (preparedCardMemo.size > 3000) preparedCardMemo.clear()
         val rawPreparedCards = visibleHits.map { hit ->
             val dupCount = dupMap[CareerSearchEngine.fingerprint(hit.title, hit.url)] ?: 1
             // S57: filtre değişince aynı ilanın kartı yeniden hazırlanmaz. Kayıtlı durumu her seferinde yeniden işaretlenir.
             val memoKey = "${hit.url}|${hit.title}|${hit.snippet.hashCode()}|$dupCount|${roleText.hashCode()}|" +
-                "$placeText|$associateGraduated|${cvSnapshot.hashCode()}|$profileStamp|$dayStamp"
+                "$placeText|$associateGraduated|${cvSnapshot.hashCode()}|$profileStamp|$dayStamp|$dataStamp"
             val base = preparedCardMemo[memoKey] ?: prepareCardItemBg(
                 hit = hit,
                 eligProfile = eligProfile,

@@ -404,6 +404,10 @@ object CareerLocalStore {
         }
     }
 
+    /** Belge metni her kaydedildiğinde artar; hazır kart önbelleği buna bakar. */
+    @Volatile var bodyTextRevision: Int = 0
+        private set
+
     fun saveListingBodyText(context: Context, idOrUrl: String, title: String, bodyText: String) {
         val clean = bodyText.trim().take(120_000)
         if (clean.isBlank()) return
@@ -418,6 +422,7 @@ object CareerLocalStore {
             put("body", clean)
         }
         db.insertWithOnConflict(CareerLocalDbHelper.TABLE_LISTING_TEXT, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        bodyTextRevision++
     }
 
     fun getListingBodyText(context: Context, idOrUrl: String, title: String = ""): String? {
