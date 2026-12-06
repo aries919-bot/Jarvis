@@ -2182,6 +2182,7 @@ class CareerActivity : Activity() {
         }
         slot.addView(quickGrid, params(-1, -2, 0, 0, 0, 10))
         addToolsGrid(slot)
+        CareerMissingInfo.card(this, prefs) { requestListingsSnapshotRefresh(showDashboardSkeleton = false) }?.let { slot.addView(it, params(-1, -2, 0, 0, 0, 10)) }
 
         buildSevenDayStripCard(dayBuckets, parent = slot)
         buildTodaySummaryAndCharts(snap.todayOverview, parent = slot)
