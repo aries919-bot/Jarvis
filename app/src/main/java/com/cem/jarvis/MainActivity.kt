@@ -2296,20 +2296,39 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val c = store.current()
         val hist = c.msgs.filter { it.first == "user" || it.first == "assistant" }.takeLast(20)
         showThinking()
+        val (streamBubble, streamText) = Ui.streamLine(this, "Yanıt hazırlanıyor…")
+        chatBox.addView(streamBubble)
+        chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
         thread {
+            val raw = StringBuilder()
             try {
                 uiHandler.post { if (!isFinishing && !isDestroyed) orbThink(4) }
-                val raw = Ai.chat(listOf("bulut") + providerOrder(), providerKeys() + ("bulut" to store.str("bulut")), providerModels(), SYS, hist)
-                val (cmd, reply) = Ai.parseReply(raw)
+                // Doğrudan sağlayıcılar akıtılır; Aries Bulut uyumlu yedek olarak sonda kalır.
+                Ai.chatStream(providerOrder() + listOf("bulut"), providerKeys() + ("bulut" to store.str("bulut")), providerModels(), SYS, hist) { token ->
+                    raw.append(token)
+                    val partial = AiStreamParser.partialReply(raw.toString())
+                    if (!partial.isNullOrEmpty()) {
+                        runUiAlive {
+                            hideThinking()
+                            streamText.text = partial
+                            chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+                        }
+                    }
+                }
+                val (cmd, reply) = Ai.parseReply(raw.toString())
                 runUiAlive {
                     hideThinking()
+                    chatBox.removeView(streamBubble)
                     if (cmd.isNotBlank()) handle(cmd, true)
-                    else say(reply.ifEmpty { "Anlaşılamadı." }, ai = true)
+                    else say(reply.ifEmpty { raw.toString().ifBlank { "Anlaşılamadı." } }, ai = true)
                 }
             } catch (e: Exception) {
+                val partial = AiStreamParser.partialReply(raw.toString()).orEmpty()
                 runUiAlive {
                     hideThinking()
-                    say(Ai.friendly(e))
+                    chatBox.removeView(streamBubble)
+                    if (partial.isNotBlank()) say("$partial\n\nYanıt akışı tamamlanamadı: ${Ai.friendly(e)}", ai = true)
+                    else say(Ai.friendly(e))
                 }
             }
         }
