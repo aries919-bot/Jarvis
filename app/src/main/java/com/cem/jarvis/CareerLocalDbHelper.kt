@@ -404,9 +404,10 @@ object CareerLocalStore {
         }
     }
 
-    /** Belge metni her kaydedildiğinde artar; hazır kart önbelleği buna bakar. */
-    @Volatile var bodyTextRevision: Int = 0
-        private set
+    /** İlanın belge metni her kaydedildiğinde artar; yalnız o ilanın hazır kartı yenilenir. */
+    private val bodyRevisions = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    fun bodyTextRevision(idOrUrl: String): Int = bodyRevisions[idOrUrl] ?: 0
 
     fun saveListingBodyText(context: Context, idOrUrl: String, title: String, bodyText: String) {
         val clean = bodyText.trim().take(120_000)
@@ -422,7 +423,7 @@ object CareerLocalStore {
             put("body", clean)
         }
         db.insertWithOnConflict(CareerLocalDbHelper.TABLE_LISTING_TEXT, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        bodyTextRevision++
+        bodyRevisions.merge(idOrUrl, 1, Int::plus)
     }
 
     fun getListingBodyText(context: Context, idOrUrl: String, title: String = ""): String? {

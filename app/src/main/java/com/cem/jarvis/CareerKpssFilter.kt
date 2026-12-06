@@ -11,6 +11,7 @@ object CareerKpssFilter {
 
     private val exemptPhrases = listOf(
         "kpss sarti aranmaz",
+        "kpss sarti aranmiyor",
         "kpss'siz",
         "kpsssiz",
         "kpss sartsiz",

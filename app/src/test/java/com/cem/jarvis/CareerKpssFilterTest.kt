@@ -27,4 +27,9 @@ class CareerKpssFilterTest {
     fun noKpssMentionIsExcluded() {
         assertFalse(CareerKpssFilter.matches("Bilgisayar mühendisi alımı, lisans mezunu"))
     }
+
+    @Test
+    fun exemptWordingFromDocumentSummary() {
+        org.junit.Assert.assertTrue(CareerKpssFilter.matches("KPSS şartı aranmıyor"))
+    }
 }

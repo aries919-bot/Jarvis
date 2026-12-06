@@ -1779,14 +1779,14 @@ class CareerActivity : Activity() {
         val profileStamp = prefs.getString("career_extended_profile_v1", "").orEmpty().hashCode()
         val dayStamp = CareerDashboardEngine.startOfDayMillis(nowMs)
         // Karta giren diğer veriler değişirse eski kart kullanılmaz.
-        val dataStamp = "${selectedTargetMode.name}|${eligProfile.hashCode()}|" +
-            "${prefs.getString("career_listing_details_v1", "").orEmpty().hashCode()}|${CareerLocalStore.bodyTextRevision}"
+        val dataStamp = "${selectedTargetMode.name}|${eligProfile.hashCode()}"
         if (preparedCardMemo.size > 3000) preparedCardMemo.clear()
         val rawPreparedCards = visibleHits.map { hit ->
             val dupCount = dupMap[CareerSearchEngine.fingerprint(hit.title, hit.url)] ?: 1
             // S57: filtre değişince aynı ilanın kartı yeniden hazırlanmaz. Kayıtlı durumu her seferinde yeniden işaretlenir.
             val memoKey = "${hit.url}|${hit.title}|${hit.snippet.hashCode()}|$dupCount|${roleText.hashCode()}|" +
-                "$placeText|$associateGraduated|${cvSnapshot.hashCode()}|$profileStamp|$dayStamp|$dataStamp"
+                "$placeText|$associateGraduated|${cvSnapshot.hashCode()}|$profileStamp|$dayStamp|$dataStamp|" +
+                "${CareerListingDetailStore.get(prefs, hit.url)?.hashCode()}|${CareerLocalStore.bodyTextRevision(hit.url)}"
             val base = preparedCardMemo[memoKey] ?: prepareCardItemBg(
                 hit = hit,
                 eligProfile = eligProfile,
@@ -1838,6 +1838,58 @@ class CareerActivity : Activity() {
             visibleCards = preparedCards,
             dayGroupCounts = dayGroupCounts
         )
+    }
+
+    private val documentExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var documentPrefetchRunning = false
+
+    /** Okunmamış resmî belgeleri tek tek okur; robots.txt izni olmayan adres atlanır. */
+    private fun startDocumentPrefetch() {
+        if (documentPrefetchRunning || documentExecutor.isShutdown) return
+        val hits = searchHits
+        documentPrefetchRunning = true
+        documentExecutor.execute {
+            var saved = 0
+            runCatching {
+                val picked = CareerDocumentPrefetch.claim(hits, { it.url }) { hit ->
+                    !CareerLocalStore.getListingBodyText(applicationContext, hit.url, prefetchTitle(hit)).isNullOrBlank()
+                }
+                for (hit in picked) {
+                    if (Thread.currentThread().isInterrupted) break
+                    runCatching { if (prefetchDocument(hit)) saved++ }
+                }
+            }
+            runOnUiThread {
+                documentPrefetchRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                // Liste yalnız bir öğrenim süzgeci açıkken yenilenir; aksi halde ekran yerinden oynamaz.
+                if (saved > 0 && selectedEducationFilter != 0 && currentPage == CareerTabMapper.TAB_LISTINGS) {
+                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+            }
+        }
+    }
+
+    private fun prefetchTitle(hit: Net.Hit): String = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
+
+    private fun prefetchDocument(hit: Net.Hit): Boolean {
+        if (!CareerSourceCatalog.isTrustedUrl(hit.url)) return false
+        val uri = java.net.URI(hit.url.substringBefore("#"))
+        val host = uri.host ?: return false
+        val rules = RobotsTxtPolicy.rulesForHost(host)
+        val path = uri.rawPath.orEmpty().ifBlank { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
+        if (!RobotsTxtPolicy.isPathAllowed(rules, path)) return false
+        HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 1500L))
+        val title = prefetchTitle(hit)
+        val text = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, title).text
+        if (text.isBlank()) return false
+        val old = CareerListingDetailStore.get(prefs, hit.url)
+        // Tam metin veritabanında durur; ayar dosyasına yalnız çıkarılan alanlar yazılır.
+        CareerListingDetailStore.put(
+            prefs,
+            CareerDocumentFacts.apply(old, hit.url, title, text).copy(fullCleanText = old?.fullCleanText.orEmpty())
+        )
+        return true
     }
 
     private fun requestListingsSnapshotRefresh(showDashboardSkeleton: Boolean) {
@@ -1892,6 +1944,7 @@ class CareerActivity : Activity() {
                 if (reqSeq != listingsComputeSeq || isFinishing || isDestroyed) return@runOnUiThread
                 preparedListingsSnapshot = computed
                 lastObservedResumeSig = resumeDataSignature()
+                startDocumentPrefetch()
                 if (currentPage == CareerTabMapper.TAB_LISTINGS &&
                     ::listingsDashboardSlot.isInitialized &&
                     ::results.isInitialized
@@ -2027,6 +2080,7 @@ class CareerActivity : Activity() {
                     searchDiagnostic = "Önbellekten yüklendi (${loaded.size} kayıt)" + (if (warmOk) " · hızlı" else "")
                     preparedListingsSnapshot = snapshot
                     lastObservedResumeSig = resumeDataSignature()
+                    startDocumentPrefetch()
                     if (::search.isInitialized) search.text = "Yenile"
                     if (currentPage == CareerTabMapper.TAB_LISTINGS &&
                         ::listingsDashboardSlot.isInitialized &&
@@ -6209,6 +6263,7 @@ class CareerActivity : Activity() {
         manualScanLiveData = null
         careerAiExecutor.shutdownNow()
         ioExecutor.shutdownNow()
+        documentExecutor.shutdownNow()
         super.onDestroy()
     }
 

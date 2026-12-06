@@ -592,8 +592,8 @@ object CareerDashboardEngine {
                 text.contains("on lisans") || text.contains("onlisans") || text.contains("myo") ||
                     text.contains("p93") || text.contains("3290")
             CareerEducationFilter.BACHELOR ->
-                (text.contains("lisans") && !text.contains("on lisans") && !text.contains("onlisans")) ||
-                    text.contains("lisans mezunu") || text.contains("p3") || text.contains("fakulte")
+                text.replace("on lisans", " ").replace("onlisans", " ").contains("lisans") ||
+                    text.contains("p3") || text.contains("fakulte")
         }
     }
 
