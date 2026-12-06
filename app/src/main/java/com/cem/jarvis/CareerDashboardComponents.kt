@@ -44,7 +44,9 @@ data class CareerRichListing(
     val publishDayMs: Long?,
     val firstSeenAtMs: Long,
     val lastSeenAtMs: Long,
-    val dupCount: Int = 1
+    val dupCount: Int = 1,
+    /** true: publishDayMs yayin tarihinden degil, ilk gorulmeden turetildi. */
+    val publishFromSeen: Boolean = false
 ) {
     val cleanTitle: String get() = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
     val cleanSnippet: String get() = CareerTextCleaner.cleanSnippet(hit.snippet, cleanTitle)
@@ -54,7 +56,15 @@ data class CareerDayEvent(
     val listing: CareerRichListing,
     val kind: CareerDayEventKind,
     val dayMs: Long
-)
+) {
+    /** Yayin tarihi bilinmiyorsa 'Yayimlandi' denmez. */
+    val label: String
+        get() = when {
+            kind == CareerDayEventKind.PUBLISH && listing.publishFromSeen -> "İlk görüldü"
+            kind == CareerDayEventKind.DEADLINE && listing.deadlineSummary.isExpired -> "Süresi doldu"
+            else -> kind.label
+        }
+}
 
 data class CareerDayBucket(
     val dayStartMs: Long,
@@ -147,6 +157,49 @@ object CareerDashboardEngine {
         return null
     }
 
+    private val looseUrlDateRegex = Regex("""/(20\d{2})/(\d{1,2})/(\d{1,2})(?:/|$|\?)""")
+    private val looseDmyRegex = Regex("""(?<!\d)(\d{1,2})[./](\d{1,2})[./](20\d{2})(?!\d)""")
+    private val looseIsoRegex = Regex("""(?<!\d)(20\d{2})-(\d{2})-(\d{2})(?!\d)""")
+
+    private fun dayMsOrNull(y: Int, m: Int, d: Int): Long? {
+        if (m !in 1..12 || d !in 1..31) return null
+        return runCatching {
+            val cal = Calendar.getInstance(istanbulTz, trLocale)
+            cal.isLenient = false
+            cal.clear()
+            cal.set(y, m - 1, d)
+            startOfDayMillis(cal.timeInMillis)
+        }.getOrNull()
+    }
+
+    /**
+     * Etiketsiz yayin tarihi tahmini: URL (/2026/12/03/), sonra baslik+ozetteki gg.aa.yyyy / yyyy-aa-gg.
+     * Gelecek tarih (son basvuru), 120 gunden eski tarih ve `excluded` (baslangic/son gun) elenir; kalanin en yenisi.
+     */
+    fun looseDateDayMillis(
+        title: String,
+        snippet: String,
+        url: String,
+        nowMillis: Long,
+        excluded: Set<Long>
+    ): Long? {
+        val today = startOfDayMillis(nowMillis)
+        val oldest = today - TimeUnit.DAYS.toMillis(120)
+        val fromUrl = looseUrlDateRegex.find(url)?.let { m ->
+            dayMsOrNull(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
+        }
+        if (fromUrl != null && fromUrl in oldest..today && fromUrl !in excluded) return fromUrl
+        val text = "$title $snippet".let { if (it.length > MAX_EXTRACT_CHARS) it.take(MAX_EXTRACT_CHARS) else it }
+        val found = ArrayList<Long>()
+        looseDmyRegex.findAll(text).forEach { m ->
+            dayMsOrNull(m.groupValues[3].toInt(), m.groupValues[2].toInt(), m.groupValues[1].toInt())?.let { found += it }
+        }
+        looseIsoRegex.findAll(text).forEach { m ->
+            dayMsOrNull(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())?.let { found += it }
+        }
+        return found.filter { it in oldest..today && it !in excluded }.maxOrNull()
+    }
+
     fun formatDayWithWeekday(dayStartMs: Long): String {
         val cal = Calendar.getInstance(istanbulTz, trLocale).apply { timeInMillis = dayStartMs }
         val fmt = SimpleDateFormat("d MMMM EEEE", trLocale).apply { timeZone = istanbulTz }
@@ -170,7 +223,8 @@ object CareerDashboardEngine {
     fun collectRichListings(
         prefs: SharedPreferences,
         searchHits: List<Net.Hit>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        recentExpiredDays: Int = 0
     ): List<CareerRichListing> {
         CareerListingDetailStore.prewarm(prefs)
         val merged = ArrayList<Triple<Net.Hit, Long, Int>>()
@@ -207,7 +261,7 @@ object CareerDashboardEngine {
         }
 
         val out = ArrayList<CareerRichListing>(merged.size)
-        for ((hit, seenAt, dupCount) in merged) {
+        for ((hit, seenAtRaw, dupCount) in merged) {
             if (!CareerContentClassifier.classify(hit.title, hit.snippet, hit.url).isJobListing) continue
             val meta = CareerListingDetailStore.get(prefs, hit.url)
             val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
@@ -216,7 +270,8 @@ object CareerDashboardEngine {
                 listOfNotNull(hit.snippet, meta?.deadlineDate?.let { "Son başvuru tarihi: $it" }).joinToString(" "),
                 nowMillis
             )
-            if (deadlineSummary.isExpired) continue
+            // S56: tek geçiş. Süresi dolanlar yalnız recentExpiredDays>0 iken gelir; diğerleri her iki durumda da gelir.
+            if (deadlineSummary.isExpired && recentExpiredDays == 0) continue
 
             val facts = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url, nowMillis)
             val startText = meta?.startDate?.takeIf { it.isNotBlank() }
@@ -243,10 +298,20 @@ object CareerDashboardEngine {
             val loc = meta?.workLocation?.takeIf { it.isNotBlank() }
                 ?: CareerCityFilter.extractCityOrNull(hit.title, hit.snippet, hit.url)
 
+            // S9: ilk gorulme gunu kalici; yenilemeyle kaymaz.
+            val seenAt = CareerFirstSeenStore.pin(prefs, hit.url, seenAtRaw, nowMillis)
             val startDayMs = parseTurkishDateDayMillis(startText)
             val deadlineDayMs = parseTurkishDateDayMillis(deadlineText)
-            val publishDayMs = parseTurkishDateDayMillis(publishText)
+            if (deadlineSummary.isExpired && recentExpiredDays > 0 &&
+                (deadlineDayMs == null ||
+                    deadlineDayMs < startOfDayMillis(nowMillis) - TimeUnit.DAYS.toMillis(recentExpiredDays.toLong()))
+            ) continue
+            val parsedPublishDayMs = parseTurkishDateDayMillis(publishText)
+                ?: looseDateDayMillis(hit.title, hit.snippet, hit.url, nowMillis, setOfNotNull(startDayMs, deadlineDayMs))
+                ?: startDayMs?.takeIf { it <= startOfDayMillis(nowMillis) }
+            val publishDayMs = parsedPublishDayMs
                 ?: seenAt.takeIf { it > 0L }?.let(::startOfDayMillis)
+            val publishFromSeen = parsedPublishDayMs == null && publishDayMs != null
 
             out += CareerRichListing(
                 hit = hit,
@@ -267,9 +332,11 @@ object CareerDashboardEngine {
                 publishDayMs = publishDayMs,
                 firstSeenAtMs = seenAt,
                 lastSeenAtMs = seenAt,
-                dupCount = dupCount
+                dupCount = dupCount,
+                publishFromSeen = publishFromSeen
             )
         }
+        CareerFirstSeenStore.flush(prefs, nowMillis)
         return out
     }
 
@@ -277,11 +344,12 @@ object CareerDashboardEngine {
         listings: List<CareerRichListing>,
         dayCount: Int = 7,
         nowMillis: Long = System.currentTimeMillis(),
-        deadlineOnly: Boolean = false
+        deadlineOnly: Boolean = false,
+        daysBack: Int = 0
     ): List<CareerDayBucket> {
         val todayStart = startOfDayMillis(nowMillis)
-        val out = ArrayList<CareerDayBucket>(dayCount)
-        for (offset in 0 until dayCount) {
+        val out = ArrayList<CareerDayBucket>(dayCount + daysBack)
+        for (offset in -daysBack until dayCount) {
             val cal = Calendar.getInstance(istanbulTz, trLocale).apply {
                 timeInMillis = todayStart
                 add(Calendar.DAY_OF_YEAR, offset)
@@ -296,10 +364,12 @@ object CareerDashboardEngine {
                 if (item.deadlineDayMs == dayStart) {
                     events += CareerDayEvent(item, CareerDayEventKind.DEADLINE, dayStart)
                 }
-                if (!deadlineOnly && item.startDayMs == dayStart) {
+                if (!deadlineOnly && !item.deadlineSummary.isExpired && item.startDayMs == dayStart) {
                     events += CareerDayEvent(item, CareerDayEventKind.START, dayStart)
                 }
-                if (!deadlineOnly && item.publishDayMs == dayStart) {
+                if (!deadlineOnly && !item.deadlineSummary.isExpired && item.publishDayMs == dayStart &&
+                    item.startDayMs != dayStart
+                ) {
                     events += CareerDayEvent(item, CareerDayEventKind.PUBLISH, dayStart)
                 }
             }
@@ -400,7 +470,7 @@ object CareerDashboardEngine {
         val resolvedUrgent = urgentSummary ?: buildUrgentSummary(listings, nowMillis)
         val todayStart = startOfDayMillis(nowMillis)
         val dayMs = TimeUnit.DAYS.toMillis(1)
-        val publishedToday = listings.count { it.publishDayMs == todayStart }
+        val publishedToday = listings.count { it.publishDayMs == todayStart && !it.publishFromSeen }
         val storedNew = prefs.getInt("career_monitor_new_count", 0)
         val newToday = if (publishedToday > 0) publishedToday else storedNew
 
@@ -422,7 +492,7 @@ object CareerDashboardEngine {
             }
             val dStart = cal.timeInMillis
             val label = shortDayNames[cal.get(Calendar.DAY_OF_WEEK)] ?: dateShortFmt.format(Date(dStart))
-            val cnt = listings.count { it.publishDayMs == dStart }
+            val cnt = listings.count { it.publishDayMs == dStart && !it.publishFromSeen }
             CareerChartPoint(label = label, count = cnt)
         }
 
@@ -446,37 +516,75 @@ object CareerDashboardEngine {
         )
     }
 
+    /** Yayın günü; okunamazsa null. Yalnız ilan metninden / sayfadan gelen gerçek tarih. */
+    fun publishDayExplicitForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? {
+        val meta = CareerListingDetailStore.get(prefs, hit.url)
+        val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
+        val publishRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
+            ?: CareerListingParser.publicationDate(notice)
+        val startDay = parseTurkishDateDayMillis(meta?.startDate ?: extractStartDateText(hit.title, hit.snippet))
+        val excluded = setOfNotNull(
+            startDay,
+            parseTurkishDateDayMillis(meta?.deadlineDate ?: CareerListingParser.deadlineDate(notice))
+        )
+        return parseTurkishDateDayMillis(publishRaw)
+            ?: looseDateDayMillis(hit.title, hit.snippet, hit.url, System.currentTimeMillis(), excluded)
+            ?: startDay?.takeIf { it <= startOfDayMillis(System.currentTimeMillis()) }
+    }
+
+    /** İlk görüldüğü gün; yayın tarihi yoksa bu kullanılır ama etiketi farklıdır. */
+    fun firstSeenDayForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? =
+        prefs?.let { CareerFirstSeenStore.peek(it, hit.url) }?.let(::startOfDayMillis)
+
+    fun publishDayMillisForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? =
+        publishDayExplicitForHit(prefs, hit) ?: firstSeenDayForHit(prefs, hit)
+
+    /** Yeniden eskiye; tarihi okunamayanlar sonda. Aynı günün kendi sırası korunur. */
+    fun <T> orderNewestDayFirst(items: List<T>, dayMillis: (T) -> Long?): List<T> =
+        items.sortedByDescending { dayMillis(it) ?: Long.MIN_VALUE }
+
+    fun dayGroupLabelForDay(dayMs: Long?, nowMillis: Long): String {
+        if (dayMs == null) return "Tarih yok"
+        val todayStart = startOfDayMillis(nowMillis)
+        return when (dayMs) {
+            todayStart -> "Bugün"
+            startOfDayMillis(todayStart - TimeUnit.HOURS.toMillis(12)) -> "Dün"
+            else -> SimpleDateFormat("d MMMM yyyy", trLocale).apply { timeZone = istanbulTz }.format(Date(dayMs))
+        }
+    }
+
     fun dayGroupLabelForHit(
         prefs: SharedPreferences?,
         hit: Net.Hit,
         nowMillis: Long = System.currentTimeMillis()
     ): String {
-        val meta = CareerListingDetailStore.get(prefs, hit.url)
-        val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
-        val publishRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
-            ?: CareerListingParser.publicationDate(notice)
-        val dayMs = parseTurkishDateDayMillis(publishRaw) ?: return "Diğer Aktif İlanlar"
-        val todayStart = startOfDayMillis(nowMillis)
-        val yesterdayStart = todayStart - TimeUnit.DAYS.toMillis(1)
-        return when (dayMs) {
-            todayStart -> "Bugün"
-            yesterdayStart -> "Dün"
-            else -> "Önceki Günler"
-        }
+        publishDayExplicitForHit(prefs, hit)?.let { return dayGroupLabelForDay(it, nowMillis) }
+        // Yayın tarihi yok: ilk görülme günü gerçek yayın günü gibi gösterilmez.
+        val seen = firstSeenDayForHit(prefs, hit) ?: return "Tarih yok"
+        return dayGroupLabelForDay(seen, nowMillis) + " · ilk görüldü"
     }
 
     fun matchesEducationFilter(
         prefs: SharedPreferences?,
         hit: Net.Hit,
-        filter: CareerEducationFilter
+        filter: CareerEducationFilter,
+        documentText: String? = null
     ): Boolean {
         if (filter == CareerEducationFilter.ALL) return true
         val meta = CareerListingDetailStore.get(prefs, hit.url)
         val text = CareerCategoryMapper.normalizeTurkish(
-            "${hit.title} ${hit.snippet} ${meta?.education.orEmpty()} ${meta?.kpssRequirement.orEmpty()}"
+            "${hit.title} ${hit.snippet} ${meta?.institution.orEmpty()} ${meta?.education.orEmpty()} ${meta?.kpssRequirement.orEmpty()}"
         )
         return when (filter) {
             CareerEducationFilter.ALL -> true
+            CareerEducationFilter.KPSS_LOW ->
+                CareerKpssFilter.matches(text) || (!documentText.isNullOrBlank() && CareerKpssFilter.matches(documentText))
+            CareerEducationFilter.ISCI_ISKUR -> CareerWorkerFilter.matches(text)
+            CareerEducationFilter.KURUM_BAKANLIK -> CareerInstitutionFilter.matchesBakanlik(text)
+            CareerEducationFilter.KURUM_UNIVERSITE -> CareerInstitutionFilter.matchesUniversite(text, hit.url)
+            CareerEducationFilter.KURUM_BELEDIYE -> CareerInstitutionFilter.matchesBelediye(text, hit.url)
+            CareerEducationFilter.KURUM_ADALET -> CareerInstitutionFilter.matchesAdalet(text, hit.url)
+            CareerEducationFilter.KURUM_SAGLIK -> CareerInstitutionFilter.matchesSaglik(text, hit.url)
             CareerEducationFilter.HIGH_SCHOOL ->
                 text.contains("lise") || text.contains("ortaogretim") || text.contains("orta ogretim") ||
                     text.contains("p94") || text.contains("2001") || text.contains("2023")
@@ -484,8 +592,8 @@ object CareerDashboardEngine {
                 text.contains("on lisans") || text.contains("onlisans") || text.contains("myo") ||
                     text.contains("p93") || text.contains("3290")
             CareerEducationFilter.BACHELOR ->
-                (text.contains("lisans") && !text.contains("on lisans") && !text.contains("onlisans")) ||
-                    text.contains("lisans mezunu") || text.contains("p3") || text.contains("fakulte")
+                text.replace("on lisans", " ").replace("onlisans", " ").contains("lisans") ||
+                    text.contains("p3") || text.contains("fakulte")
         }
     }
 
@@ -621,7 +729,14 @@ enum class CareerEducationFilter(val label: String) {
     ALL("Tüm öğrenim"),
     HIGH_SCHOOL("Lise"),
     ASSOCIATE("Ön Lisans"),
-    BACHELOR("Lisans")
+    BACHELOR("Lisans"),
+    KPSS_LOW("KPSS şartsız / düşük"),
+    ISCI_ISKUR("İŞKUR & işçi"),
+    KURUM_BAKANLIK("Bakanlık"),
+    KURUM_UNIVERSITE("Üniversite"),
+    KURUM_BELEDIYE("Belediye"),
+    KURUM_ADALET("Adalet & güvenlik"),
+    KURUM_SAGLIK("Sağlık")
 }
 
 data class CareerChartPoint(
@@ -652,6 +767,8 @@ class CareerWeeklyBarChartView @JvmOverloads constructor(
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private var cachedDensity = -1f
+    private var cachedDashEffect: DashPathEffect? = null
 
     fun setData(data: List<CareerChartPoint>) {
         points = data
@@ -662,6 +779,10 @@ class CareerWeeklyBarChartView @JvmOverloads constructor(
         super.onDraw(canvas)
         val t = ThemeManager.current
         val density = resources.displayMetrics.density
+        if (density != cachedDensity || cachedDashEffect == null) {
+            cachedDensity = density
+            cachedDashEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        }
         val padH = 8f * density
         val padTop = 18f * density
         val padBottom = 20f * density
@@ -671,7 +792,7 @@ class CareerWeeklyBarChartView @JvmOverloads constructor(
 
         axisPaint.color = t.line
         axisPaint.strokeWidth = 1f * density
-        axisPaint.pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        axisPaint.pathEffect = cachedDashEffect
 
         val baseY = h - padBottom
         canvas.drawLine(padH, baseY, w - padH, baseY, axisPaint)
@@ -732,6 +853,12 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
     private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val linePath = Path()
     private val fillPath = Path()
+    private var cachedDensity = -1f
+    private var cachedDashEffect: DashPathEffect? = null
+    private var cachedGradTop = Float.NaN
+    private var cachedGradBottom = Float.NaN
+    private var cachedGradTone = 0
+    private var cachedFillShader: LinearGradient? = null
 
     fun setData(data: List<CareerChartPoint>) {
         points = data
@@ -742,6 +869,10 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
         super.onDraw(canvas)
         val t = ThemeManager.current
         val density = resources.displayMetrics.density
+        if (density != cachedDensity || cachedDashEffect == null) {
+            cachedDensity = density
+            cachedDashEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        }
         val padH = 10f * density
         val padTop = 18f * density
         val padBottom = 20f * density
@@ -752,7 +883,7 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
         val baseY = h - padBottom
         axisPaint.color = t.line
         axisPaint.strokeWidth = 1f * density
-        axisPaint.pathEffect = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
+        axisPaint.pathEffect = cachedDashEffect
         canvas.drawLine(padH, baseY, w - padH, baseY, axisPaint)
 
         val series = if (points.size >= 2) points else listOf(
@@ -787,13 +918,23 @@ class CareerDeadlineLineChartView @JvmOverloads constructor(
         }
 
         val strokeTone = t.red
+        if (cachedFillShader == null ||
+            cachedGradTop != padTop ||
+            cachedGradBottom != baseY ||
+            cachedGradTone != strokeTone
+        ) {
+            cachedGradTop = padTop
+            cachedGradBottom = baseY
+            cachedGradTone = strokeTone
+            cachedFillShader = LinearGradient(
+                0f, padTop, 0f, baseY,
+                androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 64),
+                androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 4),
+                Shader.TileMode.CLAMP
+            )
+        }
         fillPaint.style = Paint.Style.FILL
-        fillPaint.shader = LinearGradient(
-            0f, padTop, 0f, baseY,
-            androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 64),
-            androidx.core.graphics.ColorUtils.setAlphaComponent(strokeTone, 4),
-            Shader.TileMode.CLAMP
-        )
+        fillPaint.shader = cachedFillShader
         canvas.drawPath(fillPath, fillPaint)
 
         linePaint.style = Paint.Style.STROKE

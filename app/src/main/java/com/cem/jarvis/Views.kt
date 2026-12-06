@@ -746,16 +746,20 @@ object Ui {
         val t = ThemeManager.current
         val outer = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 16), dp(ctx, 6), dp(ctx, 16), dp(ctx, 6))
+            // Sohbet ekranin tamamini kullansin: dis bosluk zaten sayfadan geliyor.
+            setPadding(0, dp(ctx, 6), 0, dp(ctx, 6))
         }
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val lp = LinearLayout.LayoutParams(-2, -2).apply {
+        // Aries cevabi tam genislik: yoksa genisligi alttaki oneri dugmeleri belirler, metin kesilir.
+        val lp = LinearLayout.LayoutParams(if (me || sys) -2 else -1, -2).apply {
             gravity = if (me) Gravity.END else Gravity.START
         }
         val tv = TextView(ctx).apply {
             this.text = text
             textSize = t.scaledSp(if (sys) 14f else if (me) 15f else 16f)
             setLineSpacing(0f, 1.25f)
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
             setOnClickListener {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Aries", text))
@@ -773,8 +777,11 @@ object Ui {
             tv.setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
         } else {
             tv.setTextColor(t.text)
+            tv.typeface = android.graphics.Typeface.SERIF
+            tv.setLineSpacing(0f, 1.35f)
+            tv.setPadding(dp(ctx, 4), 0, dp(ctx, 4), 0)
         }
-        box.addView(tv)
+        box.addView(tv, LinearLayout.LayoutParams(if (me || sys) -2 else -1, -2))
         outer.addView(box, lp)
         if (who == "J" && text != "Düşünüyorum…" && showActions) {
             fun act(label: String, run: () -> Unit): TextView = TextView(ctx).apply {
@@ -788,7 +795,6 @@ object Ui {
             }
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                tag = "aksiyon"
             }
             row.addView(act("Kopyala") {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -857,7 +863,12 @@ object Ui {
                     }.show()
                 })
             }
-            box.addView(row)
+            // Sigmayan dugmeler alt satira bolunmez, yana kaydirilir.
+            box.addView(android.widget.HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false
+                tag = "aksiyon"
+                addView(row)
+            })
             if (suggestions.isNotEmpty() && onSuggest != null) {
                 val srow = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL

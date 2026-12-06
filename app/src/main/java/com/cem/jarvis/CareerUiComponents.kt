@@ -179,7 +179,8 @@ internal object CareerUiComponents {
 data class CareerCvAnalysis(
     val wordCount: Int,
     val missingPlaceholders: List<String>,
-    val completionPercent: Int
+    val completionPercent: Int,
+    val missingSections: List<String> = emptyList()
 )
 
 object CareerCvMetrics {
@@ -188,25 +189,42 @@ object CareerCvMetrics {
     fun analyze(text: String): CareerCvAnalysis {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
-            return CareerCvAnalysis(wordCount = 0, missingPlaceholders = emptyList(), completionPercent = 0)
+            return CareerCvAnalysis(
+                wordCount = 0,
+                missingPlaceholders = emptyList(),
+                completionPercent = 0,
+                missingSections = listOf("İletişim bilgisi", "Öğrenim düzeyi", "Bölüm / alan", "KPSS / sınav bilgisi", "Konum tercihi")
+            )
         }
         val words = trimmed.split(Regex("\\s+")).count { it.isNotBlank() }
         val missing = placeholderRegex.findAll(trimmed).map { it.value }.distinct().toList()
-        val rawPercent = if (missing.isEmpty()) {
-            when {
-                words >= 35 -> 100
-                words >= 15 -> 75 + ((words - 15) * 25 / 20)
-                else -> (words * 5).coerceIn(10, 74)
-            }
-        } else {
-            val wordWeight = ((words.coerceAtMost(80)) * 25) / 80
-            val fieldPenalty = (missing.size * 6).coerceAtMost(75)
-            (100 - fieldPenalty - (25 - wordWeight)).coerceIn(8, 94)
+        val norm = CareerCategoryMapper.normalizeTurkish(trimmed)
+        val missingSections = ArrayList<String>(5)
+        val hasContact = trimmed.contains("@") || Regex("""0\s*5\d{2}|telefon|e-?posta|iletisim""").containsMatchIn(norm)
+        val hasEdu = listOf("lise", "ortaogretim", "on lisans", "onlisans", "lisans", "mezun", "okul", "universite").any(norm::contains)
+        val hasMajor = listOf("bolum", "alan", "elektrik", "teknisyen", "tekniker", "muhendis", "bilgisayar", "buro", "isletme", "dal").any(norm::contains)
+        val hasKpss = listOf("kpss", "ekpss", "p94", "p93", "p3", "ales").any(norm::contains)
+        val hasCity = listOf("sehir", "konum", "tercih", "turkiye").any(norm::contains) ||
+            Regex("""\bil\b""").containsMatchIn(norm) ||
+            CareerCityFilter.extractCityOrNull(trimmed, "", "") != null
+        if (!hasContact) missingSections += "İletişim (e-posta / telefon)"
+        if (!hasEdu) missingSections += "Öğrenim düzeyi"
+        if (!hasMajor) missingSections += "Bölüm veya meslek alanı"
+        if (!hasKpss) missingSections += "KPSS / EKPSS puan bilgisi"
+        if (!hasCity) missingSections += "Tercih edilen şehir"
+
+        val basePercent = when {
+            words >= 35 -> 100
+            words >= 15 -> 75 + ((words - 15) * 25 / 20)
+            else -> (words * 5).coerceIn(10, 74)
         }
+        val missingPenalty = (missing.size * 6).coerceAtMost(70)
+        val rawPercent = (basePercent - missingPenalty).coerceIn(if (missing.isEmpty()) 10 else 8, if (missing.isEmpty()) 100 else 94)
         return CareerCvAnalysis(
             wordCount = words,
             missingPlaceholders = missing,
-            completionPercent = rawPercent
+            completionPercent = rawPercent,
+            missingSections = missingSections
         )
     }
 }

@@ -420,6 +420,38 @@ object Net {
 object ConditionalHttpCache {
     const val AUTO_REFRESH_STALE_MS: Long = 3L * 60L * 60_000L
 
+    // S16: govdeler j ayar dosyasina degil cacheDir dosyasina yazilir (acilis hizi).
+    @Volatile private var legacyPurged = false
+
+    private fun bodyFile(context: android.content.Context, safeKey: String): java.io.File =
+        java.io.File(java.io.File(context.applicationContext.cacheDir, "http_cond"), "$safeKey.body")
+
+    internal fun readBody(context: android.content.Context?, safeKey: String): String {
+        if (context == null) return ""
+        return runCatching {
+            bodyFile(context, safeKey).takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+        }.getOrDefault("")
+    }
+
+    internal fun writeBody(context: android.content.Context?, safeKey: String, body: String) {
+        if (context == null) return
+        runCatching {
+            val f = bodyFile(context, safeKey)
+            f.parentFile?.mkdirs()
+            f.writeText(body, Charsets.UTF_8)
+        }
+    }
+
+    internal fun purgeLegacyBodies(prefs: android.content.SharedPreferences?) {
+        if (prefs == null || legacyPurged) return
+        legacyPurged = true
+        val old = prefs.all.keys.filter { it.startsWith("http_cond_") && it.endsWith("_body") }
+        if (old.isEmpty()) return
+        val ed = prefs.edit()
+        old.forEach { ed.remove(it) }
+        ed.apply()
+    }
+
     data class FetchResult(
         val code: Int,
         val body: String,
@@ -449,7 +481,8 @@ object ConditionalHttpCache {
         val safeKey = "http_cond_" + cacheKey.replace(Regex("[^A-Za-z0-9_.-]"), "_").take(80)
         val prevEtag = prefs?.getString("${safeKey}_etag", "")?.trim().orEmpty()
         val prevLastModified = prefs?.getString("${safeKey}_lm", "")?.trim().orEmpty()
-        val prevBody = prefs?.getString("${safeKey}_body", "").orEmpty()
+        purgeLegacyBodies(prefs)
+        val prevBody = readBody(context, safeKey)
 
         val headers = LinkedHashMap<String, String>(extraHeaders)
         if (prevBody.isNotBlank()) {
@@ -475,10 +508,10 @@ object ConditionalHttpCache {
                 val newEtag = connection.getHeaderField("ETag")?.trim().orEmpty()
                 val newLm = connection.getHeaderField("Last-Modified")?.trim().orEmpty()
                 if (prefs != null && body.isNotBlank() && body.length <= 180_000) {
+                    writeBody(context, safeKey, body)
                     prefs.edit()
                         .putString("${safeKey}_etag", newEtag)
                         .putString("${safeKey}_lm", newLm)
-                        .putString("${safeKey}_body", body)
                         .putLong("${safeKey}_ts", nowMs)
                         .apply()
                 }

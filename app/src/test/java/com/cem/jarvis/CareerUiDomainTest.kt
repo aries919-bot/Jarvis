@@ -270,4 +270,20 @@ class CareerUiDomainTest {
     }
 
 
+
+    @Test
+    fun listingsAreGroupedByDayNewestFirst() {
+        val now = CareerDashboardEngine.parseTurkishDateDayMillis("04.12.2026")!!
+        val yesterday = CareerDashboardEngine.parseTurkishDateDayMillis("03.12.2026")
+        val older = CareerDashboardEngine.parseTurkishDateDayMillis("01.12.2026")
+        val days = listOf(older, null, now, yesterday)
+        org.junit.Assert.assertEquals(
+            listOf(now, yesterday, older, null),
+            CareerDashboardEngine.orderNewestDayFirst(days) { it }
+        )
+        org.junit.Assert.assertEquals(
+            listOf("Bugün", "Dün", "1 Aralık 2026", "Tarih yok"),
+            listOf(now, yesterday, older, null).map { CareerDashboardEngine.dayGroupLabelForDay(it, now) }
+        )
+    }
 }

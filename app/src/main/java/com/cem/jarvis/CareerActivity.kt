@@ -29,6 +29,15 @@ class CareerActivity : Activity() {
         private const val PREF_KPSS_GUIDE_TEXT = "kpss_imported_guide_text"
         private const val MAX_IMPORTED_CV_CHARS = 25_000
         private const val MAX_KPSS_GUIDE_CHARS = 60_000
+        private const val REQ_PICK_PDF_OCR = 9401
+        private const val REQ_PICK_CV_PDF = 9402
+        private const val REQ_SAVE_CV_PDF = 9403
+
+        // S5: ayni surecte Kariyer ekranina tekrar girince JSON cozme ve ozet hesabini atla.
+        @Volatile private var warmKey: String? = null
+        @Volatile private var warmHits: List<Net.Hit>? = null
+        @Volatile private var warmSnap: Any? = null
+        @Volatile private var warmDup: Map<String, Int>? = null
     }
 
     private val prefs by lazy { getSharedPreferences("j", MODE_PRIVATE) }
@@ -98,7 +107,7 @@ class CareerActivity : Activity() {
     private var activeSavedSearchId: String? = null
     private var searchDuplicateCounts: Map<String, Int> = emptyMap()
     private val pageSize = 5
-    private val cardBatchSize = 60
+    private val cardBatchSize = 20
     private var searchVisibleLimit = cardBatchSize
     private var dailyVisibleLimit = cardBatchSize
     private var expiredVisibleLimit = cardBatchSize
@@ -123,6 +132,7 @@ class CareerActivity : Activity() {
     private var searchCacheVersion = 0L
     private var isInitialCacheLoading = false
     private var preparedListingsSnapshot: PreparedListingsSnapshot? = null
+    private var primedHits: List<Net.Hit>? = null
     private var preparedDailySnapshot: PreparedDailySnapshot? = null
     private var preparedExpiredSnapshot: PreparedExpiredSnapshot? = null
     private var savedUrlsCache: MutableSet<String>? = null
@@ -132,13 +142,17 @@ class CareerActivity : Activity() {
     private lateinit var listingsDashboardSlot: LinearLayout
     private val cvSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var cvSaveRunnable: Runnable? = null
+    private var cvAnalyzeRunnable: Runnable? = null
     private var kpssResult: KpssFetchResult? = null
     private var isLoadingKpss = false
     private var searchUpdatedAtMs: Long = 0L
-    private var selectedCalendarDayOffset: Int = 0
+    private var selectedCalendarDayOffset: Int = 14 // S8d: serit 14 gun geriden baslar, 14 = bugun
     private var selectedEducationFilter: Int = 0
     private var selectedTargetMode: CareerTargetMode = CareerTargetMode.PROFILE
     private var lastAppliedThemeSig = ""
+    private var pendingPdfListingUrl: String? = null
+    private var pendingPdfListingTitle: String? = null
+    private var pendingPdfCallback: ((PdfOcrResult) -> Unit)? = null
 
     private data class PreparedCardItem(
         val hit: Net.Hit,
@@ -155,9 +169,12 @@ class CareerActivity : Activity() {
         val verificationLevel: CareerVerificationLevel,
         val verificationLabel: String,
         val parsedMeta: CareerParsedListingMetadata?,
+        /** Resmî belge daha önce okunduysa 9 kriter sonucu; ayrıntı ekranıyla aynıdır. */
+        val documentResult: ExpandedEligibilityResult?,
         val displayInstitution: String,
         val displayQuota: String?,
         val dayGroupLabel: String,
+        val publishDayMillis: Long?,
         val recruitmentGroup: String,
         val duplicateSourceCount: Int,
         val isSaved: Boolean,
@@ -318,15 +335,30 @@ class CareerActivity : Activity() {
         ViewCompat.requestApplyInsets(root)
         lastAppliedThemeSig = themeSignature()
         isInitialCacheLoading = !prefs.getString("career_listings_cache_v1", null).isNullOrBlank()
+        if (isInitialCacheLoading) primeFromWarmCache()
         renderTabBar()
         renderPage(currentPage, animateTransition = false)
         // KPSS-2026/2 tercih hatırlatmaları günlük ilan taramasından bağımsızdır.
         CareerMonitorScheduler.schedulePreferenceReminders(this)
         CareerMonitorScheduler.scheduleIfEnabled(this)
+        CareerLocalSyncScheduler.scheduleAll(this)
+        if (!ioExecutor.isShutdown) {
+            runCatching {
+                ioExecutor.execute {
+                    runCatching { CareerLocalStore.migrateFromPrefsIfNeeded(applicationContext, prefs) }
+                }
+            }
+        }
         monitorScheduleSynced = true
         lastObservedResumeSig = resumeDataSignature()
         restoreCachedListingsAsync()
-        pageContent.post { maybeShowFirstLaunchProfileWizard() }
+        pageContent.post {
+            maybeShowFirstLaunchProfileWizard()
+            val notifUrl = intent?.getStringExtra("notification_url")?.trim()
+            if (!notifUrl.isNullOrBlank() && UrlSafety.isValidHttpsUrl(notifUrl)) {
+                openCareerListingUrl(notifUrl, "Bildirim bağlantısı açılamadı.")
+            }
+        }
     }
 
     private fun ensureHiddenFilterViews() {
@@ -989,6 +1021,17 @@ class CareerActivity : Activity() {
             showCadreRadar()
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         hero.addView(heroBtns)
+        hero.addView(button("Hedef Net, Nitelik & Taban Kataloğu") {
+            CareerFeatureSheets.showKpssExtendedAndCatalogSheet(this, prefs)
+        }, params(-1, dp(48), 0, 6, 0, 0))
+        val portalBtns = Ui.row(this).apply { setPadding(0, dp(6), 0, 0) }
+        portalBtns.addView(button("EKPSS Portalı") {
+            CareerFeatureSheets.showEkpssPortalSheet(this, prefs)
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
+        portalBtns.addView(button("Akademik Kadro") {
+            CareerFeatureSheets.showAcademicPortalSheet(this, prefs, searchHits)
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        hero.addView(portalBtns)
         pageContent.addView(hero, params(-1, -2, 0, 2, 0, 10))
 
         // 1. ÖSYM Canlı Duyurular & Takvim
@@ -1388,14 +1431,43 @@ class CareerActivity : Activity() {
         } else {
             "Gelişmiş Filtre"
         }
-        quickToolsRow.addView(chipButton(advLabel, advancedFilter.hasActiveFilters()) {
-            showAdvancedFilterSheet(isDaily = false)
+        // S19: Gelismis Filtre, Haritada Ara ve Kaynak Kontrol tek menude.
+        var toolsChipRef: android.view.View? = null
+        val toolsLabel = if (advancedFilter.hasActiveFilters()) "Araçlar (${advancedFilter.activeCount()}) ▾" else "Araçlar ▾"
+        val toolsChip = chipButton(toolsLabel, advancedFilter.hasActiveFilters()) {
+            toolsChipRef?.let { anchor ->
+                val pm = android.widget.PopupMenu(this, anchor)
+                pm.menu.add(0, 1, 0, advLabel)
+                pm.menu.add(0, 2, 1, "Haritada Ara (OSM)")
+                pm.menu.add(0, 3, 2, "Kaynak Kontrol Paneli")
+                pm.setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> showAdvancedFilterSheet(isDaily = false)
+                        2 -> showOsmJobMapSheet()
+                        3 -> showSourceHealthSheet()
+                    }
+                    true
+                }
+                pm.show()
+            }
+        }
+        toolsChipRef = toolsChip
+        quickToolsRow.addView(toolsChip, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
+        quickToolsRow.addView(chipButton("Detaylı Profil (9)", false) {
+            CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+            }
         }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("Haritada Ara (OSM)", false) {
-            showOsmJobMapSheet()
+        quickToolsRow.addView(chipButton("İŞKUR / İUP", false) {
+            CareerFeatureSheets.showIskurLivePortalSheet(this, prefs, ioExecutor) { u ->
+                openCareerListingUrl(u, "İŞKUR bağlantısı açılamadı.")
+            }
         }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("Kaynak Kontrol Paneli", false) {
-            showSourceHealthSheet()
+        quickToolsRow.addView(chipButton("EKPSS Portalı", false) {
+            CareerFeatureSheets.showEkpssPortalSheet(this, prefs)
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
+        quickToolsRow.addView(chipButton("Akademik Portalı", false) {
+            CareerFeatureSheets.showAcademicPortalSheet(this, prefs, searchHits)
         }, LinearLayout.LayoutParams(-2, dp(48)))
         quickToolsScroll.addView(quickToolsRow)
         pageContent.addView(quickToolsScroll, params(-1, dp(52), 0, 0, 0, 8))
@@ -1417,6 +1489,9 @@ class CareerActivity : Activity() {
             ) {
                 searchJobs(silent = true)
             }
+        } else if (snap != null && searchHits.isNotEmpty() && (isInitialCacheLoading || isSearching)) {
+            bindListingsDashboard(listingsDashboardSlot, snap)
+            bindSearchResults(snap, searchFailure != null)
         } else if (isInitialCacheLoading || isSearching) {
             listingsDashboardSlot.addView(CareerUiComponents.skeletonList(this, 1), params(-1, -2, 0, 0, 0, 8))
             results.addView(label("İlan verileri hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
@@ -1482,6 +1557,7 @@ class CareerActivity : Activity() {
             append(advFilter.salaryOnly).append(',').append(advFilter.malatyaDistrict).append(',')
             append(advFilter.workType).append(',').append(advFilter.kpssType).append(',').append(advFilter.sortByDeadlineFirst).append('|')
             append(associateGraduated).append('|').append(cvSnapshot.hashCode()).append('|')
+            append(prefs.getString("career_extended_profile_v1", "").orEmpty().hashCode()).append('|')
             append(p94Len).append('|').append(p93Len)
         }
     }
@@ -1534,6 +1610,8 @@ class CareerActivity : Activity() {
         preparedExpiredSnapshot = null
     }
 
+    private val preparedCardMemo = java.util.concurrent.ConcurrentHashMap<String, PreparedCardItem>()
+
     private fun prepareCardItemBg(
         hit: Net.Hit,
         eligProfile: EligibilityProfile,
@@ -1559,15 +1637,38 @@ class CareerActivity : Activity() {
         val eligReport = CareerEligibility.evaluateDetailed(cleanHit.title, cleanHit.snippet, cleanHit.url, eligProfile)
         val lifecycleStage = CareerLifecycleMapper.inferStageForListing(cleanHit.title, cleanHit.snippet, cleanHit.url)
         val eligibility = CareerEligibility.assess(cleanHit.title, cleanHit.snippet, cleanHit.url, associateGraduated)
-        val matchScore = storedScore ?: CareerEligibility.profileMatchScore(cleanHit.title, cleanHit.snippet, roleText, placeText, eligibility)
+        val matchScore = CareerEligibility.profileMatchScore(
+            title = cleanHit.title,
+            snippet = cleanHit.snippet,
+            role = roleText,
+            city = placeText,
+            eligibility = eligibility,
+            profile = eligProfile,
+            report = eligReport,
+            targetMode = selectedTargetMode
+        )
         val matchReason = storedReason ?: CareerEligibility.profileMatchReason(cleanHit.title, cleanHit.snippet, roleText, placeText, eligibility)
         val facts = CareerListingIntelligence.analyze(cleanHit.title, cleanHit.snippet, cleanHit.url, nowMillis)
         val classification = CareerContentClassifier.classify(cleanHit.title, cleanHit.snippet, cleanHit.url)
         val structured = CareerCardFieldExtractor.extract(cleanHit.title, cleanHit.snippet, cleanHit.url, nowMillis)
         val deadlineSummary = CareerDateRules.analyzeDeadline(cleanHit.title, cleanHit.snippet, nowMillis)
         val verificationLevel = CareerHitProvenance.levelFor(cleanHit.title, cleanHit.url)
-        val verificationLabel = storedVerification ?: verificationLevel.badgeLabel
+        val verificationLabel = if (!storedVerification.isNullOrBlank() && storedVerification.startsWith("Kaynak:", ignoreCase = true)) {
+            storedVerification
+        } else {
+            verificationLevel.sourceBadgeLabel
+        }
         val parsedMeta = CareerListingDetailStore.get(prefs, cleanHit.url)
+        val documentText = runCatching {
+            CareerLocalStore.getListingBodyText(applicationContext, cleanHit.url, cleanHit.title)
+        }.getOrNull()
+        val documentResult = if (documentText.isNullOrBlank()) null else CareerExpandedEligibility.evaluate(
+            title = cleanHit.title,
+            snippet = cleanHit.snippet,
+            url = cleanHit.url,
+            fullBodyText = documentText,
+            profile = CareerExpandedEligibility.loadProfile(prefs)
+        )
         val displayInstitution = parsedMeta?.institution?.takeIf { it.isNotBlank() }
             ?: when (structured) {
                 is CareerCardStructuredFields.PublicFields -> structured.institution
@@ -1576,6 +1677,7 @@ class CareerActivity : Activity() {
             ?: CareerSourceCatalog.sourceName(cleanHit.url).substringBefore(" – ").trim()
         val displayQuota = parsedMeta?.quota?.takeIf { it.isNotBlank() }
             ?: facts.quotaText?.takeIf { it.isNotBlank() }
+            ?: CareerTitleQuota.fromTitle(cleanHit.title)
         val dayGroupLabel = CareerDashboardEngine.dayGroupLabelForHit(prefs, cleanHit, nowMillis)
         val recruitmentGroup = CareerSourceCatalog.recruitmentGroup(cleanHit.title, cleanHit.snippet, cleanHit.url)
         val isSaved = savedUrls.contains(cleanHit.url.trim().lowercase(Locale.ROOT))
@@ -1594,9 +1696,11 @@ class CareerActivity : Activity() {
             verificationLevel = verificationLevel,
             verificationLabel = verificationLabel,
             parsedMeta = parsedMeta,
+            documentResult = documentResult,
             displayInstitution = displayInstitution,
             displayQuota = displayQuota,
             dayGroupLabel = dayGroupLabel,
+            publishDayMillis = CareerDashboardEngine.publishDayMillisForHit(prefs, cleanHit),
             recruitmentGroup = recruitmentGroup,
             duplicateSourceCount = duplicateSourceCount,
             isSaved = isSaved,
@@ -1647,13 +1751,18 @@ class CareerActivity : Activity() {
             urgentSummary = existingRich.urgentSummary
             todayOverview = existingRich.todayOverview
         } else {
-            val allRich = CareerDashboardEngine.collectRichListings(prefs, hits, nowMs)
-            val filteredRich = allRich.filter {
+            // S56: tek hesaplama; açık ve son 14 günde süresi dolan ilanlar birlikte gelir, sonra ayrılır.
+            val allRich = CareerDashboardEngine.collectRichListings(prefs, hits, nowMs, recentExpiredDays = 14)
+            val passesFilters: (CareerRichListing) -> Boolean = {
                 CareerCityFilter.matchesLocation(it.hit.title, it.hit.snippet, it.hit.url, placeText) &&
                     CareerDashboardEngine.matchesTargetMode(prefs, it.hit, targetMode, cvSnapshot)
             }
+            val filteredRich = allRich.filter { !it.deadlineSummary.isExpired && passesFilters(it) }
             richListings = filteredRich
-            dayBuckets = CareerDashboardEngine.buildDayBuckets(filteredRich, dayCount = 7, nowMillis = nowMs)
+            val pastExpiredRich = allRich.filter { it.deadlineSummary.isExpired && passesFilters(it) }
+            dayBuckets = CareerDashboardEngine.buildDayBuckets(
+                filteredRich + pastExpiredRich, dayCount = 14, nowMillis = nowMs, daysBack = 14
+            )
             urgentSummary = CareerDashboardEngine.buildUrgentSummary(filteredRich, nowMillis = nowMs)
             todayOverview = CareerDashboardEngine.buildTodayOverview(prefs, filteredRich, urgentSummary, nowMillis = nowMs)
         }
@@ -1692,7 +1801,13 @@ class CareerActivity : Activity() {
         val sectorHits = cityFilteredJobs.filter {
             CareerDashboardEngine.matchesTargetMode(prefs, it, targetMode, cvSnapshot) &&
                 matchesSectorFilter(it.title, it.snippet, it.url, sectorFilter) &&
-                CareerDashboardEngine.matchesEducationFilter(prefs, it, resolvedEduFilter)
+                CareerDashboardEngine.matchesEducationFilter(
+                    prefs, it, resolvedEduFilter,
+                    // KPSS şartı çoğu zaman yalnız okunmuş resmî belgede yazar.
+                    documentText = if (resolvedEduFilter != CareerEducationFilter.KPSS_LOW) null else runCatching {
+                        CareerLocalStore.getListingBodyText(applicationContext, it.url, CareerTextCleaner.cleanTitle(it.title).ifBlank { it.title })
+                    }.getOrNull()
+                )
         }
         val eligibleHits = when (tabFilter) {
             1 -> sectorHits.filter(::isMainFeedCandidate)
@@ -1706,9 +1821,19 @@ class CareerActivity : Activity() {
             nowMillis = nowMs,
             sortByDeadlineFirst = advFilter.sortByDeadlineFirst
         )
-        val preparedCards = visibleHits.map { hit ->
+        val extProfile = CareerExpandedEligibility.loadProfile(prefs)
+        val profileStamp = prefs.getString("career_extended_profile_v1", "").orEmpty().hashCode()
+        val dayStamp = CareerDashboardEngine.startOfDayMillis(nowMs)
+        // Karta giren diğer veriler değişirse eski kart kullanılmaz.
+        val dataStamp = "${selectedTargetMode.name}|${eligProfile.hashCode()}"
+        if (preparedCardMemo.size > 3000) preparedCardMemo.clear()
+        val rawPreparedCards = visibleHits.map { hit ->
             val dupCount = dupMap[CareerSearchEngine.fingerprint(hit.title, hit.url)] ?: 1
-            prepareCardItemBg(
+            // S57: filtre değişince aynı ilanın kartı yeniden hazırlanmaz. Kayıtlı durumu her seferinde yeniden işaretlenir.
+            val memoKey = "${hit.url}|${hit.title}|${hit.snippet.hashCode()}|$dupCount|${roleText.hashCode()}|" +
+                "$placeText|$associateGraduated|${cvSnapshot.hashCode()}|$profileStamp|$dayStamp|$dataStamp|" +
+                "${CareerListingDetailStore.get(prefs, hit.url)?.hashCode()}|${CareerLocalStore.bodyTextRevision(hit.url)}"
+            val base = preparedCardMemo[memoKey] ?: prepareCardItemBg(
                 hit = hit,
                 eligProfile = eligProfile,
                 associateGraduated = associateGraduated,
@@ -1717,8 +1842,20 @@ class CareerActivity : Activity() {
                 savedUrls = savedUrls,
                 duplicateSourceCount = dupCount,
                 nowMillis = nowMs
-            )
+            ).also { preparedCardMemo[memoKey] = it }
+            base.copy(isSaved = savedUrls.contains(hit.url.trim().lowercase(Locale.ROOT)))
         }
+        val rankedCards = CareerExpandedEligibility.orderLowMatchLast(rawPreparedCards) { item ->
+            (item.documentResult ?: CareerExpandedEligibility.evaluate(
+                title = item.hit.title,
+                snippet = item.hit.snippet,
+                url = item.hit.url,
+                fullBodyText = item.parsedMeta?.fullCleanText.orEmpty(),
+                profile = extProfile
+            )).rankScore
+        }
+        // Gün başlıkları bölünmesin: önce yayın günü, gün içinde yukarıdaki sıra.
+        val preparedCards = CareerDashboardEngine.orderNewestDayFirst(rankedCards) { it.publishDayMillis }
         val dayGroupCounts = HashMap<String, Int>()
         preparedCards.forEach { card ->
             dayGroupCounts[card.dayGroupLabel] = (dayGroupCounts[card.dayGroupLabel] ?: 0) + 1
@@ -1749,6 +1886,58 @@ class CareerActivity : Activity() {
         )
     }
 
+    private val documentExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var documentPrefetchRunning = false
+
+    /** Okunmamış resmî belgeleri tek tek okur; robots.txt izni olmayan adres atlanır. */
+    private fun startDocumentPrefetch() {
+        if (documentPrefetchRunning || documentExecutor.isShutdown) return
+        val hits = searchHits
+        documentPrefetchRunning = true
+        documentExecutor.execute {
+            var saved = 0
+            runCatching {
+                val picked = CareerDocumentPrefetch.claim(hits, { it.url }) { hit ->
+                    !CareerLocalStore.getListingBodyText(applicationContext, hit.url, prefetchTitle(hit)).isNullOrBlank()
+                }
+                for (hit in picked) {
+                    if (Thread.currentThread().isInterrupted) break
+                    runCatching { if (prefetchDocument(hit)) saved++ }
+                }
+            }
+            runOnUiThread {
+                documentPrefetchRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                // Liste yalnız bir öğrenim süzgeci açıkken yenilenir; aksi halde ekran yerinden oynamaz.
+                if (saved > 0 && selectedEducationFilter != 0 && currentPage == CareerTabMapper.TAB_LISTINGS) {
+                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+            }
+        }
+    }
+
+    private fun prefetchTitle(hit: Net.Hit): String = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
+
+    private fun prefetchDocument(hit: Net.Hit): Boolean {
+        if (!CareerSourceCatalog.isTrustedUrl(hit.url)) return false
+        val uri = java.net.URI(hit.url.substringBefore("#"))
+        val host = uri.host ?: return false
+        val rules = RobotsTxtPolicy.rulesForHost(host)
+        val path = uri.rawPath.orEmpty().ifBlank { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
+        if (!RobotsTxtPolicy.isPathAllowed(rules, path)) return false
+        HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 1500L))
+        val title = prefetchTitle(hit)
+        val text = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, title).text
+        if (text.isBlank()) return false
+        val old = CareerListingDetailStore.get(prefs, hit.url)
+        // Tam metin veritabanında durur; ayar dosyasına yalnız çıkarılan alanlar yazılır.
+        CareerListingDetailStore.put(
+            prefs,
+            CareerDocumentFacts.apply(old, hit.url, title, text).copy(fullCleanText = old?.fullCleanText.orEmpty())
+        )
+        return true
+    }
+
     private fun requestListingsSnapshotRefresh(showDashboardSkeleton: Boolean) {
         if (!::results.isInitialized) return
         val reqSeq = ++listingsComputeSeq
@@ -1756,9 +1945,15 @@ class CareerActivity : Activity() {
             listingsDashboardSlot.removeAllViews()
             listingsDashboardSlot.addView(CareerUiComponents.skeletonList(this, 1), params(-1, -2, 0, 0, 0, 8))
         }
-        results.removeAllViews()
-        results.addView(label("İlanlar filtreleniyor ve hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
-        results.addView(CareerUiComponents.skeletonList(this, 3))
+        // Eski liste varsa ekranda kalir; hesap arkada yapilir.
+        val old = preparedListingsSnapshot
+        if (old == null) {
+            results.removeAllViews()
+            results.addView(label("İlanlar filtreleniyor ve hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
+            results.addView(CareerUiComponents.skeletonList(this, 3))
+        } else if (results.childCount == 0) {
+            bindSearchResults(old, searchFailure != null)
+        }
 
         val hitsSnap = searchHits
         val dupSnap = searchDuplicateCounts
@@ -1795,6 +1990,7 @@ class CareerActivity : Activity() {
                 if (reqSeq != listingsComputeSeq || isFinishing || isDestroyed) return@runOnUiThread
                 preparedListingsSnapshot = computed
                 lastObservedResumeSig = resumeDataSignature()
+                startDocumentPrefetch()
                 if (currentPage == CareerTabMapper.TAB_LISTINGS &&
                     ::listingsDashboardSlot.isInitialized &&
                     ::results.isInitialized
@@ -1809,6 +2005,18 @@ class CareerActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Ayni surecte son hesaplanan listeyi ilk karede gosterir; guncelleme arkadan gelir. */
+    private fun primeFromWarmCache() {
+        val hits = warmHits ?: return
+        val snap = warmSnap as? PreparedListingsSnapshot ?: return
+        primedHits = hits
+        searchHits = hits
+        searchDuplicateCounts = warmDup.orEmpty()
+        searchUpdatedAtMs = prefs.getLong("career_listings_cache_ts_v1", 0L)
+        hasSearchRun = true
+        preparedListingsSnapshot = snap
     }
 
     private fun restoreCachedListingsAsync() {
@@ -1831,7 +2039,14 @@ class CareerActivity : Activity() {
 
         ioExecutor.execute {
             CareerListingDetailStore.prewarm(prefs)
-            val arr = runCatching { JSONArray(raw) }.getOrNull()
+            val warmKeyNow = buildListingsSignature(
+                cacheVersion = nextCacheVer, roleText = roleSnap, placeText = placeSnap, targetMode = modeSnap,
+                sectorFilter = sectorSnap, eduFilter = eduSnap, tabFilter = filterSnap, advFilter = advSnap,
+                associateGraduated = assocSnap, cvSnapshot = cvSnap
+            ) + "|" + cachedTs + "|" + raw.length + "|" + prefs.all.hashCode() + "|" +
+                ((System.currentTimeMillis() + java.util.TimeZone.getDefault().rawOffset) / 86_400_000L)
+            val warmOk = warmKey == warmKeyNow && warmHits != null && warmSnap != null
+            val arr = if (warmOk) null else runCatching { JSONArray(raw) }.getOrNull()
             val loaded = ArrayList<Net.Hit>(arr?.length() ?: 0)
             if (arr != null) {
                 for (i in 0 until arr.length()) {
@@ -1844,10 +2059,28 @@ class CareerActivity : Activity() {
                     }
                 }
             }
+            if (warmOk) loaded.addAll(warmHits.orEmpty())
             val dupMap = HashMap<String, Int>(loaded.size.coerceAtLeast(16))
             loaded.forEach { h ->
                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)
                 dupMap[fp] = (dupMap[fp] ?: 0) + 1
+            }
+            // Surec yeni acildiysa: hesap bitene kadar kayitli basliklar hemen gorunur.
+            if (!warmOk && loaded.isNotEmpty()) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || !isInitialCacheLoading || preparedListingsSnapshot != null ||
+                        currentPage != CareerTabMapper.TAB_LISTINGS || !::results.isInitialized
+                    ) return@runOnUiThread
+                    results.removeAllViews()
+                    results.addView(label("Kayıtlı ilanlar · ayrıntılar hazırlanıyor…", 12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
+                    loaded.take(15).forEach { h ->
+                        results.addView(label(CareerTextCleaner.cleanTitle(h.title).ifBlank { h.title }, 14f, true, primaryText).apply {
+                            setPadding(dp(12), dp(12), dp(12), dp(12))
+                            background = rounded(surfaceRaised, borderColor)
+                            setOnClickListener { openCareerListingUrl(h.url, "Bağlantı açılamadı.") }
+                        }, params(-1, -2, 0, 0, 0, 8))
+                    }
+                }
             }
             val sig = buildListingsSignature(
                 cacheVersion = nextCacheVer,
@@ -1861,7 +2094,7 @@ class CareerActivity : Activity() {
                 associateGraduated = assocSnap,
                 cvSnapshot = cvSnap
             )
-            val snapshot = computePreparedListingsSnapshotBg(
+            val snapshot = if (warmOk) (warmSnap as PreparedListingsSnapshot) else computePreparedListingsSnapshotBg(
                 signature = sig,
                 hits = loaded,
                 dupMap = dupMap,
@@ -1877,18 +2110,23 @@ class CareerActivity : Activity() {
                 existingRich = null,
                 existingDashboardSig = ""
             )
+            if (!warmOk && loaded.isNotEmpty()) {
+                warmHits = loaded; warmSnap = snapshot; warmDup = dupMap; warmKey = warmKeyNow
+            }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 isInitialCacheLoading = false
-                if (loaded.isNotEmpty() && searchHits.isEmpty()) {
+                if (loaded.isNotEmpty() && (searchHits.isEmpty() || searchHits === primedHits)) {
+                    primedHits = null
                     searchUpdatedAtMs = cachedTs
                     searchHits = loaded
                     searchDuplicateCounts = dupMap
                     searchCacheVersion = nextCacheVer
                     hasSearchRun = true
-                    searchDiagnostic = "Önbellekten yüklendi (${loaded.size} kayıt)"
+                    searchDiagnostic = "Önbellekten yüklendi (${loaded.size} kayıt)" + (if (warmOk) " · hızlı" else "")
                     preparedListingsSnapshot = snapshot
                     lastObservedResumeSig = resumeDataSignature()
+                    startDocumentPrefetch()
                     if (::search.isInitialized) search.text = "Yenile"
                     if (currentPage == CareerTabMapper.TAB_LISTINGS &&
                         ::listingsDashboardSlot.isInitialized &&
@@ -1896,6 +2134,10 @@ class CareerActivity : Activity() {
                     ) {
                         bindListingsDashboard(listingsDashboardSlot, snapshot)
                         bindSearchResults(snapshot, searchFailure != null)
+                        // Yukleme surerken suzgec degistiyse yeni secimle tekrar hesapla.
+                        if (snapshot.signature != currentListingsSignature()) {
+                            requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                        }
                         if (ConditionalHttpCache.isStaleOrMissing(cachedTs) && !isSearching) {
                             searchJobs(silent = true)
                         }
@@ -1985,6 +2227,7 @@ class CareerActivity : Activity() {
             showCadreRadar()
         }
         slot.addView(quickGrid, params(-1, -2, 0, 0, 0, 10))
+        addToolsGrid(slot)
 
         buildSevenDayStripCard(dayBuckets, parent = slot)
         buildTodaySummaryAndCharts(snap.todayOverview, parent = slot)
@@ -2033,6 +2276,32 @@ class CareerActivity : Activity() {
 
         radarScroll.addView(radarRow)
         slot.addView(radarScroll, params(-1, -2, 0, 0, 0, 12))
+    }
+
+    /** Ana ekrandaki "Araçlar": yalnız gerçekten çalışan işler listelenir. */
+    private fun addToolsGrid(slot: LinearLayout) {
+        slot.addView(label("Araçlar", 15f, true, primaryText), params(-1, -2, 0, 0, 0, 6))
+        val tools = listOf<Pair<String, () -> Unit>>(
+            "Başvurularım" to { renderPage(CareerTabMapper.TAB_APPLICATIONS) },
+            "CV oluştur" to { renderPage(CareerTabMapper.TAB_CV) },
+            "Uygunluk profilim" to {
+                CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+            },
+            "Halk Eğitim kursları" to {
+                safeOpenUrl(IskurLiveClient.MEB_COURSES_URL, "Kurs sayfası açılamadı.")
+            }
+        )
+        tools.chunked(2).forEach { pair ->
+            val row = Ui.row(this)
+            pair.forEachIndexed { index, (title, open) ->
+                row.addView(button(title) { open() }, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
+                    if (index == 0) rightMargin = dp(6)
+                })
+            }
+            slot.addView(row, params(-1, -2, 0, 0, 0, 6))
+        }
     }
 
     private fun maybeShowFirstLaunchProfileWizard() {
@@ -2365,9 +2634,13 @@ class CareerActivity : Activity() {
             hit.url,
             prefs.getBoolean("career_associate_graduated", false)
         )
+        val eligProfile = CareerEligibility.profileFromCvAndPrefs(cvSnapshot, prefs)
+        val eligReport = CareerEligibility.evaluateDetailed(hit.title, hit.snippet, hit.url, eligProfile)
         val roleText = if (::role.isInitialized) role.text.toString() else prefs.getString("career_role", "").orEmpty()
         val placeText = if (::place.isInitialized) place.text.toString() else prefs.getString("career_place", "").orEmpty()
-        val matchScore = CareerEligibility.profileMatchScore(hit.title, hit.snippet, roleText, placeText, eligibility)
+        val matchScore = CareerEligibility.profileMatchScore(
+            hit.title, hit.snippet, roleText, placeText, eligibility, eligProfile, eligReport, selectedTargetMode
+        )
         val matchReason = CareerEligibility.profileMatchReason(hit.title, hit.snippet, roleText, placeText, eligibility)
         val classification = CareerContentClassifier.classify(hit.title, hit.snippet, hit.url)
         showHitDetailSheet(
@@ -2470,7 +2743,7 @@ class CareerActivity : Activity() {
                         background = Ui.pressable(this@CareerActivity, rounded(surfaceRaised, borderColor), 12)
                         isClickable = true
                         isFocusable = true
-                        contentDescription = "${ev.kind.label}: ${ev.listing.cleanTitle}"
+                        contentDescription = "${ev.label}: ${ev.listing.cleanTitle}"
                         setOnClickListener {
                             ThemeManager.performHaptic(this)
                             openRichListingDetail(ev.listing)
@@ -2479,7 +2752,7 @@ class CareerActivity : Activity() {
                     row.addView(
                         CareerUiComponents.statusPill(
                             this,
-                            ev.kind.label,
+                            ev.label,
                             tagColor,
                             androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, if (tokens.isLight) 24 else 38),
                             androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, 110)
@@ -2557,11 +2830,19 @@ class CareerActivity : Activity() {
                 dotRow.addView(makeCalendarDot(successColor), LinearLayout.LayoutParams(dp(6), dp(6)).apply { setMargins(dp(1), 0, dp(1), 0) })
             }
             dayCell.addView(dotRow)
-            stripRow.addView(dayCell, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            stripRow.addView(dayCell, LinearLayout.LayoutParams(dp(46), -2).apply {
                 if (idx < buckets.lastIndex) rightMargin = dp(4)
             })
         }
-        card.addView(stripRow)
+        val stripScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            addView(stripRow)
+        }
+        card.addView(stripScroll)
+        stripScroll.post {
+            stripRow.getChildAt(selectedCalendarDayOffset)?.let { stripScroll.scrollTo((it.left - dp(70)).coerceAtLeast(0), 0) }
+        }
         card.addView(timelineBox)
         renderTimelineForOffset(selectedCalendarDayOffset)
         parent.addView(card, params(-1, -2, 0, 0, 0, 12))
@@ -2705,7 +2986,7 @@ class CareerActivity : Activity() {
                 card.addView(
                     CareerUiComponents.statusPill(
                         this,
-                        ev.kind.label,
+                        ev.label,
                         tagColor,
                         androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, if (tokens.isLight) 24 else 38),
                         androidx.core.graphics.ColorUtils.setAlphaComponent(tagColor, 110)
@@ -2955,6 +3236,18 @@ class CareerActivity : Activity() {
         }
         deadlineChartCard.addView(lineChart, params(-1, dp(96), 0, 6, 0, 0))
         chartsRow.addView(deadlineChartCard, LinearLayout.LayoutParams(0, -2, 1f))
+        chartsRow.visibility = android.view.View.GONE
+        val chartsToggle = label("Grafikleri göster ▾", 12f, true, accentTextColor).apply {
+            minHeight = dp(48)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setOnClickListener {
+                val show = chartsRow.visibility != android.view.View.VISIBLE
+                chartsRow.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+                text = if (show) "Grafikleri gizle ▴" else "Grafikleri göster ▾"
+            }
+        }
+        parent.addView(chartsToggle, params(-1, -2, 0, 0, 0, 4))
         parent.addView(chartsRow, params(-1, -2, 0, 0, 0, 12))
     }
 
@@ -3022,16 +3315,9 @@ class CareerActivity : Activity() {
 
     private fun buildCvPage() {
         val starter = buildDefaultCvText()
-        val legacyStarters = setOf(
-            "Elektrik Tesisatları ve Pano Montörlüğü meslek lisesi mezunuyum. Elektrik ön lisans öğrencisiyim; henüz mezun değilim (beklenen mezuniyet 2027). Atölye düzeyinde pano montajı, kablolama, kontaktör/röle kumanda, temel PLC, multimetre ile ölçüm ve teknik resim deneyimim var. Ortaöğretim KPSS P94: 63,23366. Malatya öncelikli; servis veya konaklama varsa il dışı işleri de değerlendirebilirim.",
-            "Elektrik Tesisatları ve Pano Montörlüğü meslek lisesi mezunuyum. Elektrik ön lisans öğrencisiyim; henüz mezun değilim. Atölye düzeyinde pano montajı, kablolama, kontaktör/röle kumanda, temel PLC, multimetre ile ölçüm ve teknik resim deneyimim var. Ortaöğretim KPSS P94: 63,23366. Malatya öncelikli; servis veya konaklama varsa il dışı işleri de değerlendirebilirim."
-        )
         val storedCv = prefs.getString("career_cv", null)
-        val oldGeneratedTemplate = !storedCv.isNullOrBlank() &&
-            storedCv.contains("63,23366") &&
-            storedCv.contains("Beklenen mezuniyet: 2027")
-        val cvValue = if (storedCv == null || storedCv in legacyStarters || oldGeneratedTemplate) starter else storedCv
-        if (storedCv == null || storedCv in legacyStarters || oldGeneratedTemplate) {
+        val cvValue = storedCv ?: starter
+        if (storedCv == null) {
             prefs.edit().putString("career_cv", cvValue).apply()
         }
 
@@ -3051,15 +3337,14 @@ class CareerActivity : Activity() {
         ringRow.addView(ringInfo, LinearLayout.LayoutParams(0, -2, 1f))
         ringCard.addView(ringRow)
 
-        val missingWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        ringCard.addView(missingWrap)
         pageContent.addView(ringCard, params(-1, -2, 0, 2, 0, 10))
 
         val cvCard = panel()
-        cvCard.addView(label("CV METNİ", 10f, true, accentTextColor))
+        cvCard.addView(label("CV BİLGİLERİ", 10f, true, accentTextColor))
+        val sectionBox = Ui.column(this)
+        val sectionFields = ArrayList<EditText>()
+        var fromSections = false
+        var fillingSections = false
         cv = field(cvValue, "CV bilgilerini buraya yaz", true).apply {
             minLines = 15
             maxLines = 60
@@ -3068,85 +3353,125 @@ class CareerActivity : Activity() {
             setLineSpacing(dp(3).toFloat(), 1.05f)
             background = rounded(bgColor, borderColor)
         }
+        sectionBox.addView(button("CV PDF yükle") { launchCvPdfPicker() }, params(-1, dp(48), 0, 8, 0, 0))
+        sectionBox.addView(button("AI ile boş bölümleri doldur") { fillCvSectionsWithAi() }, params(-1, dp(48), 0, 8, 0, 0))
+        val sectionBadges = ArrayList<TextView>()
+        val sectionArrows = ArrayList<TextView>()
+        CareerCvSections.sections.forEachIndexed { index, section ->
+            val header = Ui.row(this).apply {
+                background = rounded(bgColor, borderColor)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                minimumHeight = dp(52)
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+            }
+            header.addView(label(section.label, 13f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
+            val badge = label("", 11f, true, muted)
+            val arrow = label("▾", 14f, true, muted)
+            header.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
+            header.addView(arrow)
+            sectionBadges.add(badge)
+            sectionArrows.add(arrow)
+            sectionBox.addView(header, params(-1, -2, 0, 8, 0, 0))
+            val input = field(CareerCvSections.split(cvValue)[index], "${section.label} bilgilerini yaz", true).apply {
+                minLines = 2
+                setHorizontallyScrolling(false)
+                background = rounded(bgColor, borderColor)
+                visibility = android.view.View.GONE
+            }
+            header.setOnClickListener {
+                val open = input.visibility == android.view.View.GONE
+                sectionFields.forEachIndexed { i, other ->
+                    other.visibility = android.view.View.GONE
+                    sectionArrows[i].text = "▾"
+                }
+                if (open) {
+                    input.visibility = android.view.View.VISIBLE
+                    arrow.text = "▴"
+                }
+            }
+            input.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    if (fillingSections) return
+                    fromSections = true
+                    cv.setText(CareerCvSections.join(sectionFields.map { it.text.toString() }))
+                    fromSections = false
+                }
+            })
+            sectionFields.add(input)
+            sectionBox.addView(input, params(-1, -2, 0, 4, 0, 0))
+        }
+        sectionBox.addView(button("Uygunluk bilgileri (doğum yılı, askerlik...)") {
+            CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+            }
+        }, params(-1, dp(48), 0, 10, 0, 0))
+        cvCard.addView(sectionBox, params(-1, -2, 0, 0, 0, 8))
+        cv.visibility = android.view.View.GONE
+        cvCard.addView(button("Tam metni göster / gizle") {
+            cv.visibility = if (cv.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE
+        }, params(-1, dp(48), 0, 0, 0, 0))
         cvCard.addView(cv, params(-1, dp(400), 0, 8, 0, 8))
         val counter = label("", 11f, false, muted)
 
-        fun jumpToPlaceholder(placeholder: String) {
-            val fullText = cv.text.toString()
-            val start = fullText.indexOf(placeholder)
-            if (start < 0) return
-            val end = (start + placeholder.length).coerceAtMost(fullText.length)
-            cv.requestFocus()
-            cv.setSelection(start, end)
-            pageScroll.post {
-                val targetY = (cvCard.top + cv.top - dp(12)).coerceAtLeast(0)
-                pageScroll.smoothScrollTo(0, targetY)
-            }
-            toast("Eksik alan seçildi; doğrudan yazarak doldurabilirsin.")
-        }
-
         fun updateCounter() {
             val rawText = cv.text.toString()
-            val analysis = CareerCvMetrics.analyze(rawText)
-            ringView.progress = analysis.completionPercent / 100f
-            ringView.centerText = "%${analysis.completionPercent}"
-            val missingCount = analysis.missingPlaceholders.size
-            if (missingCount == 0 && analysis.wordCount >= 35) {
-                ringSummary.text = "%${analysis.completionPercent} tamamlandı · ${analysis.wordCount} kelime"
-                ringSummary.setTextColor(successColor)
-            } else {
-                ringSummary.text = "${analysis.wordCount} kelime · $missingCount eksik alan"
-                ringSummary.setTextColor(accentTextColor)
+            val values = CareerCvSections.split(rawText)
+            val filled = values.map { CareerCvSections.isFilled(it) }
+            val done = filled.count { it }
+            val total = CareerCvSections.sections.size
+            ringView.progress = done / total.toFloat()
+            ringView.centerText = "$done/$total"
+            ringSummary.text = "$done/$total bölüm dolu"
+            ringSummary.setTextColor(if (done == total) successColor else accentTextColor)
+            filled.forEachIndexed { i, ok ->
+                sectionBadges[i].text = if (ok) "✓" else "Eksik"
+                sectionBadges[i].setTextColor(if (ok) successColor else warningColor)
             }
-            counter.text = "Kelime: ${analysis.wordCount} · Köşeli parantezli alan: $missingCount"
-
-            missingWrap.removeAllViews()
-            if (analysis.missingPlaceholders.isEmpty()) {
-                missingWrap.addView(
-                    CareerUiComponents.statusPill(
-                        this,
-                        "Eksik [alan] kalmadı",
-                        successColor,
-                        androidx.core.graphics.ColorUtils.setAlphaComponent(tokens.greenFill, if (tokens.isLight) 26 else 38),
-                        androidx.core.graphics.ColorUtils.setAlphaComponent(successColor, 120)
-                    ),
-                    LinearLayout.LayoutParams(-2, -2)
-                )
-            } else {
-                missingWrap.addView(label("DOKUNUP TAMAMLA", 10f, true, muted))
-                val scroller = HorizontalScrollView(this).apply {
-                    isHorizontalScrollBarEnabled = false
-                    overScrollMode = android.view.View.OVER_SCROLL_NEVER
-                }
-                val chipsRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                analysis.missingPlaceholders.take(12).forEach { token ->
-                    val shortTitle = token.removePrefix("[").removeSuffix("]").let {
-                        if (it.length > 26) it.take(24) + "…" else it
-                    }
-                    chipsRow.addView(chipButton(shortTitle, false) {
-                        jumpToPlaceholder(token)
-                    }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-                }
-                scroller.addView(chipsRow)
-                missingWrap.addView(scroller, params(-1, dp(52), 0, 2, 0, 0))
-            }
+            counter.text = "Kelime: ${CareerCvMetrics.analyze(rawText).wordCount}"
         }
 
         cv.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateCounter() }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
+                if (!fromSections) {
+                    fillingSections = true
+                    CareerCvSections.split(cv.text.toString()).forEachIndexed { i, value -> sectionFields[i].setText(value) }
+                    fillingSections = false
+                }
+                cvAnalyzeRunnable?.let { cvSaveHandler.removeCallbacks(it) }
+                val analyzeTask = Runnable {
+                    if (!isFinishing && !isDestroyed && ::cv.isInitialized) {
+                        updateCounter()
+                    }
+                }
+                cvAnalyzeRunnable = analyzeTask
+                cvSaveHandler.postDelayed(analyzeTask, 450L)
+
                 cvSaveRunnable?.let { cvSaveHandler.removeCallbacks(it) }
-                val pending = Runnable { saveCv(showToast = false) }
+                val pending = Runnable {
+                    if (!isFinishing && !isDestroyed) {
+                        saveCv(showToast = false)
+                    }
+                }
                 cvSaveRunnable = pending
-                cvSaveHandler.postDelayed(pending, 400L)
+                cvSaveHandler.postDelayed(pending, 550L)
             }
         })
         updateCounter()
         cvCard.addView(counter)
+
+        val outputActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        outputActions.addView(
+            button("Önizle") { showCvPreview() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) }
+        )
+        outputActions.addView(button("PDF indir") { launchCvPdfSave() }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        cvCard.addView(outputActions, params(-1, dp(48), 0, 8, 0, 0))
 
         val cvActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         cvActions.addView(
@@ -3168,6 +3493,11 @@ class CareerActivity : Activity() {
                         dlg.dismiss()
                         showCvMissingFields()
                     }, params(-1, dp(48), 0, 0, 0, 6))
+                    body.addView(button("Son yerleştirmeden önceki CV'yi geri getir") {
+                        dlg.dismiss()
+                        val old = prefs.getString("career_cv_backup", null)
+                        if (old == null) toast("Yedek yok.") else cv.setText(old)
+                    }, params(-1, dp(48), 0, 0, 0, 6))
                     body.addView(button("Başlangıç CV taslağını yeniden yükle") {
                         dlg.dismiss()
                         AlertDialog.Builder(this@CareerActivity)
@@ -3184,13 +3514,6 @@ class CareerActivity : Activity() {
         cvCard.addView(cvActions, params(-1, dp(48), 0, 8, 0, 0))
         pageContent.addView(cvCard, params(-1, -2, 0, 0, 0, 10))
 
-        val note = panel()
-        note.addView(label("Tamamlaman gereken bilgiler", 15f, true, primaryText))
-        note.addView(label(
-            "• Ad-soyad ve iletişim bilgileri\n• Mezun olduğun lisenin tam adı ve mezuniyet yılı\n• Varsa staj / iş deneyimi, kurum ve tarihler\n• Varsa sertifikalar, ehliyet ve ek belgeler\n• Varsa tamamladığın projeler ve ölçülebilir görevler\n\nPDF aktarımı: Metin ve taranmış sayfalar cihazda işlenir; ML Kit SDK’sı kullanım ve performans ölçümleri iletebilir.",
-            12f, false, muted
-        ))
-        pageContent.addView(note, params(-1, -2, 0, 0, 0, 12))
     }
 
     private fun buildTrackingPage() {
@@ -3395,7 +3718,7 @@ class CareerActivity : Activity() {
 
     private fun buildDefaultCvText(): String = """
         PROFİL ÖZETİ
-        Elektrik ön lisans programında eğitimine devam eden teknik personel adayıyım. Elektrik bakım, pano montajı ve üretim alanlarında çalışmayı hedefliyorum.
+        [Kendini ve hedeflediğin çalışma alanını bir iki cümleyle yaz.]
 
         EĞİTİM
         Lise adı: [OKULUN TAM ADINI EKLE]
@@ -3428,7 +3751,7 @@ class CareerActivity : Activity() {
         [Kamu başvurularında puan türü ve geçerlilik bilgisini ilgili ilanla karşılaştır.]
 
         İŞ HEDEFİ VE TERCİH EDİLEN BÖLGE
-        Elektrik teknisyenliği, pano montajı, bakım-onarım, üretim ve uygun diğer başlangıç pozisyonları.
+        [Hedeflediğin pozisyonları yaz.]
         Tercih edilen konum: Türkiye geneli / [ŞEHİR EKLE]
 
         İLETİŞİM
@@ -3518,11 +3841,12 @@ class CareerActivity : Activity() {
 
     private fun showCvMissingFields() {
         if (!::cv.isInitialized) return
-        val missing = Regex("\\[[^\\]]+\\]").findAll(cv.text.toString()).map { it.value }.distinct().toList()
-        val message = if (missing.isEmpty()) {
-            "Köşeli parantezli boş alan görünmüyor. Bilgilerinin doğru ve güncel olduğunu yine de kontrol et."
+        val analysis = CareerCvMetrics.analyze(cv.text.toString())
+        val items = analysis.missingPlaceholders + analysis.missingSections.map { "$it (eksik)" }
+        val message = if (items.isEmpty()) {
+            "Tüm temel CV bilgileri mevcut görünüyor. Yine de güncel puan ve tercihlerinizi kontrol edin."
         } else {
-            "Tamamlanması gereken alanlar:\n\n" + missing.joinToString("\n") { "• " + it }
+            "Tamamlanması gereken alanlar:\n\n" + items.joinToString("\n") { "• $it" }
         }
         AlertDialog.Builder(this).setTitle("CV kontrolü").setMessage(message)
             .setPositiveButton("Düzenle", null).show()
@@ -3643,10 +3967,15 @@ class CareerActivity : Activity() {
         searchFailure = null
         searchDiagnostic = ""
         if (!silent && ::results.isInitialized) {
-            results.removeAllViews()
-            results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
-                params(-1, -2, 0, 2, 0, 6))
-            results.addView(CareerUiComponents.skeletonList(this, 3))
+            val shown = preparedListingsSnapshot
+            if (shown != null && searchHits.isNotEmpty()) {
+                bindSearchResults(shown)
+            } else {
+                results.removeAllViews()
+                results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
+                    params(-1, -2, 0, 2, 0, 6))
+                results.addView(CareerUiComponents.skeletonList(this, 3))
+            }
         }
         val reqSeq = ++searchSeq
         val targetModeSnapshot = selectedTargetMode
@@ -3656,6 +3985,9 @@ class CareerActivity : Activity() {
         val associateGraduated = prefs.getBoolean("career_associate_graduated", false)
         val cloudToken = SecureStore.read(this, "bulut")
         val nextCacheVersion = searchCacheVersion + 1L
+        val previousHits = searchHits
+        val previousDup = searchDuplicateCounts
+        val queryKey = "$selectedCategory|${r.lowercase()}|${p.ifBlank { "Türkiye" }.lowercase()}"
 
         ioExecutor.execute {
             CareerListingDetailStore.prewarm(prefs)
@@ -3714,10 +4046,22 @@ class CareerActivity : Activity() {
                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)
                 dupMap[fp] = (dupMap[fp] ?: 0) + 1
             }
-            val dedupedHits = CareerSearchEngine.deduplicateHits(rawHits).take(200)
-            val updatedAtMs = if (dedupedHits.isNotEmpty()) System.currentTimeMillis() else searchUpdatedAtMs
-            if (dedupedHits.isNotEmpty()) {
+            val freshHits = CareerSearchEngine.deduplicateHits(rawHits)
+            // Mevcut ilanlar korunur; yeni bulunanlar one eklenir.
+            val previousQuery = prefs.getString("career_listings_query_v1", null)
+            val nowForCarry = System.currentTimeMillis()
+            val carried = previousHits.filter {
+                CareerRefreshCarry.keep(previousQuery, queryKey, CareerFirstSeenStore.peek(prefs, it.url), nowForCarry)
+            }
+            carried.forEach { h ->
+                val fp = CareerSearchEngine.fingerprint(h.title, h.url)
+                if (fp !in dupMap) dupMap[fp] = previousDup[fp] ?: 1
+            }
+            val dedupedHits = CareerSearchEngine.deduplicateHits(freshHits + carried).take(200)
+            val updatedAtMs = if (freshHits.isNotEmpty()) nowForCarry else searchUpdatedAtMs
+            if (freshHits.isNotEmpty()) {
                 saveCachedListings(dedupedHits, updatedAtMs)
+                prefs.edit().putString("career_listings_query_v1", queryKey).apply()
             }
             if (batch != null && batch.sourceHealth.isNotEmpty()) {
                 CareerSourceHealthStore.save(prefs, batch.sourceHealth)
@@ -3733,7 +4077,7 @@ class CareerActivity : Activity() {
             if (pendingSavedId != null) {
                 val saved = CareerSavedSearchStore.read(prefs).firstOrNull { it.id == pendingSavedId }
                 if (saved != null) {
-                    val validCount = dedupedHits.count {
+                    val validCount = freshHits.count {
                         CareerContentClassifier.classify(it.title, it.snippet, it.url).isJobListing &&
                             !CareerDateRules.isExpired(it.title, it.snippet)
                     }
@@ -3909,6 +4253,8 @@ class CareerActivity : Activity() {
         val snap = preparedListingsSnapshot
         if (!isSearching && !isInitialCacheLoading && snap != null && snap.signature == expectedSig) {
             bindSearchResults(snap, failed)
+        } else if (isSearching && snap != null && searchHits.isNotEmpty()) {
+            bindSearchResults(snap, failed)
         } else if (isSearching || isInitialCacheLoading) {
             results.removeAllViews()
             results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
@@ -3923,10 +4269,14 @@ class CareerActivity : Activity() {
         if (!::results.isInitialized) return
         results.removeAllViews()
         if (isSearching) {
-            results.addView(label("Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…", 12f, true, accentTextColor),
-                params(-1, -2, 0, 2, 0, 6))
-            results.addView(CareerUiComponents.skeletonList(this, 3))
-            return
+            val keepList = searchHits.isNotEmpty()
+            results.addView(label(
+                if (keepList) "Yeni ilanlar aranıyor · mevcut liste korunuyor" else "Kaynaklar taranıyor ve aynı ilanlar tekilleştiriliyor…",
+                12f, true, accentTextColor), params(-1, -2, 0, 2, 0, 6))
+            if (!keepList) {
+                results.addView(CareerUiComponents.skeletonList(this, 3))
+                return
+            }
         }
         val hasRefreshFailure = failed || searchFailure != null
         if (hasRefreshFailure) {
@@ -3935,7 +4285,8 @@ class CareerActivity : Activity() {
                 results.addView(
                     CareerUiComponents.stateCard(
                         this, "info", "Arama tamamlanamadı", detail, warningColor,
-                        primaryLabel = "Yeniden dene", onPrimary = { searchJobs() }
+                        primaryLabel = "Yeniden dene", onPrimary = { searchJobs() },
+                        secondaryLabel = "Kaynak Kontrol Paneli", onSecondary = { showSourceHealthSheet() }
                     ),
                     params(-1, -2, 0, 2, 0, 8)
                 )
@@ -3948,7 +4299,9 @@ class CareerActivity : Activity() {
                     detail,
                     warningColor,
                     primaryLabel = "Yeniden dene",
-                    onPrimary = { searchJobs() }
+                    onPrimary = { searchJobs() },
+                    secondaryLabel = "Kaynak Kontrol Paneli",
+                    onSecondary = { showSourceHealthSheet() }
                 ),
                 params(-1, -2, 0, 2, 0, 8)
             )
@@ -4068,7 +4421,11 @@ class CareerActivity : Activity() {
 
         val allCards = snap.visibleCards
         if (allCards.isEmpty()) {
+            val eduActive = eduFilter != CareerEducationFilter.ALL
             val emptyMessage = when {
+                eduActive ->
+                    "\"${eduFilter.label}\" için eşleşen aktif ilan yok. Bu seçenek yalnız ilanda okunabilen bilgiye bakar; bilgisi yazmayan ilanlar listelenmez." +
+                        if (selectedTargetMode != CareerTargetMode.PROFILE) " \"${selectedTargetMode.label}\" hedefi de listeyi daraltıyor." else ""
                 selectedTargetMode != CareerTargetMode.PROFILE ->
                     "${selectedTargetMode.label} hedefi için mevcut kaynaklarda eşleşen aktif ilan bulunamadı."
                 snap.cityFilteredCount == 0 && snap.activeJobsCount > 0 ->
@@ -4078,11 +4435,18 @@ class CareerActivity : Activity() {
                 else -> "Bu kategoride gösterilecek aktif ilan adayı yok."
             }
             val resetLabel = when {
+                eduActive -> "Tüm öğrenime dön"
                 selectedTargetMode != CareerTargetMode.PROFILE -> "Profilime göre moduna geç"
                 searchFilter == 1 && snap.sectorHitsCount > 0 -> "Tümü (Aktif) sekmesini gör"
                 else -> null
             }
             val resetAction: (() -> Unit)? = when {
+                eduActive -> ({
+                    selectedEducationFilter = 0
+                    searchPage = 0
+                    searchVisibleLimit = cardBatchSize
+                    renderSearchResults()
+                })
                 selectedTargetMode != CareerTargetMode.PROFILE -> ({
                     selectedTargetMode = CareerTargetMode.PROFILE
                     CareerDashboardEngine.saveTargetMode(prefs, CareerTargetMode.PROFILE)
@@ -4110,14 +4474,24 @@ class CareerActivity : Activity() {
             return
         }
 
-        val visibleCount = minOf(searchVisibleLimit, allCards.size)
+        // S20: sayfa numarali gezinme (sayfa = searchVisibleLimit / cardBatchSize).
+        val pageCount = maxOf(1, (allCards.size + cardBatchSize - 1) / cardBatchSize)
+        val pageIndex = ((searchVisibleLimit / cardBatchSize) - 1).coerceIn(0, pageCount - 1)
+        val pageStart = pageIndex * cardBatchSize
+        val pageEnd = minOf(allCards.size, pageStart + cardBatchSize)
+        val visibleCount = pageEnd - pageStart
         results.addView(label(
-            "${allCards.size} kayıt · $visibleCount gösteriliyor · Son güncelleme: ${ConditionalHttpCache.formatUpdatedClock(searchUpdatedAtMs)}",
+            "${allCards.size} kayıt · ${pageStart + 1}–$pageEnd gösteriliyor · Son güncelleme: ${ConditionalHttpCache.formatUpdatedClock(searchUpdatedAtMs)}",
             12f, true, accentTextColor
         ))
-        if (searchDiagnostic.isNotBlank()) results.addView(label(searchDiagnostic, 10f, false, muted))
+        if (searchDiagnostic.isNotBlank()) {
+            results.addView(label(searchDiagnostic, 10f, false, muted))
+            if (searchDiagnostic.contains("geçici sorun")) {
+                results.addView(button("Kaynak Kontrol Paneli") { showSourceHealthSheet() }, params(-1, dp(48), 0, 4, 0, 4))
+            }
+        }
         var previousDayGroup = ""
-        allCards.take(visibleCount).forEachIndexed { index, card ->
+        allCards.drop(pageStart).take(visibleCount).forEachIndexed { index, card ->
             val dayGroup = card.dayGroupLabel
             if (dayGroup != previousDayGroup) {
                 val block = LinearLayout(this).apply {
@@ -4131,14 +4505,39 @@ class CareerActivity : Activity() {
                 results.addView(block, params(-1, -2, 0, 6, 0, 2))
                 previousDayGroup = dayGroup
             }
-            showHitPrepared(index + 1, card, parent = results)
+            showHitPrepared(pageStart + index + 1, card, parent = results)
         }
-        val remaining = allCards.size - visibleCount
-        if (remaining > 0) {
-            results.addView(button("Daha fazla göster (${minOf(cardBatchSize, remaining)} / $remaining ilan daha)") {
-                searchVisibleLimit += cardBatchSize
+        if (pageCount > 1) {
+            fun goToPage(target: Int) {
+                searchVisibleLimit = (target + 1) * cardBatchSize
                 bindSearchResults(snap, failed)
-            }, params(-1, dp(48), 0, 6, 0, 8))
+                var host: android.view.ViewParent? = results.parent
+                while (host != null && host !is android.widget.ScrollView) host = host.parent
+                (host as? android.widget.ScrollView)?.let { sv ->
+                    val r = android.graphics.Rect(0, 0, 0, 0)
+                    runCatching { sv.offsetDescendantRectToMyCoords(results, r) }
+                    sv.post { sv.smoothScrollTo(0, r.top) }
+                }
+            }
+            val hasPrev = pageIndex > 0
+            val hasNext = pageIndex < pageCount - 1
+            val prevBtn = button("‹ Önceki") { if (hasPrev) goToPage(pageIndex - 1) }
+            prevBtn.isEnabled = hasPrev
+            prevBtn.alpha = if (hasPrev) 1f else 0.4f
+            val nextBtn = button("Sonraki ›") { if (hasNext) goToPage(pageIndex + 1) }
+            nextBtn.isEnabled = hasNext
+            nextBtn.alpha = if (hasNext) 1f else 0.4f
+            val pageLabel = label("Sayfa ${pageIndex + 1} / $pageCount", 12f, true, accentTextColor)
+            pageLabel.textAlignment = android.view.View.TEXT_ALIGNMENT_CENTER
+            (pageLabel as? android.widget.TextView)?.gravity = Gravity.CENTER
+            val pager = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            pager.addView(prevBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
+            pager.addView(pageLabel, LinearLayout.LayoutParams(0, dp(48), 1.2f))
+            pager.addView(nextBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
+            results.addView(pager, params(-1, -2, 0, 8, 0, 12))
         }
     }
 
@@ -4174,6 +4573,8 @@ class CareerActivity : Activity() {
         }, LinearLayout.LayoutParams(0, -2, 1f))
         parent.addView(row)
     }
+
+    private val expandedCards = HashSet<String>()
 
     private fun showHitPrepared(
         index: Int,
@@ -4261,6 +4662,18 @@ class CareerActivity : Activity() {
 
         val metaRow = Ui.row(this).apply { setPadding(0, dp(3), 0, dp(4)) }
         metaRow.addView(
+            label(CareerInitials.of(displayInstitution), 12f, true, accentTextColor).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 0)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(accentBlue, 38))
+                }
+                contentDescription = displayInstitution
+            },
+            LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(6) }
+        )
+        metaRow.addView(
             CareerUiComponents.statusPill(
                 this, categoryLabel, accentBlue,
                 androidx.core.graphics.ColorUtils.setAlphaComponent(accentBlue, if (tokens.isLight) 24 else 38),
@@ -4268,7 +4681,15 @@ class CareerActivity : Activity() {
             ),
             LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
         )
-        val verdictTone = when (eligReport.verdict) {
+        val documentResult = prepared.documentResult
+        val verdictTone = if (documentResult != null) {
+            when (documentResult.verdict) {
+                ExpandedVerdict.SUITABLE -> successColor
+                ExpandedVerdict.NOT_ELIGIBLE, ExpandedVerdict.LOW_MATCH -> dangerColor
+                ExpandedVerdict.PARTIAL -> accentTextColor
+                else -> warningColor
+            }
+        } else when (eligReport.verdict) {
             EligibilityVerdict.ELIGIBLE -> successColor
             EligibilityVerdict.PARTIAL -> accentTextColor
             EligibilityVerdict.NOT_ELIGIBLE -> dangerColor
@@ -4277,7 +4698,7 @@ class CareerActivity : Activity() {
         metaRow.addView(
             CareerUiComponents.statusPill(
                 this,
-                eligReport.verdict.label,
+                "Uygunluk: ${documentResult?.verdict?.label ?: eligReport.verdict.label}",
                 verdictTone,
                 androidx.core.graphics.ColorUtils.setAlphaComponent(verdictTone, if (tokens.isLight) 24 else 36),
                 androidx.core.graphics.ColorUtils.setAlphaComponent(verdictTone, 110)
@@ -4297,13 +4718,37 @@ class CareerActivity : Activity() {
             )
         }
         card.addView(metaRow)
+        val unverified = if (documentResult != null) documentResult.verdict == ExpandedVerdict.UNREADABLE
+            else eligReport.verdict == EligibilityVerdict.UNVERIFIED
+        if (unverified) {
+            val profile = CareerExpandedEligibility.loadProfile(prefs)
+            val hint = CareerEligibilityHint.text(
+                documentRead = documentResult != null,
+                birthYear = profile.birthYear,
+                hasKpssScore = profile.kpssScore != null || profile.kpssScores.isNotEmpty()
+            )
+            card.addView(label("$hint Profili düzenle ›", 11f, false, accentTextColor).apply {
+                setPadding(0, dp(8), 0, dp(8))
+                setOnClickListener {
+                    CareerFeatureSheets.showExtendedProfileSheet(this@CareerActivity, prefs) {
+                        requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                    }
+                }
+            })
+        }
+
+        CareerSgkNote.text(prefs, "${hit.title} ${hit.snippet}")?.let { note ->
+            card.addView(label(note, 11f, false, accentTextColor).apply { setPadding(0, dp(4), 0, dp(4)) })
+        }
+        // Kapali kart: baslik, uygunluk, son basvuru, kadro. Kalani dokununca acilir.
+        val more = Ui.column(this)
 
         val badgeTone = when (verificationLevel) {
             CareerVerificationLevel.OFFICIAL_DIRECT -> successColor
             CareerVerificationLevel.TRUSTED_INDEXED -> accentTextColor
             CareerVerificationLevel.SEARCH_UNVERIFIED -> warningColor
         }
-        card.addView(label(verificationLabel, 10f, true, badgeTone))
+        more.addView(label(verificationLabel, 10f, true, badgeTone))
 
         val deadlineTone = when {
             isInactive -> dangerColor
@@ -4321,25 +4766,30 @@ class CareerActivity : Activity() {
         }
         when (structured) {
             is CareerCardStructuredFields.PublicFields -> {
-                addFieldLine(card, "Kurum / Şirket", structured.institution)
-                addFieldLine(card, "Pozisyon", structured.cadreTitle)
-                addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
-                addFieldLine(card, "Kadro Sayısı", structured.quotaText)
-                if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
+                addFieldLine(more, "Kurum / Şirket", structured.institution)
+                addFieldLine(more, "Pozisyon", structured.cadreTitle)
+                if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
+                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText.takeIf { it.isNotBlank() && it != "--" } ?: displayQuota?.takeIf { it.isNotBlank() }?.let { q -> val d = q.filter { c -> c.isDigit() || c == '.' }; if (d.isNotBlank()) "$d kadro" else q } ?: structured.quotaText)
+                if (structured.salaryText != "--") addFieldLine(more, "Ücret / Maaş", structured.salaryText, successColor)
             }
             is CareerCardStructuredFields.PrivateFields -> {
-                addFieldLine(card, "Kurum / Şirket", structured.company)
-                addFieldLine(card, "Pozisyon", structured.position)
-                addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
-                addFieldLine(card, "Kadro Sayısı", structured.quotaText)
-                if (structured.workType != "--") addFieldLine(card, "Çalışma Biçimi", structured.workType)
-                if (structured.salaryText != "--") addFieldLine(card, "Ücret / Maaş", structured.salaryText, successColor)
+                addFieldLine(more, "Kurum / Şirket", structured.company)
+                addFieldLine(more, "Pozisyon", structured.position)
+                if (CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "İptal edildi", "eski son tarih: $cardDeadlineText", muted) else addFieldLine(card, "Son Başvuru", cardDeadlineText, deadlineTone)
+                if (!CareerCancelNotice.isCancelled(hit.title)) addFieldLine(card, "Kadro Sayısı", structured.quotaText.takeIf { it.isNotBlank() && it != "--" } ?: displayQuota?.takeIf { it.isNotBlank() }?.let { q -> val d = q.filter { c -> c.isDigit() || c == '.' }; if (d.isNotBlank()) "$d kadro" else q } ?: structured.quotaText)
+                if (structured.workType != "--") addFieldLine(more, "Çalışma Biçimi", structured.workType)
+                if (structured.salaryText != "--") addFieldLine(more, "Ücret / Maaş", structured.salaryText, successColor)
             }
         }
         if (prepared.duplicateSourceCount > 1) {
-            card.addView(label("${prepared.duplicateSourceCount} kaynakta görüldü · eşleşme %$matchScore", 10f, true, accentTextColor))
+            more.addView(label("${prepared.duplicateSourceCount} kaynakta görüldü · eşleşme %$matchScore", 10f, true, accentTextColor))
+        } else if (documentResult != null) {
+            val basis = if (documentResult.verdict == ExpandedVerdict.NOT_ELIGIBLE) "Resmî belgeye göre engel şart var"
+                else if (documentResult.percentText.isBlank()) "Belgeden şartlar doğrulanamadı"
+                else "Resmî belgeye göre eşleşme: ${documentResult.percentText}"
+            more.addView(label(basis, 10f, false, muted))
         } else {
-            card.addView(label("Profil ön eşleşmesi: %$matchScore", 10f, false, muted))
+            more.addView(label("Profil ön eşleşmesi: %$matchScore", 10f, false, muted))
         }
 
         val actions = LinearLayout(this).apply {
@@ -4363,22 +4813,33 @@ class CareerActivity : Activity() {
                 }
             )
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) })
-        val isKariyerKapisi = hit.url.contains("kariyerkapisi.gov.tr", true) || hit.url.contains("turkiye.gov.tr", true)
-        actions.addView(primaryButton(if (isKariyerKapisi) "Resmî sayfada aç" else "İlanı aç") {
+        actions.addView(primaryButton("İlanı aç") {
             openCareerListingUrl(hit.url, "Bağlantı açılamadı.")
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) })
         card.addView(actions)
+        val applyLink = prepared.parsedMeta?.applicationLink?.takeIf { it.isNotBlank() && UrlSafety.isValidHttpsUrl(it) } ?: hit.url
+        val applyMethod = prepared.parsedMeta?.applicationMethod?.takeIf { it.isNotBlank() } ?: facts.applicationChannel
+        val (applyLabel, applyUrl) = CareerApplyRoute.button("${hit.title}\n${hit.snippet}", applyMethod, applyLink)
+        if (applyLabel != "İlanı aç" && applyUrl != hit.url && !CareerCancelNotice.isCancelled(hit.title) && !isInactive) {
+            card.addView(button(applyLabel) {
+                openCareerListingUrl(applyUrl, "Bağlantı açılamadı.")
+            }, params(-1, dp(48), 0, 4, 0, 0))
+        }
+        val toggle = label("", 11f, true, accentTextColor).apply { gravity = Gravity.END }
+        fun showMore(open: Boolean) {
+            more.visibility = if (open) android.view.View.VISIBLE else android.view.View.GONE
+            toggle.text = if (open) "Kapat ▴" else "Ayrıntılar ▾"
+        }
+        showMore(hit.url in expandedCards)
+        card.addView(toggle)
+        card.addView(more)
 
         outerCard.isClickable = true
         outerCard.setOnClickListener {
             ThemeManager.performHaptic(outerCard)
-            showHitDetailSheet(
-                hit, categoryLabel, eligibility, matchScore, matchReason,
-                facts, classification, prepared.listingStatus, storedDeadline
-            ) {
-                savedNow = isUrlSaved(hit.url)
-                Ui.swapIcon(bookmarkBtn, "bookmark", if (savedNow) Pal.ACCENT_TEXT else Pal.MUTED)
-            }
+            val open = hit.url !in expandedCards
+            if (open) expandedCards.add(hit.url) else expandedCards.remove(hit.url)
+            showMore(open)
         }
         parent.addView(outerCard, params(-1, -2, 0, 0, 0, 8))
     }
@@ -4393,6 +4854,8 @@ class CareerActivity : Activity() {
         classification: CareerContentClassification,
         listingStatus: String?,
         storedDeadline: String?,
+        documentText: String? = null,
+        reuse: Pair<LinearLayout, android.app.Dialog>? = null,
         onSaved: () -> Unit = {}
     ) {
         val cleanedTitle = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
@@ -4405,7 +4868,11 @@ class CareerActivity : Activity() {
             CareerEligibility.profileFromCvAndPrefs(cvSnapshot, prefs)
         )
         val lifecycleStage = CareerLifecycleMapper.inferStageForListing(hit.title, hit.snippet, hit.url)
-        val meta = CareerListingDetailStore.get(prefs, hit.url)
+        val storedMeta = CareerListingDetailStore.get(prefs, hit.url)
+        // Resmî belge okunduysa özet, şart ve belge kartları önce belgedeki bilgiyi kullanır.
+        val meta = if (documentText.isNullOrBlank()) storedMeta
+        else CareerDocumentFacts.apply(storedMeta, hit.url, hit.title, documentText)
+        val isRemoteDocument = hit.url.contains(".pdf", true) || hit.url.contains("kamuilan.sbb.gov.tr/ilanDetay", true)
         val structured = CareerCardFieldExtractor.extract(hit.title, hit.snippet, hit.url)
         val noticeText = CareerListingParser.noticeText(hit.title, hit.snippet)
         val deadlineSummary = CareerDateRules.analyzeDeadline(
@@ -4420,23 +4887,29 @@ class CareerActivity : Activity() {
             }.takeIf { it != "--" }
             ?: CareerSourceCatalog.sourceName(hit.url).substringBefore(" – ").trim()
 
+        val missingDetailFallback = when {
+            !documentText.isNullOrBlank() -> "Belgede bulunamadı"
+            meta == null || !meta.isDetailVerified -> "Okunamadı, resmî ilana bak"
+            else -> "Belirtilmemiş"
+        }
+
         val quotaText = meta?.quota?.takeIf { it.isNotBlank() }?.let { raw ->
             val digits = raw.filter { it.isDigit() || it == '.' }
             if (digits.isNotBlank() && !raw.contains("kişi", true)) "$digits kişi" else raw
-        } ?: facts.quotaText?.takeIf { it.isNotBlank() } ?: "Belirtilmemiş"
+        } ?: facts.quotaText?.takeIf { it.isNotBlank() } ?: missingDetailFallback
 
         val recruitTypeText = meta?.recruitmentType?.takeIf { it.isNotBlank() }
             ?: categoryLabel.takeIf { it.isNotBlank() }
-            ?: "Belirtilmemiş"
+            ?: missingDetailFallback
 
         val educationText = meta?.education?.takeIf { it.isNotBlank() }
             ?: eligReport.criteria.firstOrNull { it.label.contains("Öğrenim", true) || it.label.contains("Mezuniyet", true) }
                 ?.detail?.takeIf { it.isNotBlank() && !it.contains("tespit edilemedi", true) && !it.contains("belirtilmemiş", true) }
-            ?: "Belirtilmemiş"
+            ?: missingDetailFallback
 
         fun formatSummaryDate(raw: String?): String {
             val cleaned = raw?.trim().orEmpty()
-            if (cleaned.isBlank() || cleaned == "--") return "Belirtilmemiş"
+            if (cleaned.isBlank() || cleaned == "--") return missingDetailFallback
             val dayMs = CareerDashboardEngine.parseTurkishDateDayMillis(cleaned)
             return if (dayMs != null) CareerDashboardEngine.formatDayWithWeekday(dayMs) else cleaned
         }
@@ -4454,15 +4927,20 @@ class CareerActivity : Activity() {
 
         val appMethodText = meta?.applicationMethod?.takeIf { it.isNotBlank() }
             ?: facts.applicationChannel.takeIf { it.isNotBlank() }
-            ?: "Belirtilmemiş"
+            ?: missingDetailFallback
 
-        val kpssText = meta?.kpssRequirement?.takeIf { it.isNotBlank() }
+        val summaryDocText = documentText ?: meta?.fullCleanText.orEmpty()
+        val aiKey = hit.url + "#" + summaryDocText.hashCode()
+        val aiFindings = careerAiFindings[aiKey] ?: CareerAiFindings()
+        val kpssBase = meta?.kpssRequirement?.takeIf { it.isNotBlank() }
             ?: facts.kpssScoreType?.takeIf { it.isNotBlank() }
-            ?: "Belirtilmemiş"
+            ?: missingDetailFallback
+        val kpssText = CareerAiDocumentCheck.mergeKpss(kpssBase, summaryDocText, aiFindings)
 
         val workLocText = meta?.workLocation?.takeIf { it.isNotBlank() }
+            ?.let { CareerDocumentFacts.workLocationSummary(it, summaryDocText) }
             ?: CareerCityFilter.extractCityOrNull(hit.title, hit.snippet, hit.url)?.takeIf { it.isNotBlank() }
-            ?: "Belirtilmemiş"
+            ?: missingDetailFallback
 
         val appLink = meta?.applicationLink?.takeIf { it.isNotBlank() && UrlSafety.isValidHttpsUrl(it) } ?: hit.url
         val publishDateRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
@@ -4471,7 +4949,7 @@ class CareerActivity : Activity() {
             ?: CareerSourceCatalog.sourceName(hit.url)
         val publishDisplay = buildString {
             val formattedPub = formatSummaryDate(publishDateRaw)
-            if (formattedPub != "Belirtilmemiş") {
+            if (formattedPub != missingDetailFallback && formattedPub != "Belirtilmemiş") {
                 append(formattedPub)
                 append(" · ")
             }
@@ -4491,7 +4969,7 @@ class CareerActivity : Activity() {
             else -> accentTextColor
         }
 
-        UiEffects.showBottomSheet(this, "İlan Ayrıntısı") { body, dlg ->
+        val fillSheet: (LinearLayout, android.app.Dialog) -> Unit = { body, dlg ->
             // Üst aksiyon çubuğu: geri, zil, paylaş, kaydet
             var isSavedNow = isUrlSaved(hit.url)
             val topActions = LinearLayout(this).apply {
@@ -4564,7 +5042,24 @@ class CareerActivity : Activity() {
             topActions.addView(sheetBookmarkBtn, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(4) })
             body.addView(topActions)
 
+            // Pencere kapanmaz; belge gelince icerik ayni pencerede yenilenir.
+            fun reopenWithDocument(text: String) {
+                if (!dlg.isShowing) return
+                showHitDetailSheet(
+                    hit, categoryLabel, eligibility, matchScore, matchReason,
+                    facts, classification, listingStatus, storedDeadline, text, body to dlg, onSaved
+                )
+            }
+
             body.addView(label(hit.title, 16f, true, primaryText))
+            val documentStatus = label(
+                when {
+                    !documentText.isNullOrBlank() -> "Bilgiler resmî belgeden okundu; başvurudan önce ilandan teyit et."
+                    isRemoteDocument -> "Resmî belge okunuyor, bilgiler birazdan güncellenecek…"
+                    else -> ""
+                }, 11f, false, accentBlue
+            )
+            if (documentText != null || isRemoteDocument) body.addView(documentStatus)
             if (lifecycleStage != null) {
                 body.addView(label("Aşama: ${lifecycleStage.label} · ${facts.employerGroup}", 11f, true, accentBlue))
             }
@@ -4575,6 +5070,8 @@ class CareerActivity : Activity() {
             summaryHdr.addView(Ui.icon(this, "star", 18, Pal.ACCENT_TEXT), LinearLayout.LayoutParams(dp(18), dp(18)).apply { rightMargin = dp(8) })
             summaryHdr.addView(label("İlan özeti", 15f, true, primaryText))
             summaryCard.addView(summaryHdr)
+
+            val summaryValues = HashMap<String, TextView>()
 
             fun addSummaryRow(key: String, value: String, tone: Int = primaryText, isFirst: Boolean = false, linkTarget: String? = null) {
                 if (value.isBlank()) return
@@ -4601,32 +5098,83 @@ class CareerActivity : Activity() {
                 kvRow.addView(label(key, 12f, false, muted).apply {
                     setPadding(0, 0, dp(10), 0)
                 }, LinearLayout.LayoutParams(0, -2, 0.42f))
-                kvRow.addView(label(value, 12f, true, tone).apply {
+                val valueView = label(value, 12f, true, tone).apply {
                     gravity = Gravity.END
-                    maxLines = 3
+                    maxLines = if (value.contains('\n')) 8 else 3
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     setPadding(0, 0, 0, 0)
-                }, LinearLayout.LayoutParams(0, -2, 0.58f))
+                }
+                summaryValues[key] = valueView
+                kvRow.addView(valueView, LinearLayout.LayoutParams(0, -2, 0.58f))
                 summaryCard.addView(kvRow)
             }
 
             addSummaryRow("Başvuru durumu", statusSummaryText, statusSummaryColor, isFirst = true)
             addSummaryRow("Kurum", institutionText)
-            addSummaryRow("Toplam kontenjan", quotaText, accentTextColor)
-            addSummaryRow("Alım türü", recruitTypeText)
-            addSummaryRow("Mezuniyet şartı", educationText)
-            addSummaryRow("Başvuru başlangıç", startText)
-            addSummaryRow("Son başvuru", deadlineText, if (deadlineText != "Belirtilmemiş") statusSummaryColor else muted)
-            addSummaryRow("Başvuru şekli", appMethodText)
+            addSummaryRow("Toplam kontenjan", CareerAiDocumentCheck.fill(quotaText, CareerAiDocumentCheck.FIELD_QUOTA, aiFindings), accentTextColor)
+            addSummaryRow("Alım türü", CareerAiDocumentCheck.fill(recruitTypeText, CareerAiDocumentCheck.FIELD_TYPE, aiFindings))
+            addSummaryRow("Mezuniyet şartı", CareerAiDocumentCheck.fill(educationText, CareerAiDocumentCheck.FIELD_EDUCATION, aiFindings))
+            addSummaryRow("Başvuru başlangıç", CareerAiDocumentCheck.fill(startText, CareerAiDocumentCheck.FIELD_START, aiFindings))
+            addSummaryRow("Son başvuru", CareerAiDocumentCheck.fill(deadlineText, CareerAiDocumentCheck.FIELD_DEADLINE, aiFindings), if (deadlineText != missingDetailFallback && deadlineText != "Belirtilmemiş") statusSummaryColor else muted)
+            addSummaryRow("Başvuru şekli", CareerAiDocumentCheck.fill(appMethodText, CareerAiDocumentCheck.FIELD_METHOD, aiFindings))
             addSummaryRow("KPSS", kpssText)
-            addSummaryRow("Görev yeri", workLocText)
+            addSummaryRow("Görev yeri", CareerAiDocumentCheck.fill(workLocText, CareerAiDocumentCheck.FIELD_PLACE, aiFindings))
             addSummaryRow("Başvuru linki", appLink, accentBlue, linkTarget = appLink)
             addSummaryRow("Yayın", publishDisplay, muted)
+            var kpssConditionView: TextView? = null
+            val aiStatus = label("", 11f, false, muted)
+
+            fun showAiResult(found: CareerAiFindings?) {
+                if (found == null) {
+                    aiStatus.text = "AI kontrolü yapılamadı; tablo belge okumasını gösteriyor."
+                    return
+                }
+                fun update(key: String, value: String) {
+                    val view = summaryValues[key] ?: return
+                    view.maxLines = if (value.contains('\n')) 8 else 3
+                    view.text = value
+                }
+                listOf(
+                    Triple("Toplam kontenjan", quotaText, CareerAiDocumentCheck.FIELD_QUOTA),
+                    Triple("Alım türü", recruitTypeText, CareerAiDocumentCheck.FIELD_TYPE),
+                    Triple("Mezuniyet şartı", educationText, CareerAiDocumentCheck.FIELD_EDUCATION),
+                    Triple("Başvuru başlangıç", startText, CareerAiDocumentCheck.FIELD_START),
+                    Triple("Son başvuru", deadlineText, CareerAiDocumentCheck.FIELD_DEADLINE),
+                    Triple("Başvuru şekli", appMethodText, CareerAiDocumentCheck.FIELD_METHOD),
+                    Triple("Görev yeri", workLocText, CareerAiDocumentCheck.FIELD_PLACE)
+                ).forEach { (key, current, field) -> update(key, CareerAiDocumentCheck.fill(current, field, found)) }
+                val merged = CareerAiDocumentCheck.mergeKpss(kpssBase, summaryDocText, found)
+                update("KPSS", merged)
+                kpssConditionView?.text = "• Sınav / KPSS: $merged"
+                val aiQuota = found.fields[CareerAiDocumentCheck.FIELD_QUOTA]
+                aiStatus.text = if (aiQuota != null && quotaText != missingDetailFallback &&
+                    quotaText.filter { it.isDigit() } != aiQuota.filter { it.isDigit() }
+                ) {
+                    "AI kontenjanı farklı okudu: $aiQuota. Resmî ilandan teyit et."
+                } else if (found.isEmpty) {
+                    "AI kontrolü: ek bilgi doğrulanamadı."
+                } else {
+                    if (found.passes > 1) "AI belgeyi iki bölümde kontrol etti." else "AI belgeyi kontrol etti."
+                }
+            }
+
+            if (!documentText.isNullOrBlank()) {
+                val cached = careerAiFindings[aiKey]
+                if (cached != null) {
+                    showAiResult(cached)
+                    summaryCard.addView(aiStatus)
+                } else if (checkCareerDocumentWithAi(aiKey, documentText) { showAiResult(it) }) {
+                    aiStatus.text = "AI belgeyi arka planda kontrol ediyor…"
+                    summaryCard.addView(aiStatus)
+                }
+            }
             body.addView(summaryCard, params(-1, -2, 0, 8, 0, 10))
 
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
+            val positions = CareerPositionParser.parse(documentText.orEmpty())
+            if (positions.isNotEmpty()) addPositionsCard(body, positions)
             val branches = meta?.branches.orEmpty()
-            if (branches.isNotEmpty()) {
+            if (positions.isEmpty() && branches.isNotEmpty()) {
                 val branchCard = CareerUiComponents.glassPanel(this)
                 val bHdr = Ui.row(this).apply { setPadding(0, 0, 0, dp(6)) }
                 bHdr.addView(label("Alım yapılacak kadrolar", 14f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
@@ -4703,7 +5251,83 @@ class CareerActivity : Activity() {
                 engineBox.addView(row, params(-1, -2, 0, 4, 0, 2))
             }
             engineBox.addView(label("Profil ön eşleşmesi: $matchScore/100 · $matchReason", 10f, false, accentBlue))
-            body.addView(engineBox, params(-1, -2, 0, 0, 0, 10))
+            // Belge okunduysa yalnız özet metne bakan bu kart gizlenir; 9 kriter kartı belgeyi kullanır.
+            if (documentText.isNullOrBlank()) body.addView(engineBox, params(-1, -2, 0, 0, 0, 10))
+
+            // 3b. GENİŞLETİLMİŞ UYGUNLUK (9 KRİTER) + PDF / OCR + ÖZET PDF
+            val expandedBoxSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            var currentExtraBody = documentText ?: meta?.fullCleanText.orEmpty()
+            lateinit var refreshExpandedExtras: (String) -> Unit
+            refreshExpandedExtras = { extraText ->
+                currentExtraBody = extraText
+                expandedBoxSlot.removeAllViews()
+                CareerFeatureSheets.renderExpandedEligibilityAndPdfActions(
+                    activity = this,
+                    prefs = prefs,
+                    parent = expandedBoxSlot,
+                    hit = hit,
+                    fullBodyText = currentExtraBody,
+                    institution = institutionText,
+                    quotaText = quotaText,
+                    deadlineText = deadlineText,
+                    educationText = educationText,
+                    kpssText = kpssText,
+                    workLocText = workLocText,
+                    onLaunchPdfPicker = {
+                        launchPdfPickerForListing(hit.url, hit.title) { pdfRes ->
+                            if (pdfRes.text.isNotBlank() && dlg.isShowing) {
+                                reopenWithDocument(pdfRes.text)
+                            }
+                            showPdfResultWithApply(hit, pdfRes)
+                        }
+                    },
+                    onInspectOnlinePdf = {
+                        toast("Resmî PDF belgesi okunuyor…")
+                        if (!ioExecutor.isShutdown) {
+                            runCatching {
+                                ioExecutor.execute {
+                                    val pdfRes = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, hit.title)
+                                    runOnUiThread {
+                                        if (!isFinishing && !isDestroyed && dlg.isShowing) {
+                                            if (pdfRes.text.isNotBlank()) reopenWithDocument(pdfRes.text)
+                                            showPdfResultWithApply(hit, pdfRes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onEditProfile = {
+                        CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                            refreshExpandedExtras(currentExtraBody)
+                            requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                        }
+                    }
+                )
+            }
+            refreshExpandedExtras(currentExtraBody)
+            body.addView(expandedBoxSlot)
+            if (documentText == null) {
+                safeExecute {
+                    var text = runCatching {
+                        CareerLocalStore.getListingBodyText(applicationContext, hit.url, hit.title)
+                    }.getOrNull().orEmpty()
+                    var failure: String? = null
+                    if (text.isBlank() && isRemoteDocument) {
+                        val result = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, hit.title)
+                        text = result.text
+                        failure = result.errorNote
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !dlg.isShowing) return@runOnUiThread
+                        if (text.isNotBlank()) {
+                            reopenWithDocument(text)
+                        } else if (isRemoteDocument) {
+                            documentStatus.text = "Resmî belge okunamadı. ${failure.orEmpty()}"
+                        }
+                    }
+                }
+            }
 
             // Genel ve özel başvuru şartları + Tüm maddeleri göster
             val condCard = CareerUiComponents.glassPanel(this)
@@ -4714,8 +5338,12 @@ class CareerActivity : Activity() {
                 background = rounded(surfaceRaised, borderColor)
             }
             highlightedBox.addView(label("• Öğrenim: $educationText", 11f, true, primaryText))
-            highlightedBox.addView(label("• Sınav / KPSS: $kpssText", 11f, true, primaryText))
-            highlightedBox.addView(label("• Ayrıca: $eligibility", 11f, false, warningColor))
+            val kpssLine = label("• Sınav / KPSS: ${kpssConditionText(aiKey, kpssBase, summaryDocText)}", 11f, true, primaryText)
+            kpssConditionView = kpssLine
+            highlightedBox.addView(kpssLine)
+            if (documentText.isNullOrBlank()) {
+                highlightedBox.addView(label("• Ayrıca: $eligibility", 11f, false, warningColor))
+            }
             condCard.addView(highlightedBox, params(-1, -2, 0, 6, 0, 6))
 
             val specialItems = ArrayList<String>()
@@ -4780,7 +5408,7 @@ class CareerActivity : Activity() {
             // 5. TAMAMINI OKU (açılır/kapanır temiz ilan metni)
             val fullTextSource = (meta?.fullCleanText?.takeIf { it.isNotBlank() }
                 ?: hit.snippet.takeIf { it.isNotBlank() })
-                ?.let { if (it.length > 20_000) it.take(20_000) + "\n…" else it }
+                ?.let { if (it.length > 120_000) it.take(120_000) + "\n…" else it }
             if (!fullTextSource.isNullOrBlank()) {
                 val fullTextCard = CareerUiComponents.glassPanel(this)
                 var fullExpanded = false
@@ -4920,16 +5548,28 @@ class CareerActivity : Activity() {
             }
             bottomBar.addView(fitPill, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
 
-            val primaryCtaLabel = when {
-                appLink.contains("turkiye.gov.tr", true) || appMethodText.contains("e-Devlet", true) -> "e-Devlet"
-                appLink.contains("kariyerkapisi", true) -> "Kariyer Kapısı"
-                else -> "İlanı aç"
-            }
+            // Yalniz baslik/ozet/basvuru sekli: belge metnindeki "e-Devlet'ten belge alin" gibi ifadeler yonlendirmesin.
+            val (primaryCtaLabel, ctaUrl) = CareerApplyRoute.button("${hit.title}\n${hit.snippet}", appMethodText, appLink)
             bottomBar.addView(primaryButton(primaryCtaLabel) {
                 dlg.dismiss()
-                openCareerListingUrl(appLink, "Bağlantı açılamadı.")
+                openCareerListingUrl(ctaUrl, "Bağlantı açılamadı.")
             }, LinearLayout.LayoutParams(0, dp(48), 1.15f))
-            body.addView(bottomBar)
+            UiEffects.pinFooter(body, bottomBar)
+        }
+        if (reuse == null) {
+            UiEffects.showBottomSheet(this, "İlan Ayrıntısı", fillSheet)
+        } else {
+            val (body, dlg) = reuse
+            body.removeAllViews()
+            fillSheet(body, dlg)
+            // Icerik buyurse pencere yuksekligi yine %82 ile sinirli kalir.
+            val sheet = body.parent?.parent as? android.view.View
+            sheet?.post {
+                val maxH = (resources.displayMetrics.heightPixels * 0.82f).toInt()
+                if (sheet.height > maxH) {
+                    sheet.layoutParams = FrameLayout.LayoutParams(-1, maxH, Gravity.BOTTOM)
+                }
+            }
         }
     }
 
@@ -5344,6 +5984,26 @@ class CareerActivity : Activity() {
                     body.addView(outer, params(-1, -2, 0, 4, 0, 6))
                 }
             }
+            val gaps = CareerSourceGaps.list(
+                CareerSourceCatalog.sources.map { it.name to it.url },
+                items.map { it.url }
+            )
+            if (gaps.isNotEmpty()) {
+                val gapBox = Ui.column(this)
+                gapBox.visibility = android.view.View.GONE
+                body.addView(button("Tarama raporunda olmayan kaynaklar (${gaps.size})") {
+                    gapBox.visibility = if (gapBox.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE
+                }, params(-1, dp(48), 0, 4, 0, 0))
+                gaps.forEach { gap ->
+                    val note = if (gap.needsLogin) " · e-Devlet ile giriş gerekir" else ""
+                    gapBox.addView(label(gap.name + note, 12f, false, primaryText), params(-1, -2, 0, 8, 0, 2))
+                    gapBox.addView(button("Tarayıcıda aç") {
+                        dlg.dismiss()
+                        safeOpenUrl(gap.url, "Kaynak açılamadı.")
+                    }, params(-1, dp(48), 0, 0, 0, 0))
+                }
+                body.addView(gapBox)
+            }
             body.addView(primaryButton("Tüm kaynakları şimdi tara") {
                 dlg.dismiss()
                 renderPage(CareerTabMapper.TAB_TRACKING)
@@ -5718,11 +6378,168 @@ class CareerActivity : Activity() {
         ThemeManager.removeListener(themeListener)
         cvSaveRunnable?.let { cvSaveHandler.removeCallbacks(it) }
         cvSaveRunnable = null
+        cvAnalyzeRunnable?.let { cvSaveHandler.removeCallbacks(it) }
+        cvAnalyzeRunnable = null
         manualScanObserver?.let { observer -> manualScanLiveData?.removeObserver(observer) }
         manualScanObserver = null
         manualScanLiveData = null
+        careerAiExecutor.shutdownNow()
         ioExecutor.shutdownNow()
+        documentExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun launchPdfPickerForListing(
+        listingUrl: String,
+        listingTitle: String,
+        onExtracted: (PdfOcrResult) -> Unit
+    ) {
+        pendingPdfListingUrl = listingUrl
+        pendingPdfListingTitle = listingTitle
+        pendingPdfCallback = onExtracted
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+        }
+        runCatching {
+            startActivityForResult(intent, REQ_PICK_PDF_OCR)
+        }.onFailure {
+            toast("Dosya seçici açılamadı.")
+        }
+    }
+
+    private fun cvBlocks(): List<CareerCvDocument.Block> =
+        CareerCvDocument.blocks(if (::cv.isInitialized) cv.text.toString() else prefs.getString("career_cv", "").orEmpty())
+
+    private fun showCvPreview() {
+        val blocks = cvBlocks()
+        if (blocks.isEmpty()) {
+            toast("Önizlenecek bilgi yok.")
+            return
+        }
+        UiEffects.showBottomSheet(this, "CV Önizleme") { body, dlg ->
+            val paper = Ui.column(this).apply {
+                background = rounded(android.graphics.Color.WHITE, borderColor)
+                setPadding(dp(18), dp(16), dp(18), dp(18))
+            }
+            val ink = 0xFF1A1A2E.toInt()
+            blocks.forEach { block ->
+                when (block.kind) {
+                    CareerCvDocument.Kind.TITLE -> paper.addView(label(block.text, 20f, true, ink))
+                    CareerCvDocument.Kind.HEADING -> paper.addView(label(block.text, 13f, true, ink), params(-1, -2, 0, 12, 0, 4))
+                    CareerCvDocument.Kind.BODY -> paper.addView(label(block.text, 12f, false, ink))
+                }
+            }
+            body.addView(paper, params(-1, -2, 0, 0, 0, 8))
+            body.addView(primaryButton("PDF indir") {
+                dlg.dismiss()
+                launchCvPdfSave()
+            }, params(-1, dp(48), 0, 0, 0, 0))
+        }
+    }
+
+    private fun launchCvPdfSave() {
+        if (cvBlocks().isEmpty()) {
+            toast("PDF için bilgi yok.")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_TITLE, "CV.pdf")
+        }
+        runCatching { startActivityForResult(intent, REQ_SAVE_CV_PDF) }
+            .onFailure { toast("Kaydetme ekranı açılamadı.") }
+    }
+
+    private fun saveCvPdf(uri: android.net.Uri) {
+        if (ioExecutor.isShutdown) return
+        val blocks = cvBlocks()
+        ioExecutor.execute {
+            val ok = blocks.isNotEmpty() && runCatching {
+                contentResolver.openOutputStream(uri, "wt")!!.use { CareerCvPdf.write(blocks, it) }
+            }.isSuccess
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) toast(if (ok) "CV PDF kaydedildi." else "PDF kaydedilemedi.")
+            }
+        }
+    }
+
+    private fun launchCvPdfPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+        }
+        runCatching { startActivityForResult(intent, REQ_PICK_CV_PDF) }
+            .onFailure { toast("Dosya seçici açılamadı.") }
+    }
+
+    /** CV PDF'i yalniz cihazda okunur; metin ilan deposuna yazilmaz, buluta gonderilmez. */
+    private fun importCvPdf(uri: android.net.Uri) {
+        if (ioExecutor.isShutdown) return
+        toast("CV okunuyor…")
+        ioExecutor.execute {
+            val result = CareerPdfOcrEngine.extractFromUri(applicationContext, uri, persist = false)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !::cv.isInitialized) return@runOnUiThread
+                if (result.text.isBlank()) {
+                    toast(result.errorNote ?: result.warningNote ?: "PDF'ten yazı çıkarılamadı.")
+                    return@runOnUiThread
+                }
+                val values = CareerCvSections.split(result.text)
+                val summary = CareerCvSections.sections.indices.joinToString("\n") { i ->
+                    "• ${CareerCvSections.sections[i].label}: ${if (values[i].isBlank()) "boş" else "dolu"}"
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("CV alanlara yerleştirilsin mi?")
+                    .setMessage(
+                        summary + "\n\nMevcut CV metninin yerine geçer (eskisi yedeklenir). Sonra bölümleri kontrol et." +
+                            result.warningNote?.let { "\n\n$it" }.orEmpty()
+                    )
+                    .setNegativeButton("Vazgeç", null)
+                    .setPositiveButton("Yerleştir") { _, _ ->
+                        prefs.edit().putString("career_cv_backup", cv.text.toString()).apply()
+                        cv.setText(CareerCvSections.join(values))
+                        saveCv(showToast = true)
+                    }
+                    .show()
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_CV_PDF || requestCode == REQUEST_KPSS_GUIDE_PDF) {
+            handleDocumentImportResult(requestCode, resultCode, data)
+            return
+        }
+        if (requestCode == REQ_SAVE_CV_PDF) {
+            if (resultCode == RESULT_OK) data?.data?.let { saveCvPdf(it) }
+            return
+        }
+        if (requestCode == REQ_PICK_CV_PDF) {
+            if (resultCode == RESULT_OK) data?.data?.let { importCvPdf(it) }
+            return
+        }
+        if (requestCode != REQ_PICK_PDF_OCR || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val keyUrl = pendingPdfListingUrl
+        val keyTitle = pendingPdfListingTitle
+        val cb = pendingPdfCallback
+        toast("PDF / OCR analizi yapılıyor…")
+        if (!ioExecutor.isShutdown) {
+            runCatching {
+                ioExecutor.execute {
+                    val result = CareerPdfOcrEngine.extractFromUri(applicationContext, uri, keyUrl, keyTitle)
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            cb?.invoke(result)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -5784,6 +6601,14 @@ class CareerActivity : Activity() {
             .putString("career_listings_cache_v1", arr.toString())
             .putLong("career_listings_cache_ts_v1", timestampMs)
             .apply()
+        if (!ioExecutor.isShutdown) {
+            val snapshotHits = hits.take(200)
+            runCatching {
+                ioExecutor.execute {
+                    runCatching { CareerLocalStore.upsertListings(applicationContext, snapshotHits) }
+                }
+            }
+        }
     }
 
     private fun refreshKpssNow() {
@@ -6014,6 +6839,104 @@ class CareerActivity : Activity() {
             )
         }
         if (!isFinishing && !isDestroyed) dialog.show()
+    }
+
+    private val careerAiFindings = HashMap<String, CareerAiFindings>()
+    private val careerAiWaiting = HashMap<String, (CareerAiFindings?) -> Unit>()
+    private val careerAiExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Onayla: yalniz kisisel olmayan satirlar gider; AI satir numarasi dondurur, metin yazamaz. */
+    private fun fillCvSectionsWithAi() {
+        val before = cv.text.toString()
+        val request = CareerCvAi.request(CareerCvSections.split(before))
+        if (request == null) { toast("Dağıtılacak satır yok."); return }
+        val keys = mapOf(
+            "bulut" to SecureStore.read(this, "bulut"),
+            "groq" to SecureStore.read(this, "groq"),
+            "gemini" to SecureStore.read(this, "key"),
+            "mistral" to SecureStore.read(this, "mistral")
+        )
+        val order = (prefs.getString("order", "bulut,groq,gemini,mistral").orEmpty().split(",").map { it.trim() } +
+            listOf("bulut", "groq", "gemini", "mistral")).distinct().filter { !keys[it].isNullOrBlank() }
+        if (order.isEmpty()) { toast("AI sağlayıcısı ayarlı değil."); return }
+        val outgoing = Privacy.sanitizeCloudText(request.prompt)
+        AlertDialog.Builder(this)
+            .setTitle("Bu metin AI'a gönderilsin mi?")
+            .setMessage(outgoing)
+            .setNegativeButton("Vazgeç", null)
+            .setPositiveButton("Gönder") { _, _ ->
+                if (careerAiExecutor.isShutdown) return@setPositiveButton
+                toast("AI bölümleri ayırıyor…")
+                careerAiExecutor.execute {
+                    val answer = runCatching {
+                        Ai.chat(order, keys, emptyMap(), CareerCvAi.SYSTEM, listOf("user" to outgoing))
+                    }.getOrNull()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        val result = answer?.let { CareerCvSections.join(CareerCvAi.apply(request, it)) }
+                        if (result == null || result == CareerCvSections.join(CareerCvSections.split(before))) {
+                            toast("AI bir değişiklik önermedi.")
+                        } else if (cv.text.toString() == before) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Yeni yerleşim")
+                                .setMessage(result)
+                                .setNegativeButton("Vazgeç", null)
+                                .setPositiveButton("Uygula") { _, _ ->
+                                    prefs.edit().putString("career_cv_backup", before).apply()
+                                    cv.setText(result)
+                                    saveCv(showToast = true)
+                                }
+                                .show()
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun kpssConditionText(key: String, base: String, document: String): String =
+        CareerAiDocumentCheck.mergeKpss(base, document, careerAiFindings[key] ?: CareerAiFindings())
+
+    /**
+     * Resmî belge metnini arka planda AI sağlayıcısına gönderir; uygunluk kararını değiştirmez.
+     * Sağlayıcı yapılandırılmamışsa false döner. Sonuç alınamazsa null iletilir ve önbelleğe yazılmaz.
+     */
+    private fun checkCareerDocumentWithAi(key: String, document: String, onResult: (CareerAiFindings?) -> Unit): Boolean {
+        val keys = mapOf(
+            "bulut" to SecureStore.read(this, "bulut"),
+            "groq" to SecureStore.read(this, "groq"),
+            "gemini" to SecureStore.read(this, "key"),
+            "mistral" to SecureStore.read(this, "mistral")
+        )
+        val order = (prefs.getString("order", "bulut,groq,gemini,mistral").orEmpty().split(",").map { it.trim() } +
+            listOf("bulut", "groq", "gemini", "mistral")).distinct().filter { !keys[it].isNullOrBlank() }
+        if (order.isEmpty() || careerAiExecutor.isShutdown) return false
+        val running = careerAiWaiting.containsKey(key)
+        careerAiWaiting[key] = onResult
+        if (running) return true
+        careerAiExecutor.execute {
+            fun read(part: String) = runCatching {
+                val answer = Ai.chat(
+                    order, keys, emptyMap(), CareerAiDocumentCheck.SYSTEM_PROMPT,
+                    listOf("user" to Privacy.sanitizeCloudText(CareerAiDocumentCheck.prompt(part)))
+                )
+                CareerAiDocumentCheck.parse(answer, document)
+            }.getOrNull()
+            // Uzun belge: ikinci okuma ilkinin kaldığı yerden başlar. İkincisi başarısızsa ilki korunur.
+            var findings = read(document)
+            val rest = CareerAiDocumentCheck.remainder(document)
+            if (findings != null && rest != null) {
+                read(rest)?.let { findings = CareerAiDocumentCheck.combine(findings!!, it) }
+            }
+            val result = findings
+            runOnUiThread {
+                val listener = careerAiWaiting.remove(key)
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (result != null) careerAiFindings[key] = result
+                listener?.invoke(result)
+            }
+        }
+        return true
     }
 
     private fun confirmReview(hit: Net.Hit) {
@@ -6365,6 +7288,13 @@ class CareerActivity : Activity() {
                 ))
         )
         prefs.edit().putString("career_jobs", list.toString()).apply()
+        if (!ioExecutor.isShutdown) {
+            runCatching {
+                ioExecutor.execute {
+                    runCatching { CareerLocalStore.markSaved(applicationContext, hit.url, hit.title, true) }
+                }
+            }
+        }
         invalidateSavedCache()
         preparedListingsSnapshot = preparedListingsSnapshot?.copy(savedTotalCount = cachedSavedJobsCount())
         lastObservedResumeSig = resumeDataSignature()
@@ -6388,6 +7318,13 @@ class CareerActivity : Activity() {
         }
         if (removed) {
             prefs.edit().putString("career_jobs", updated.toString()).apply()
+            if (!ioExecutor.isShutdown) {
+                runCatching {
+                    ioExecutor.execute {
+                        runCatching { CareerLocalStore.markSaved(applicationContext, url, "", false) }
+                    }
+                }
+            }
             invalidateSavedCache()
             preparedListingsSnapshot = preparedListingsSnapshot?.copy(savedTotalCount = cachedSavedJobsCount())
             lastObservedResumeSig = resumeDataSignature()
@@ -7013,6 +7950,117 @@ class CareerActivity : Activity() {
         }
     }
 
+    /** Belgeden ayrılan kadrolar: profile uyanlar üstte, uymayanlar kapalı gelir. */
+    private fun addPositionsCard(body: LinearLayout, positions: List<CareerPosition>) {
+        val profile = CareerExpandedEligibility.loadProfile(prefs)
+        val level = CareerPositionLevel.valueOf(profile.educationLevel.name)
+        val cvText = profile.cvText + " " + profile.departmentKeywords.joinToString(" ")
+        val grouped = positions.groupBy { p ->
+            val score = p.kpssType?.let { type ->
+                profile.kpssScores[type] ?: profile.kpssScore?.takeIf { profile.kpssType == type }
+            }
+            CareerPositionParser.fit(p, level, score, cvText)
+        }
+        val card = CareerUiComponents.glassPanel(this)
+        card.addView(label("Kadrolar · ${positions.size} pozisyon okundu", 15f, true, primaryText))
+        card.addView(label("Belgeden otomatik ayrıldı; başvurmadan önce resmî ilandan teyit et.", 10f, false, muted))
+
+        val maxQuota = positions.mapNotNull { it.quota }.maxOrNull() ?: 1
+
+        // Kapalı satır: ad, kişi sayısı, birim. Dokununca şartlar açılır.
+        fun item(parent: LinearLayout, p: CareerPosition) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = ripple(rounded(surfaceRaised, borderColor))
+                isClickable = true
+                isFocusable = true
+            }
+            val top = Ui.row(this)
+            top.addView(label(p.name, 13f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+            top.addView(label(CareerPositionParser.countBadge(p), 12f, true, if (p.quota != null) accentTextColor else muted))
+            box.addView(top)
+            val sub = label("", 11f, false, muted)
+            fun subText(open: Boolean) = listOf(p.unit, CareerPositionParser.kpssLabel(p), if (open) "kapat ▲" else "şartlar ▼")
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            sub.text = subText(false)
+            box.addView(sub)
+            p.quota?.let { quota ->
+                val ratio = (quota.toFloat() / maxQuota).coerceIn(0.04f, 1f)
+                val track = LinearLayout(this).apply {
+                    background = rounded(androidx.core.graphics.ColorUtils.setAlphaComponent(borderColor, 140), Color.TRANSPARENT)
+                }
+                track.addView(
+                    android.view.View(this).apply { background = rounded(accentColor, Color.TRANSPARENT) },
+                    LinearLayout.LayoutParams(0, dp(6), ratio)
+                )
+                track.addView(android.view.View(this), LinearLayout.LayoutParams(0, dp(6), 1f - ratio))
+                box.addView(track, params(-1, dp(6), 0, 4, 0, 0))
+            }
+            val detail = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+            }
+            fun section(title: String, lines: List<String>) {
+                if (lines.isEmpty()) return
+                detail.addView(label(title, 12f, true, accentTextColor))
+                lines.forEach { full ->
+                    val short = CareerPositionParser.shortClause(full)
+                    val line = label("• $short", 11f, false, primaryText)
+                    detail.addView(line)
+                    if (short != full) {
+                        var expanded = false
+                        lateinit var more: Button
+                        more = button("Devamını göster") {
+                            expanded = !expanded
+                            line.text = "• " + if (expanded) full else short
+                            more.text = if (expanded) "Daralt" else "Devamını göster"
+                        }
+                        detail.addView(more, params(-2, -2, 0, 2, 0, 4))
+                    }
+                }
+            }
+            box.addView(detail)
+            box.setOnClickListener {
+                ThemeManager.performHaptic(it)
+                if (detail.childCount == 0) {
+                    section("Kontenjan", listOf(CareerPositionParser.quotaLabel(p)))
+                    section("Mezuniyet", listOfNotNull(p.education.takeIf { text -> text.isNotBlank() }))
+                    section("Sınav", listOf(CareerPositionParser.kpssLabel(p)))
+                    section("Ek şartlar", p.extraConditions)
+                    section("Sağlık belgesi", p.healthNotes)
+                }
+                val open = detail.visibility == android.view.View.GONE
+                detail.visibility = if (open) android.view.View.VISIBLE else android.view.View.GONE
+                sub.text = subText(open)
+            }
+            parent.addView(box, params(-1, -2, 0, 4, 0, 2))
+        }
+
+        fun group(fit: CareerPositionFit, title: String, color: Int, collapsed: Boolean) {
+            val list = grouped[fit].orEmpty()
+            if (list.isEmpty()) return
+            val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (collapsed) {
+                holder.visibility = android.view.View.GONE
+                card.addView(button("$title (${list.size}) · göster / gizle") {
+                    holder.visibility = if (holder.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE
+                    if (holder.childCount == 0) list.forEach { item(holder, it) }
+                }, params(-1, -2, 0, 8, 0, 0))
+            } else {
+                card.addView(label("$title (${list.size})", 12f, true, color))
+                list.forEach { item(holder, it) }
+            }
+            card.addView(holder)
+        }
+
+        group(CareerPositionFit.OWN_FIELD, "Alanına uygun", successColor, false)
+        group(CareerPositionFit.ANY_FIELD, "Herhangi bir alan · ek şartlara bak", accentTextColor, false)
+        group(CareerPositionFit.CHECK, "Kendin kontrol et", warningColor, false)
+        group(CareerPositionFit.NOT_FIT, "Öğrenim, alan veya puan uymuyor", muted, true)
+        body.addView(card, params(-1, -2, 0, 0, 0, 10))
+    }
+
     private fun button(value: String, action: () -> Unit) = Button(this).apply {
         text = value
         textSize = tokens.scaledSp(12f)
@@ -7069,9 +8117,7 @@ class CareerActivity : Activity() {
         }
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CV_PDF && requestCode != REQUEST_KPSS_GUIDE_PDF) return
+    private fun handleDocumentImportResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (resultCode != Activity.RESULT_OK) return
         val uri = data?.data
         if (uri == null) {
@@ -7277,6 +8323,16 @@ class CareerActivity : Activity() {
                     .show()
             }
             .show()
+    }
+
+    /** Belgede yazan başvuru yeri okunur; yazmıyorsa ilanın kendisi açılır. */
+    private fun showPdfResultWithApply(hit: Net.Hit, result: PdfOcrResult) {
+        val method = if (result.text.isBlank()) "" else
+            CareerDocumentFacts.apply(null, hit.url, hit.title, result.text).applicationMethod.orEmpty()
+        val (label, url) = CareerApplyRoute.button(if (method.isBlank()) hit.title else "", method, hit.url)
+        CareerFeatureSheets.showPdfOcrResultSheet(this, hit.title, result, label) {
+            openCareerListingUrl(url, "Bağlantı açılamadı.")
+        }
     }
 
     private fun openCareerListingUrl(rawUrl: String, errorMsg: String) {

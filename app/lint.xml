@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Views.kt: Layout.BREAK_STRATEGY_SIMPLE (0) ile LineBreaker.BREAK_STRATEGY_SIMPLE (0) ayni degerdir;
+         minSdk < 29 oldugu icin LineBreaker kullanilamaz. Yalniz bu dosyada yok sayilir. -->
+    <issue id="WrongConstant">
+        <ignore path="**/com/cem/jarvis/Views.kt" />
+    </issue>
+</lint>

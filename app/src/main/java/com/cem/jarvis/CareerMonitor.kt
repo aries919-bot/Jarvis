@@ -141,6 +141,13 @@ object CareerSourceCatalog {
         Source("ROKETSAN Kariyer – tüm açık pozisyonlar", "https://kariyer.roketsan.com.tr/jobs", "Özel sektör"),
         Source("TEI Kariyer", "https://yetenek.tei.com.tr/jobs", "Özel sektör"),
         Source("HAVELSAN Kariyer", "https://www.havelsan.com/tr/kariyer", "Özel sektör"),
+        Source("Baykar Kariyer", "https://kariyer.baykartech.com/tr/open-positions/", "Özel sektör"),
+        Source("Türk Hava Yolları Kariyer", "https://careers.turkishairlines.com/", "Devlet ortaklı şirket / kariyer"),
+        Source("Ford Otosan Kariyer", "https://www.fordotosan.com.tr/en/careers", "Özel sektör"),
+        Source("Erdemir Kariyer", "https://erdemir.com.tr/en/career/career-opportunities", "Özel sektör"),
+        Source("OYAK Kariyer", "https://www.oyak.com.tr/en/career", "Özel sektör"),
+        Source("TPAO Duyurular", "https://www.tpao.gov.tr/duyurular", "Kamu şirketi"),
+        Source("Türkiye Taşkömürü Kurumu (TTK) Duyurular", "https://www.taskomuru.gov.tr/duyuru/duyuru-list.php", "Kamu şirketi"),
         Source("Enerjisa Kariyer", "https://www.enerjisa.com.tr/tr/enerjisa-hakkinda/kariyer", "Özel sektör")
     )
 
@@ -457,6 +464,10 @@ object CareerEligibility {
     private val minP94ScoreRegex = Regex(
         """(?:en az|asgari|taban|en dusuk|min(?:imum)?)\s*(?:kpss\s*)?(?:p\s*94\s*)?(?:puan(?:i)?\s*)?(\d{2,3}(?:[.,]\d+)?)\s*puan?"""
     )
+    private val genericMajorWords = setOf(
+        "teknolojisi", "teknolojileri", "bolumu", "program", "programi", "meslek", "yuksekokulu",
+        "teknik", "sistemleri", "sistemler", "alani", "anadolu", "lisesi", "universitesi"
+    )
     private val qualCodeRegex = Regex("""(?<!\d)(2001|2023|2086|3290)(?!\d)""")
     private val nonAlnumSpaceRegex = Regex("""[^a-z0-9 ]""")
 
@@ -670,9 +681,11 @@ object CareerEligibility {
         val technicalMajorsInListing = listOf(
             "elektrik", "elektronik", "pano", "otomasyon", "bakim", "teknisyen", "tekniker"
         ).filter(text::contains)
-        val matchedMajors = technicalMajorsInListing.filter { kw ->
+        // Elektrik dışındaki meslekler: profildeki bölüm sözcükleri de ilanda aranır.
+        val profileMajorsInListing = profile.majorKeywords.filter { it.length >= 4 && it !in genericMajorWords && text.contains(it) }
+        val matchedMajors = (technicalMajorsInListing.filter { kw ->
             kw in profile.majorKeywords || (kw in listOf("teknisyen", "tekniker") && "elektrik" in profile.majorKeywords)
-        }
+        } + profileMajorsInListing).distinct()
         val majorCriterion = when {
             explicitNonElectricalMajors.isNotEmpty() && profile.majorKeywords.none { mk ->
                 explicitNonElectricalMajors.any { it.contains(mk) }
@@ -813,7 +826,7 @@ object CareerEligibility {
             EligibilityVerdict.ELIGIBLE -> "Uygun · $metCount şart karşılanıyor, çelişen zorunlu şart görülmedi."
             EligibilityVerdict.PARTIAL -> "Kısmen uygun · $metCount uyumlu, $partialCount şart kaynakta doğrulanmalı."
             EligibilityVerdict.NOT_ELIGIBLE -> "Uygun değil · $notMetCount zorunlu şart profille uyuşmuyor."
-            EligibilityVerdict.UNVERIFIED -> "Doğrulanamadı · Özet metin kesin şart kontrolü için yeterli değil."
+            EligibilityVerdict.UNVERIFIED -> "Uygunluk: Doğrulanamadı · Özet metin kesin şart kontrolü için yeterli değil."
         }
         return EligibilityReport(verdict, summary, criteria)
     }
@@ -911,23 +924,91 @@ object CareerEligibility {
         .replace(whitespaceRegex, " ")
         .trim()
 
-    fun profileMatchScore(title: String, snippet: String, role: String, city: String, eligibility: String): Int {
+    fun profileMatchScore(
+        title: String,
+        snippet: String,
+        role: String,
+        city: String,
+        eligibility: String,
+        profile: EligibilityProfile? = null,
+        report: EligibilityReport? = null,
+        targetMode: CareerTargetMode = CareerTargetMode.PROFILE
+    ): Int {
         val text = normalize("$title $snippet")
-        val roleTerms = role.split(',', ';', '/', '|').map { normalize(it.trim()) }.filter { it.length >= 3 }.distinct()
+        val roleTerms = role.split(',', ';', '/', '|')
+            .map { normalize(it.trim()) }
+            .filter { it.length >= 3 }
+            .distinct()
         val roleMatches = roleTerms.count { phrase ->
             phrase in text || phrase.split(" ").any { it.length >= 4 && it in text }
         }.coerceAtMost(4)
-        var score = roleMatches * 12
-        val localities = city.split(',', ';').map { normalize(it.trim()) }
-            .filter { it.length >= 3 && !it.contains("servis") && !it.contains("konaklama") && it != "turkiye geneli" }
-        if (localities.any(text::contains)) score += 25
-        if (listOf("elektrik", "pano", "kablolama", "bakim", "teknisyen", "tekniker", "otomasyon").any(text::contains)) score += 15
-        if (text.contains("kpss") && (text.contains("p94") || text.contains("ortaogretim"))) score += 12
-        if (text.contains("son basvuru") || text.contains("basvuru tarihi")) score += 6
+        var score = roleMatches * 14
+
+        val localities = city.split(',', ';')
+            .map { normalize(it.trim()) }
+            .filter { it.length >= 3 && !it.contains("servis") && !it.contains("konaklama") && it != "turkiye geneli" && it != "turkiye" }
+        when {
+            localities.any(text::contains) -> score += 22
+            city.lowercase(Locale("tr", "TR")).contains("türkiye") ||
+                text.contains("turkiye geneli") ||
+                text.contains("81 il") -> score += 6
+        }
+
+        val majorKeywords = profile?.majorKeywords.orEmpty()
+            .map(::normalize)
+            .filter { it.length >= 3 }
+            .ifEmpty {
+                listOf("elektrik", "pano", "kablolama", "bakim", "teknisyen", "tekniker", "otomasyon")
+            }
+        val majorMatches = majorKeywords.count { it in text }.coerceAtMost(3)
+        score += majorMatches * 6
+
+        if (profile != null) {
+            when (profile.educationLevel.lowercase(Locale("tr", "TR"))) {
+                "ortaogretim", "lise" -> {
+                    if (text.contains("ortaogretim") || text.contains("lise")) score += 10
+                    if (text.contains("p94")) score += 12
+                }
+                "onlisans", "önlisans" -> {
+                    if (text.contains("onlisans") || text.contains("on lisans")) score += 10
+                    if (text.contains("p93")) score += 12
+                }
+                "lisans" -> {
+                    if (text.contains("lisans") && !text.contains("on lisans") && !text.contains("onlisans")) score += 10
+                    if (text.contains("p3")) score += 12
+                }
+                else -> {
+                    if (text.contains("kpss")) score += 6
+                }
+            }
+            if (text.contains("kpss siz") || text.contains("kpss sarti aranmaz") || text.contains("kura")) {
+                score += 8
+            }
+        } else {
+            if (text.contains("kpss") && (text.contains("p94") || text.contains("ortaogretim"))) score += 12
+        }
+
+        if (report != null) {
+            val metCount = report.criteria.count { it.state == CriterionState.MET }.coerceAtMost(3)
+            val partialCount = report.criteria.count { it.state == CriterionState.PARTIAL }.coerceAtMost(2)
+            val notMetCount = report.criteria.count { it.state == CriterionState.NOT_MET }
+            score += metCount * 8 + partialCount * 2 - notMetCount * 22
+        }
+
+        when (targetMode) {
+            CareerTargetMode.KPSS -> if (text.contains("kpss") || p3Regex.containsMatchIn(text) || p93Regex.containsMatchIn(text) || p94Regex.containsMatchIn(text)) score += 10
+            CareerTargetMode.EKPSS -> if (text.contains("ekpss") || text.contains("engelli")) score += 18
+            CareerTargetMode.ACADEMIC -> if (text.contains("akademik") || text.contains("ogretim gorevlisi") || text.contains("arastirma gorevlisi") || text.contains("ales")) score += 18
+            CareerTargetMode.PROFILE -> Unit
+        }
+
         if (eligibility.startsWith("PUAN TÜRÜ UYUŞMUYOR") ||
             eligibility.startsWith("PUAN ŞARTI UYUŞMUYOR") ||
             eligibility.startsWith("MEZUNİYET SONRASI") ||
-            eligibility.startsWith("ALAN KODU UYUŞMUYOR")) score -= 35
+            eligibility.startsWith("ALAN KODU UYUŞMUYOR")
+        ) {
+            score -= 35
+        }
         return score.coerceIn(0, 100)
     }
 
@@ -1015,6 +1096,15 @@ object CareerListingParser {
         "basvuru kabul edilmemektedir", "ilan kapatildi",
         "ilan yayindan kaldirildi", "pozisyon dolduruldu",
         "pozisyon kapandi", "son basvuru tarihi gecti"
+    )
+    // Yalnız ilanın kendisinin iptalini bildiren ifadeler. "Atamaların iptali yoluna gidilir" veya
+    // "sınavı iptal edilmiş sayılır" gibi şart cümleleri aktif ilanı kapatmamalı.
+    private val cancelledListingRegex = Regex(
+        """^(?:duyuru\s+)?iptal\b|""" +
+            """\biptal\s+(?:edildi|edilmistir|olmustur|ilani|duyurusu|karari|edilmis\s+ilan|edilmis$)\b|""" +
+            """\biptali\s+(?:ilani|duyurusu|hakkinda)\b|""" +
+            """\b(?:ilan|ilani|ilaninin|ilanimizin|alim|alimi|aliminin)\s+iptali(?:dir)?\b|""" +
+            """\b(?:ilan|ilani|alim|alimi)\s+iptal\b(?!\s+(?:edil|etme|olun|olacak|olabil|sayil))"""
     )
 
     private const val MAX_NOTICE_CHARS = 20_000
@@ -1175,8 +1265,8 @@ object CareerListingParser {
 
     fun deadlineStatus(text: String, nowMillis: Long = System.currentTimeMillis()): String? {
         val normalizedText = normalizeStatusText(text)
-        if (closedApplicationPhrases.any(normalizedText::contains)) {
-            return "SÜRESİ GEÇMİŞ · Kaynak metni başvurunun kapandığını veya tamamlandığını söylüyor. Bu kayıt aktif ilan olarak gösterilmemeli."
+        if (closedApplicationPhrases.any(normalizedText::contains) || cancelledListingRegex.containsMatchIn(normalizedText)) {
+            return "SÜRESİ GEÇMİŞ · Kaynak metni başvurunun kapandığını, tamamlandığını veya İPTAL edildiğini söylüyor. Bu kayıt aktif ilan olarak gösterilmemeli."
         }
 
         val dateText = deadlineDate(text, nowMillis)
@@ -1263,7 +1353,7 @@ data class CareerScanBatch(
 /** DuckDuckGo results are discovery only. Returned listings must be classified and checked. */
 
 object CareerSearchEngine {
-    private fun queryList(category: Int, role: String, city: String): List<String> {
+    internal fun queryList(category: Int, role: String, city: String): List<String> {
         val year = Calendar.getInstance().get(Calendar.YEAR)
         val r = role.ifBlank { "elektrik teknisyeni pano montaj bakım üretim depo operatör satış işçi personel" }
         val c = city.ifBlank { "Türkiye" }
@@ -1375,7 +1465,7 @@ object CareerSearchEngine {
                 "site:bel.tr zabıta destek personeli temizlik şoför alımı $year $c",
                 "site:gov.tr belediye iştiraki personel alımı başvuru $year $c"
             )
-        return when (category) {
+        val selected = when (category) {
             1 -> publicKpss + kuraQueries + listOf(extra)
             2 -> publicNoKpss + kuraQueries + listOf(extra)
             3 -> privateSector.take(10) + platforms.take(5) + listOf(extra)
@@ -1386,7 +1476,21 @@ object CareerSearchEngine {
             8 -> municipal + kuraQueries.take(3) + listOf(extra)
             9 -> studentPrograms
             else -> generalQuick
-        }.distinct()
+        }
+        return selected.map { adaptQueryToRole(it, role) }.distinct()
+    }
+
+    private val electricWordRegex = Regex(
+        """(?<![\p{L}])(?:elektrikçi|elektrik|elektronik|teknisyeni|teknisyen|teknikeri|tekniker|pano|montaj|bakım|onarım)(?![\p{L}])"""
+    )
+
+    /** Kullanıcı elektrik dışı bir meslek yazdıysa sorgulardaki sabit elektrik sözcükleri o meslekle değişir. */
+    private fun adaptQueryToRole(query: String, role: String): String {
+        val wanted = role.trim()
+        if (wanted.isBlank() || wanted.contains("elektri", ignoreCase = true)) return query
+        val rest = query.replace(wanted, " ")
+        if (!electricWordRegex.containsMatchIn(rest)) return query
+        return "${rest.replace(electricWordRegex, " ")} $wanted".replace(Regex("\\s+"), " ").trim()
     }
 
     private fun normalizedUrl(url: String): String {
@@ -2346,7 +2450,12 @@ object CareerMonitorScheduler {
     fun scheduleIfEnabled(context: Context) {
         val enabled = context.getSharedPreferences("j", Context.MODE_PRIVATE)
             .getBoolean("career_monitor_enabled", false)
-        if (enabled) schedule(context) else cancel(context)
+        if (enabled) {
+            schedule(context)
+            CareerLocalSyncScheduler.scheduleAll(context)
+        } else {
+            cancel(context)
+        }
     }
 
     /** Manual full-source scan works even when automatic monitoring is switched off. */
@@ -2947,6 +3056,18 @@ class CareerDailyWorker(context: Context, params: androidx.work.WorkerParameters
                             }
                         }
                     }
+                }
+            }
+            runCatching {
+                CareerLocalStore.migrateFromPrefsIfNeeded(applicationContext, prefs)
+                val diffs = CareerLocalStore.upsertListings(
+                    context = applicationContext,
+                    hits = hits,
+                    savedUrls = emptySet(),
+                    markAsNotified = !manualRun
+                )
+                if (!manualRun && diffs.isNotEmpty()) {
+                    CareerLocalSyncScheduler.notifyDiffEvents(applicationContext, diffs)
                 }
             }
             androidx.work.ListenableWorker.Result.success()

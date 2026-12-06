@@ -126,7 +126,7 @@ Kalıplar (command alanı):
 - "<yer> yol tarifi", "fener aç", "fener kapat", "kamera aç"
 - "<ayar adı> ayarlarını aç" (wifi, bluetooth, ekran, ses, uçak modu, konum)
 - "araştır <konu>", "hesapla <ifade>"
-Kural: Gerçek dünya bilgisi isteyen her soruda (kişi, yer, sayı, tarih, fiyat, haber, skor, "kaç", "kim", "ne zaman" gibi) command'a "araştır <soru>" yaz. Yalnızca sohbet, fikir, yaratıcı yazı veya genel mantık için reply ile doğrudan cevap ver. Bir işlemi yaptığını asla söyleme; kalıp yoksa "Bunu yapamıyorum." de.
+Kural: Güncel veya değişebilen bilgi isteyen sorularda (haber, fiyat, kur, skor, hava, şu an görevde olan kişi, açılış/başvuru tarihi, yakın zamandaki olay) command'a "araştır <soru>" yaz. Tarih, bilim, coğrafya, kavram gibi yerleşik genel bilgi ("Osmanlı'yı anlat", "fotosentez nedir") için command boş kalsın, kendi bilginle konunun kendisini reply ile anlat; emin olmadığın ayrıntıyı uydurma. Sohbet, fikir, yaratıcı yazı veya genel mantık için de reply ile doğrudan cevap ver. Bir işlemi yaptığını asla söyleme; kalıp yoksa "Bunu yapamıyorum." de.
 Yanıtı yalnızca şu JSON olarak ver: {"command":"...","reply":"..."}
 Kalıpla yapılabilen bir istek varsa command'ı doldur, reply'ı boş bırak. Aksi halde command boş olsun, reply kısa ve doğal Türkçe bir cevap olsun (en fazla 3 cümle). Yıldız, başlık gibi biçimlendirme kullanma; cevap sesli okunacak. Sıcak ve samimi ol.
 """.trimIndent()
@@ -156,7 +156,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         ThemeManager.init(this)
-        com.cem.jarvis.media.TmdbAuth.refresh(this)
+        ioExecutor.execute { com.cem.jarvis.media.TmdbAuth.refresh(applicationContext) }
         ThemeManager.syncSystemBars(window)
 
         Thread.setDefaultUncaughtExceptionHandler { _, e ->
@@ -173,6 +173,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }
 
         store = Store(this)
+        ioExecutor.execute { runCatching { ConditionalHttpCache.purgeLegacyBodies(store.prefs) } }
         ThemeManager.addListener(themeListener)
         buildUi()
         lastAppliedThemeSig = themeSignature()
@@ -693,6 +694,12 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         }
     }
 
+    /** Sohbette bostayken dalga seridi gizlenir; alan mesajlara kalir. */
+    private fun updateWave() {
+        if (!::wave.isInitialized) return
+        wave.visibility = if (chatOpen && orbState == 0) View.GONE else View.VISIBLE
+    }
+
     private fun openChat() {
         if (chatOpen || !::homeMid.isInitialized) return
         chatOpen = true
@@ -709,12 +716,14 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         holo.bringToFront()
         chatOrbStatus?.visibility = View.VISIBLE
         chatOrbStatus?.bringToFront()
+        updateWave()
         placeOrb(true)
     }
 
     private fun closeChat() {
         if (!chatOpen || !::homeMid.isInitialized) return
         chatOpen = false
+        updateWave()
         hideKeyboard()
         homePanel?.visibility = View.VISIBLE
         homeGreet?.visibility = View.VISIBLE
@@ -1469,7 +1478,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     }
 
     private fun keyField(col: LinearLayout, hintText: String, prefKey: String) {
-        val hasStoredKey = if (prefKey == "finnhub") FinanceKeyStore.hasKey(this) else store.str(prefKey).isNotBlank()
+        // Acilista Keystore cozmesi yapilmaz; yalniz kaydin varligina bakilir.
+        val hasStoredKey = SecureStore.has(this, prefKey) || (prefKey == "finnhub" && FinanceKeyStore.hasKey(this))
         val e = Ui.input(this, if (hasStoredKey) "$hintText (kayıtlı — değiştirmek için yaz)" else hintText)
         e.tag = hintText
         e.setSingleLine()
@@ -1735,7 +1745,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             val (r, t) = m
             chatBox.addView(Ui.line(this, labelOf(r), t, emptyList(), { speakNow(t) }, { v -> oyGonder(v, t) }, emptyList(), null, i == lastAries))
         }
-        chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        chatScroll.post { chatScroll.getChildAt(0)?.let { chatScroll.scrollTo(0, it.bottom) } }
     }
 
     private fun oyGonder(v: Int, t: String) {
@@ -1754,7 +1764,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val onSuggest: ((String) -> Unit)? = if (oneri) { s -> suggestTap(s) } else null
         chatBox.addView(Ui.line(this, who, text, srcs, { speakNow(text) }, { v -> oyGonder(v, text) },
             if (oneri) listOf("Başka bir fikir", "Daha kısa anlat") else emptyList(), onSuggest, aries))
-        chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        chatScroll.post { chatScroll.getChildAt(0)?.let { chatScroll.scrollTo(0, it.bottom) } }
     }
 
     private fun clearSuggest() {
@@ -1781,7 +1791,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val v = Ui.line(this, "J", "Düşünüyorum…")
         thinkingView = v
         chatBox.addView(v)
-        chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        chatScroll.post { chatScroll.getChildAt(0)?.let { chatScroll.scrollTo(0, it.bottom) } }
     }
 
     private fun orbThink(st: Int) {
@@ -1812,6 +1822,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         if (!::holo.isInitialized || !::holoV.isInitialized || !::wave.isInitialized || !::waveV.isInitialized) return
         holo.state = state
         wave.state = state
+        updateWave()
         holoV.state = state
         waveV.state = state
         val txt = when (state) {

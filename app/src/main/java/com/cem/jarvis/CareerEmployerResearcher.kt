@@ -80,6 +80,8 @@ data class CareerEmployerResearch(
 }
 
 object CareerEmployerResearcher {
+    private const val USER_AGENT = "AriesJarvis/1.0 (Android; kisisel ilan takibi)"
+
     private data class PageInspection(
         val status: Int?,
         val finalUrl: String?,
@@ -208,10 +210,45 @@ object CareerEmployerResearcher {
         )
     }
 
+    /** robots.txt izin verirse true. Okunamazsa (4xx, ağ hatası) true; 5xx ise false (RFC 9309). */
+    private fun robotsAllows(uri: URI): Boolean {
+        val port = if (uri.port > 0 && uri.port != 443) ":" + uri.port else ""
+        val robotsUrl = "https://" + uri.host + port + "/robots.txt"
+        val path = (uri.rawPath?.ifEmpty { "/" } ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
+        var connection: java.net.HttpURLConnection? = null
+        return try {
+            connection = Net.openSafeHttpsConnection(
+                initialUrl = robotsUrl,
+                connectTimeoutMs = 4000,
+                readTimeoutMs = 4000,
+                extraHeaders = mapOf(
+                    "User-Agent" to USER_AGENT,
+                    "Accept" to "text/plain"
+                )
+            )
+            val status = connection.responseCode
+            when {
+                status in 200..299 -> {
+                    val bytes = connection.inputStream.use { Net.readLimitedBytes(it, 100_000) }
+                    RobotsTxt.isAllowed(String(bytes, Charsets.UTF_8), path)
+                }
+                status >= 500 -> false
+                else -> true
+            }
+        } catch (_: Exception) {
+            true
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     private fun readPage(url: String): PageInspection {
         val uri = runCatching { URI(url) }.getOrNull()
             ?: return PageInspection(null, null, null, null, null)
         if (!uri.scheme.equals("https", true) || uri.host.isNullOrBlank()) {
+            return PageInspection(null, null, null, null, null)
+        }
+        if (!robotsAllows(uri)) {
             return PageInspection(null, null, null, null, null)
         }
         var connection: java.net.HttpURLConnection? = null
@@ -221,7 +258,7 @@ object CareerEmployerResearcher {
                 connectTimeoutMs = 6500,
                 readTimeoutMs = 8000,
                 extraHeaders = mapOf(
-                    "User-Agent" to Net.ARIES_SOURCE_USER_AGENT,
+                    "User-Agent" to USER_AGENT,
                     "Accept" to "text/html,application/xhtml+xml"
                 )
             )
@@ -322,7 +359,7 @@ object CareerEmployerResearcher {
         }
         val registryResults = registryQuery?.let(::runSearch).orEmpty()
         val limitations = if (page.status == null) {
-            "İlan sayfası otomatik olarak okunamadı; oturum, bot koruması veya bağlantı engeli olabilir. Sayfaya kullanıcı tarafından manuel bakılmalı."
+            "İlan sayfası otomatik olarak okunamadı; oturum, bot koruması, robots.txt kısıtı veya bağlantı engeli olabilir. Sayfaya kullanıcı tarafından manuel bakılmalı."
         } else if (page.status !in 200..299) {
             "İlan sayfası HTTP " + page.status + " döndürdü. Başvuru koşulları ve güncellik doğrulanamadı."
         } else {

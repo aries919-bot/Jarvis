@@ -573,7 +573,8 @@ object FootballScheduleRepository {
             HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 800L))
             val prefs = context.getSharedPreferences("j", Context.MODE_PRIVATE)
             val condPrefix = "http_cond_tff_super_lig"
-            val prevBody = prefs.getString("${condPrefix}_body", "").orEmpty()
+            ConditionalHttpCache.purgeLegacyBodies(prefs)
+            val prevBody = ConditionalHttpCache.readBody(context, condPrefix)
             val prevEtag = prefs.getString("${condPrefix}_etag", "").orEmpty()
             val prevLm = prefs.getString("${condPrefix}_lm", "").orEmpty()
             val reqHeaders = LinkedHashMap<String, String>().apply {
@@ -605,10 +606,10 @@ object FootballScheduleRepository {
                     val charset = resolveTffCharset(conn.contentType)
                     html = String(bytes, charset)
                     if (html.isNotBlank() && html.length <= 260_000) {
+                        ConditionalHttpCache.writeBody(context, condPrefix, html)
                         prefs.edit()
                             .putString("${condPrefix}_etag", conn.getHeaderField("ETag")?.trim().orEmpty())
                             .putString("${condPrefix}_lm", conn.getHeaderField("Last-Modified")?.trim().orEmpty())
-                            .putString("${condPrefix}_body", html)
                             .putLong("${condPrefix}_ts", System.currentTimeMillis())
                             .apply()
                     }

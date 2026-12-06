@@ -11,10 +11,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-enum class CareerVerificationLevel(val badgeLabel: String) {
-    OFFICIAL_DIRECT("Resmî kaynak doğrulandı"),
-    TRUSTED_INDEXED("Güvenilir alan adı · kaynakta doğrula"),
-    SEARCH_UNVERIFIED("Arama sonucu, doğrulanmadı")
+enum class CareerVerificationLevel(val badgeLabel: String, val sourceBadgeLabel: String) {
+    OFFICIAL_DIRECT("Resmî kaynak doğrulandı", "Kaynak: Resmî"),
+    TRUSTED_INDEXED("Güvenilir alan adı · kaynakta doğrula", "Kaynak: Güvenilir Dizin · kaynakta doğrula"),
+    SEARCH_UNVERIFIED("Arama sonucu, doğrulanmadı", "Kaynak: Arama Dizini")
 }
 
 data class CareerSourceHealth(
@@ -521,7 +521,7 @@ data class CareerParsedListingMetadata(
         applicationLink?.takeIf { it.isNotBlank() && it != url }?.let { parts += "Başvuru linki: $it" }
         publishDate?.takeIf { it.isNotBlank() }?.let { parts += "Yayın tarihi: $it" }
         if (parts.isEmpty()) {
-            return "$sourceLabel resmî sayfasından doğrulandı · ayrıntı ve son başvuru tarihi ilanda kontrol edilmeli."
+            return if (!isDetailVerified) "Okunamadı, resmî ilana bak ($sourceLabel)." else "$sourceLabel resmî sayfasından doğrulandı · ayrıntı ve son başvuru tarihi ilanda kontrol edilmeli."
         }
         return parts.joinToString(" · ") + " · $sourceLabel resmî ilanı"
     }
@@ -738,6 +738,8 @@ object CareerSourceAdapters {
         AdapterSpec("osym_duyuru", "ÖSYM Duyurular", "https://www.osym.gov.tr/Duyurular/Index"),
         AdapterSpec("kamu_ilan_sbb", "Kamu İlan Sistemi (SBB)", "https://kamuilan.sbb.gov.tr/"),
         AdapterSpec("iskur_esube", "İŞKUR Açık İş / Duyurular", "https://www.iskur.gov.tr/duyurular"),
+        AdapterSpec("tpao_duyuru", "TPAO Duyurular", "https://www.tpao.gov.tr/duyurular"),
+        AdapterSpec("ttk_duyuru", "Taşkömürü (TTK) Duyurular", "https://www.taskomuru.gov.tr/duyuru/duyuru-list.php"),
         AdapterSpec(
             id = "ilan_gov",
             name = "Resmî İlan Portalı (ilan.gov.tr)",

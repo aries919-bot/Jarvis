@@ -48,6 +48,9 @@ object SecureStore {
         true
     } catch (e: Exception) { false }
 
+    /** Kayit var mi; Keystore cozmesi yapmaz. */
+    fun has(ctx: Context, k: String): Boolean = prefs(ctx).contains(k)
+
     fun remove(ctx: Context, k: String) {
         prefs(ctx).edit().remove(k).apply()
     }
