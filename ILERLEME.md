@@ -47,3 +47,4 @@ Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisi
 
 ## 6 Aralik: S58
 - S57 derleme hatasi duzeltildi (b4be981), CI 47594521745 YESIL. Ayrinti: gorevler/s58_kayit.md. Acik sorun listesi: sorunlar dali SORUNLAR.md.
+- S59 filtre duzeltmesi (4d657cb), CI 47595303995 YESIL. Ayrinti: gorevler/s59_kayit.md.
