@@ -565,6 +565,7 @@ object CareerDashboardEngine {
         return when (filter) {
             CareerEducationFilter.ALL -> true
             CareerEducationFilter.KPSS_LOW -> CareerKpssFilter.matches(text)
+            CareerEducationFilter.ISCI_ISKUR -> CareerWorkerFilter.matches(text)
             CareerEducationFilter.HIGH_SCHOOL ->
                 text.contains("lise") || text.contains("ortaogretim") || text.contains("orta ogretim") ||
                     text.contains("p94") || text.contains("2001") || text.contains("2023")
@@ -710,7 +711,8 @@ enum class CareerEducationFilter(val label: String) {
     HIGH_SCHOOL("Lise"),
     ASSOCIATE("Ön Lisans"),
     BACHELOR("Lisans"),
-    KPSS_LOW("KPSS şartsız / düşük")
+    KPSS_LOW("KPSS şartsız / düşük"),
+    ISCI_ISKUR("İŞKUR & işçi")
 }
 
 data class CareerChartPoint(
