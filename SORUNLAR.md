@@ -60,6 +60,12 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 - [ ] **S-18 İlan kartı bilgi düzeni.** Referans kart sırası: başlık, kurum, kadro sayısı, şehir, son gün, KPSS taban puanı, tek satırda özet. Bizdeki kart düzenini bu sıraya göre karşılaştır.
 
+- [ ] **S-19 "Şansım" sıralama tahmini.** Referans: KPSS puanına göre "22.513. · 29.077 aday içinde" gösterir, önünde/arkasında kaç kişi olduğunu çizer, "Diğer gruplarda yerin" (ehliyet, cinsiyet) ve "Bu puanla geçmişte nereye girildi?" bölümleri var.
+  - Risk: KPSS puanı kişisel veri. AGENTS.md'ye göre kodda, logda, yapay zekâ isteminde veya buluta gitmemeli; yalnız cihazda hesaplanmalı.
+  - Gereken: sıralama için aday puanları verisi yok. Bu veri olmadan sayı üretmeyiz.
+  - Zorunlu uyarı: "Yalnız uygulamadaki adaylar arasında; ÖSYM sırası değildir." notu aynen gösterilmeli.
+
+
 ## Telefonda denenecek (kod tamam, test bekliyor)
 
 - [ ] **T-01 e-Devlet / İŞKUR "Başvur" düğmesi.** S49, derleme 47577465090. SGK ilanında kariyerkapisi.gov.tr açmalı.
