@@ -14,6 +14,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 - [ ] **S-02 Ana ekranda "Araçlar" bölümü ilanlara göre görünür olsun.** Cem'in ifadesi kesin değil, netleştirilecek.
   - Referans: diğer uygulamada alt menü "İlanlar · Bana Uygun · KPSS · Sertifika · Profil" şeklinde. Bizde de benzer bir alt menü düşünülebilir.
+  - 6 Aralık ekran görüntüsüyle netleşti: ana ekranda "Araçlar" ızgarası (Hangi belge işe yarar?, Sonuçlarım, İlindeki kurslar, CV oluştur, Tüm araçlar).
+  - Kod: `0ef6405` (S63): Başvurularım, CV oluştur, Uygunluk profilim, Halk Eğitim kursları. Veri isteyen araçlar eklenmedi. Derlenmedi. Telefon: T-15.
 
 - [ ] **S-03 Son gün ilanları öne çıksın.** (6 Aralık, kod incelendi)
   - Düzeltme: ilk yazdığım kanıt yanlıştı. "Son 3 gün · 1 ilan" ve "Uygun / Tek eksik" ekranları REFERANS uygulamaya ait, bizim değil.
@@ -49,17 +51,21 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **S-11 SGK günü ile ilan eşleştirme.** Referans uygulama "Toplam SGK günün (staj dahil)" soruyor, bu gün sayısına göre uygun ilanları gösteriyor. Ayrıca e-Devlet'te "SGK Tescil ve Hizmet Dökümü"nden gün sayısını nasıl bulacağını adım adım anlatıyor.
   - Risk: SGK günü kişisel veri. AGENTS.md'ye göre kişisel veri kodda, logda, yapay zekâ isteminde veya buluta gitmemeli. Yalnız cihazda saklanmalı.
   - Öneri: ilan metninde "X gün sigortalı çalışma" şartı varsa karşılaştır; sonuç yalnız cihazda kalsın.
+  - Referans akışı: neden gerekli kartı; staj notu (deneyim sayılmasına ilanı veren kurum karar verir); e-Devlet'te 4 adım ve "e-Devlet'i aç"; toplam gün, staj günü (isteğe bağlı), "hiç çalışmadım" kutusu; Kaydet.
 
 - [ ] **S-12 "Puanın yaklaştı" ekranı.** Kapanmış ilanlarda son giren kişinin puanını gösterir ve "Belgen olsaydı bu kadroya puanın yetiyordu" der.
   - Referans: 63 ilan, Gençlik ve Spor Bakanlığı örneği "son giren 58,3".
   - Gereken: geçmiş ilan ve son giren puanı verisi. Bizde bu veri yok; kaynağı bulunmalı. Veri yoksa bu özellik yapılamaz.
+  - Referans ayrıntısı: son giren puanı, "belgen olsaydı puanın yetiyordu", o günkü şartlar (öğrenim, bölüm, puan türü, yaş, eksik belge), "Geçmiş ilanı gör", tekrar alım garantisi olmadığı notu.
 
 - [ ] **S-13 "Hangi belge işe yarar?" ekranı.** Belge türüne göre kaç geçmiş ilana başvurulabileceğini gösterir: Kurs belgesi (4), Güvenlik kartı (11), Ehliyet (11), Ustalık (2), Puanın yaklaştı (63).
   - Öneri: ilan metnindeki belge şartlarını sayıp, profilde olmayan belgeyi öne çıkarmak. Bu bir öneri listesi; sayılar ancak elimizde geçmiş ilan verisi varsa doğru olur.
+  - Referans alt listeler: Kurs belgesi (belge adı ve ilan sayısı, "kursu ilinde açık"); Güvenlik kartı (silahsız, silahlı); Ehliyet (D, C, E, genel); Ustalık (belge adı). Her birinde belgenin nereden alınacağı yazar.
 
 - [ ] **S-14 İlindeki kurslar (Halk Eğitim).** Referans: kurs adı, başlangıç-bitiş, kontenjan, ücretsiz rozeti ve "Kurumun başvuru sayfasını aç" düğmesi. Kaynak: MEB e-Yaygın (e-yaygin.meb.gov.tr).
   - Kanıt: e-Yaygın sayfasında il/ilçe seçen bir form var; boş arama sonucu döndü. Otomatik çekim için robots.txt ve form yapısı kontrol edilmeli.
   - Öneri: önce yalnız "kursu aç" bağlantısı; çekim sonra.
+  - Referans kurs ayrıntısı: il/ilçe, merkez, tür, yaş, öğrenim, başlangıç, bitiş, ders günleri, kontenjan/kayıtlı/boş, süre, diğer şartlar, son güncelleme, ücretsiz rozeti, "Kurumun başvuru sayfasını aç"; "Açık kurslar / Takip ettiklerim" ve bildirim ayarı.
 
 - [ ] **S-15 Eksik bilgi kartı.** Ana sayfada "Tamamlaman iyi olur (2)" kartı: SGK günü eklemek, pil optimizasyonunu kapatmak gibi öneriler. Kapat / Ekle düğmeleriyle.
 
@@ -97,6 +103,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **T-13 İlanı aç ve başvuru yönlendirmesi.** S61, APK henüz yok. Her kartta düğme görünmeli; e-Devlet, İŞKUR ve MEBAKBİS ilanlarında doğru yer açılmalı; PDF okuma ekranında da düğme olmalı.
 
 - [ ] **T-14 S62.** APK henüz yok. Kartta baş harfler; "Doğrulanamadı" altında sebep ve "Profili düzenle"; kaynak uyarısında "Kaynak Kontrol Paneli" düğmesi.
+
+- [ ] **T-15 Araçlar bölümü.** S63, APK henüz yok. İlan ekranında dört düğme de doğru yeri açmalı.
 
 ## Çözüldü
 
