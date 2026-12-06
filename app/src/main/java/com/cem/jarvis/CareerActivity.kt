@@ -4738,7 +4738,7 @@ class CareerActivity : Activity() {
             })
         }
 
-        CareerSgkNote.text(prefs, "${hit.title} ${hit.snippet}")?.let { note ->
+        CareerSgkNote.text(prefs, "${hit.title} ${hit.snippet} ${CareerLocalStore.getListingBodyText(applicationContext, hit.url, hit.title).orEmpty()}")?.let { note ->
             card.addView(label(note, 11f, false, accentTextColor).apply { setPadding(0, dp(4), 0, dp(4)) })
         }
         // Kapali kart: baslik, uygunluk, son basvuru, kadro. Kalani dokununca acilir.
