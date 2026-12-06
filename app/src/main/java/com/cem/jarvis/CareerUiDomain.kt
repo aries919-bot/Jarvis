@@ -376,7 +376,7 @@ object CareerCardFieldExtractor {
     )
     private val firstDigitPrefixRegex = Regex("""^(.+?)\s+\d+\b""")
     private val nonInstitutionLeadWords = setOf(
-        "acil", "yeni", "güncel", "guncel", "kpss", "ekpss", "ales", "ilan", "duyuru",
+        "acil", "yeni", "güncel", "guncel", "kpss", "ekpss", "kpsssiz", "ekpsssiz", "ales", "ilan", "duyuru",
         "son", "tüm", "tum", "kamu", "personel", "işçi", "isci", "memur", "alımları", "alim"
     )
 
@@ -409,10 +409,11 @@ object CareerCardFieldExtractor {
                 .trimEnd('(', ',', ':', '/', ';')
                 .trim()
             val lower = prefix.lowercase(Locale("tr", "TR"))
-            val firstToken = lower.substringBefore(' ')
+            val containsNonInstitutionLeadWord = Regex("""[\p{L}]+""")
+                .findAll(lower)
+                .any { it.value in nonInstitutionLeadWords }
             if (prefix.length in 2..85 &&
-                lower !in nonInstitutionLeadWords &&
-                firstToken !in nonInstitutionLeadWords &&
+                !containsNonInstitutionLeadWord &&
                 !lower.startsWith("kpss") &&
                 !lower.startsWith("ekpss") &&
                 !lower.startsWith("ales") &&
