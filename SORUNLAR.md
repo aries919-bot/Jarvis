@@ -89,6 +89,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 - [ ] **T-10 Çip değişiminde bekleme.** S58, derleme 47594521745. Liste geldikten sonra çip değiştir, saniyeyi not et. Hedef modu değişince ve PDF okuduktan sonra kartın güncellendiğine bak.
 
+- [ ] **T-11 Filtreler.** S59, derleme 47595303995. Öğrenim satırında her seçeneği dene; sayı ve yanlış ilan not edilsin. Boş listede sebep ve "Tüm öğrenime dön" görünmeli.
+
 ## Çözüldü
 
 (henüz yok)
@@ -104,6 +106,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **S-21 Çoğu çip boş ya da yanlış sonuç veriyor.** "KPSS şartsız / düşük" seçildiğinde "Bu filtrede kayıt yok". Hedef modu "Memur adayı (KPSS)" iken süzgeç çakışıyor olabilir (KPSS şartsız ilanlar bu modda elenmiş olabilir); doğrulanmalı.
   - "İŞKUR & işçi" ise 5 kayıt verdi, çalışıyor. Ekran: 4:20.
   - Kabul: her çip, kendi tanımına uyan ilanları gösteriyor ya da boş olduğunu doğru sebebiyle söylüyor.
+  - 6 Aralık Cem: yalnız KPSS değil, filtrelerin hepsi böyle.
+  - Kısmi çözüm: `4d657cb` (S59), derleme 47595303995 yeşil. Okunmamış PDF'teki bilgi hâlâ filtrelere girmiyor. Telefon: T-11.
 
 - [ ] **S-22 Bazı düğmeler çalışmıyor.** Cem'in ifadesi: "çoğu seçenek böyle". Hangi düğmelerin çalışmadığı netleştirilmeli (ekran görüntüsü ya da liste).
 
