@@ -90,3 +90,35 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 ## Çözüldü
 
 (henüz yok)
+
+## Telefon testi 6 Aralık 2026 (Cem, APK acd2730 sonrası)
+
+- [ ] **S-20 Her filtre değişikliğinde ~25 sn bekleme.** İlk girişte liste ~25 sn sonra geliyor. Sonra sekme ya da çip değişince liste yine bekletiyor, oysa ilanlar değişmiyor.
+  - Neden (tahmin, kod okunmalı): filtre değişince panonun hesaplama imzası değişiyor ve tüm liste yeniden hesaplanıyor.
+  - Çözüm önerisi: çip ve sekme yalnız bellekteki listeyi süzsün; ağ ya da yeniden hesaplama yapmasın. İlk açılış yavaşlığı S-01'de.
+  - Kabul: çip değişimi 1 sn altında.
+
+- [ ] **S-21 Çoğu çip boş ya da yanlış sonuç veriyor.** "KPSS şartsız / düşük" seçildiğinde "Bu filtrede kayıt yok". Hedef modu "Memur adayı (KPSS)" iken süzgeç çakışıyor olabilir (KPSS şartsız ilanlar bu modda elenmiş olabilir); doğrulanmalı.
+  - "İŞKUR & işçi" ise 5 kayıt verdi, çalışıyor. Ekran: 4:20.
+  - Kabul: her çip, kendi tanımına uyan ilanları gösteriyor ya da boş olduğunu doğru sebebiyle söylüyor.
+
+- [ ] **S-22 Bazı düğmeler çalışmıyor.** Cem'in ifadesi: "çoğu seçenek böyle". Hangi düğmelerin çalışmadığı netleştirilmeli (ekran görüntüsü ya da liste).
+
+- [ ] **S-23 İlan kartında "İlanı aç" düğmesi tutarlı değil.** Yalnız bazı kartlarda var (Türkiye İş Kurumu kartında var, Ankara Kalkınma Ajansı kartında görünmüyor).
+  - İstek: her ilanda "İlanı aç" düğmesi olsun.
+  - Ayrıca başvuru yönlendirmesi (S-24) bu düğmeye bağlanacak.
+
+- [ ] **S-24 Başvuru / PDF yönlendirmesi.** Cem: "PDF okuyucu nereden başvurulacaksa öğrenip oraya yönlendirsin."
+  - Mevcut: S49 ile "e-Devlet ile başvur / İŞKUR'a git / İlanı aç" kuralı İlan Ayrıntısı'nda var. Kart üzerinde ve PDF okuyucu ekranında henüz yok.
+  - Kabul: PDF okuyucu ve kart, başvuru adresini ilan metninden bulup aynı yere gitsin.
+
+- [ ] **S-25 "Uygunluk: Doğrulanamadı" her kartta.** Profil eksik olduğu için (doğum yılı, KPSS bilgisi vb.) hepsi aynı. Profil eksikliği kartta açıkça söylenmeli ya da profil kısayolu olmalı.
+
+- [ ] **S-26 "Son güncelleme" ve kaynak uyarısı.** Ekranda "Bazı arama servislerinde geçici sorun: bazı arama servisleri yanıt vermedi" uyarısı çıkıyor. Kaynak hatası ayrıntısı Kaynak Kontrol Paneli'ne bağlanmalı.
+
+## Telefonda doğrulanan (kullanıcı görüntüsü)
+- T-06 "İŞKUR & işçi": çalışıyor (5 kayıt, işçi ilanları geldi).
+- T-07 kurum kategorileri (üniversite, sağlık, bakanlık, belediye, adalet): görünüyor. İçerik testi ayrıca gerekli.
+- T-08 tarih başlığı: "BUGÜN · İLK GÖRÜLDÜ" görünüyor. Çalışıyor.
+- T-05 "KPSS şartsız / düşük": 0 kayıt (bkz. S-21).
+- T-09 yavaşlık: ~25 sn (bkz. S-20).
