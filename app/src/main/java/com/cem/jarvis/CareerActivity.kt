@@ -1660,7 +1660,7 @@ class CareerActivity : Activity() {
         }
         val parsedMeta = CareerListingDetailStore.get(prefs, cleanHit.url)
         val documentText = runCatching {
-            CareerLocalStore.getListingBodyText(applicationContext, cleanHit.url, cleanHit.title)
+            CareerBodyTextCache.get(applicationContext, cleanHit.url, cleanHit.title)
         }.getOrNull()
         val documentResult = if (documentText.isNullOrBlank()) null else CareerExpandedEligibility.evaluate(
             title = cleanHit.title,
@@ -1805,7 +1805,7 @@ class CareerActivity : Activity() {
                     prefs, it, resolvedEduFilter,
                     // KPSS şartı çoğu zaman yalnız okunmuş resmî belgede yazar.
                     documentText = if (resolvedEduFilter != CareerEducationFilter.KPSS_LOW) null else runCatching {
-                        CareerLocalStore.getListingBodyText(applicationContext, it.url, CareerTextCleaner.cleanTitle(it.title).ifBlank { it.title })
+                        CareerBodyTextCache.get(applicationContext, it.url, CareerTextCleaner.cleanTitle(it.title).ifBlank { it.title })
                     }.getOrNull()
                 )
         }
@@ -1898,7 +1898,7 @@ class CareerActivity : Activity() {
             var saved = 0
             runCatching {
                 val picked = CareerDocumentPrefetch.claim(hits, { it.url }) { hit ->
-                    !CareerLocalStore.getListingBodyText(applicationContext, hit.url, prefetchTitle(hit)).isNullOrBlank()
+                    !CareerBodyTextCache.get(applicationContext, hit.url, prefetchTitle(hit)).isNullOrBlank()
                 }
                 for (hit in picked) {
                     if (Thread.currentThread().isInterrupted) break
@@ -4738,7 +4738,7 @@ class CareerActivity : Activity() {
             })
         }
 
-        CareerSgkNote.text(prefs, "${hit.title} ${hit.snippet} ${CareerLocalStore.getListingBodyText(applicationContext, hit.url, hit.title).orEmpty()}")?.let { note ->
+        CareerSgkNote.text(prefs, "${hit.title} ${hit.snippet} ${CareerBodyTextCache.get(applicationContext, hit.url, hit.title).orEmpty()}")?.let { note ->
             card.addView(label(note, 11f, false, accentTextColor).apply { setPadding(0, dp(4), 0, dp(4)) })
         }
         // Kapali kart: baslik, uygunluk, son basvuru, kadro. Kalani dokununca acilir.
@@ -5311,7 +5311,7 @@ class CareerActivity : Activity() {
             if (documentText == null) {
                 safeExecute {
                     var text = runCatching {
-                        CareerLocalStore.getListingBodyText(applicationContext, hit.url, hit.title)
+                        CareerBodyTextCache.get(applicationContext, hit.url, hit.title)
                     }.getOrNull().orEmpty()
                     var failure: String? = null
                     if (text.isBlank() && isRemoteDocument) {
