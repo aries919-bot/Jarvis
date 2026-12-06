@@ -26,7 +26,9 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [x] **S-05 KPSS şartsız / düşük KPSS filtresi.** Kod yazıldı, kendi testleri geçti. Telefonda T-05 ile denenecek.
   - Çözüm: `c577360` (S52), derleme 47585674826. Yeni `CareerKpssFilter`; kural: "KPSS şartı aranmaz" veya taban puan ≤ 60. Filtre "öğrenim" satırına "KPSS şartsız / düşük" olarak eklendi.
 
-- [ ] **S-06 İŞKUR & Sürekli İşçi kategorisi yok.** Referans: 7 ilan.
+- [x] **S-06 İŞKUR & Sürekli İşçi kategorisi.** Kod yazıldı, testleri geçti. Telefonda T-06 ile denenecek.
+  - Çözüm: `877d2be` (S53), derleme 47586610578. Yeni `CareerWorkerFilter`: metinde "İŞKUR" veya sürekli/geçici/sözleşmeli işçi ifadesi. Öğrenim satırına "İŞKUR & işçi" olarak eklendi.
+  - Sınır: "İŞKUR" yalnız ilan metninde geçiyorsa yakalanır; kaynak adına bakılmıyor.
 
 - [ ] **S-07 Kurum kategorileri yok.** Referans: Bakanlıklar & Merkezî Atama (31), Üniversite Personel Alımı (7), Belediyeler (21), Adalet & Güvenlik (5), Sağlık & Hastaneler (3).
 
@@ -74,6 +76,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **T-02 "Başvuru açıldı" aşaması.** S48, derleme 47576984222. Başlangıç tarihi gelecekse yanlış aşama gösterilmemeli. Referans: "Başvuru 7 Aralık'ta açılıyor" ilanı.
 - [ ] **T-03 TPAO ve TTK taraması.** S51, derleme 47582046586. Kaynak Kontrol Paneli'nde ilan sayısı.
 - [ ] **T-05 KPSS şartsız / düşük filtresi.** S52, derleme 47585674826. Öğrenim satırındaki "KPSS şartsız / düşük" seçilince ilan sayısı ve listelenen ilanların taban puanı kontrol edilecek.
+- [ ] **T-06 İŞKUR & işçi filtresi.** S53, derleme 47586610578. Öğrenim satırında "İŞKUR & işçi" seçilince işçi ilanları gelmeli, memur ilanları gelmemeli.
 - [ ] **T-04 CV PDF bölüm başlığı.** S37. Uzun CV'de başlık sayfa sonunda tek kalmamalı.
 
 ## Çözüldü
