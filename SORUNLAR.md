@@ -23,6 +23,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 - [ ] **S-04 İlan kartında kurum amblemi.** Referans: İŞKUR ve diğer uygulamalarda kurum logosu var.
   - Öneri: kurumun resmî sitesinden logo çekme yerine, şimdilik kurum adının baş harfleri. Telif ve izin riski var.
+  - Kod: `b3b5cad` (S62), henüz derlenmedi. Telefon: T-14.
 
 - [x] **S-05 KPSS şartsız / düşük KPSS filtresi.** Kod yazıldı, kendi testleri geçti. Telefonda T-05 ile denenecek.
   - Çözüm: `c577360` (S52), derleme 47585674826. Yeni `CareerKpssFilter`; kural: "KPSS şartı aranmaz" veya taban puan ≤ 60. Filtre "öğrenim" satırına "KPSS şartsız / düşük" olarak eklendi.
@@ -95,6 +96,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 - [ ] **T-13 İlanı aç ve başvuru yönlendirmesi.** S61, APK henüz yok. Her kartta düğme görünmeli; e-Devlet, İŞKUR ve MEBAKBİS ilanlarında doğru yer açılmalı; PDF okuma ekranında da düğme olmalı.
 
+- [ ] **T-14 S62.** APK henüz yok. Kartta baş harfler; "Doğrulanamadı" altında sebep ve "Profili düzenle"; kaynak uyarısında "Kaynak Kontrol Paneli" düğmesi.
+
 ## Çözüldü
 
 (henüz yok)
@@ -127,8 +130,10 @@ Telefon testi sonucu "Telefon" satırına yazılır.
   - Kod: `6adb75c` (S61), henüz derlenmedi. Telefon: T-13.
 
 - [ ] **S-25 "Uygunluk: Doğrulanamadı" her kartta.** Profil eksik olduğu için (doğum yılı, KPSS bilgisi vb.) hepsi aynı. Profil eksikliği kartta açıkça söylenmeli ya da profil kısayolu olmalı.
+  - Kod: `b3b5cad` (S62), henüz derlenmedi. Telefon: T-14.
 
 - [ ] **S-26 "Son güncelleme" ve kaynak uyarısı.** Ekranda "Bazı arama servislerinde geçici sorun: bazı arama servisleri yanıt vermedi" uyarısı çıkıyor. Kaynak hatası ayrıntısı Kaynak Kontrol Paneli'ne bağlanmalı.
+  - Kod: `b3b5cad` (S62), henüz derlenmedi. Telefon: T-14.
 
 ## Telefonda doğrulanan (kullanıcı görüntüsü)
 - T-06 "İŞKUR & işçi": çalışıyor (5 kayıt, işçi ilanları geldi).
