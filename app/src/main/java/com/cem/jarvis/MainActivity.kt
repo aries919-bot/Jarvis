@@ -504,7 +504,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         col.isFocusableInTouchMode = true
         homeRoot = col
 
-        // Üst çubuk: cam menü ikonu, Aries başlığı + durum, Bluetooth çıkışı, Ayarlar
+        // Üst çubuk: cam menü ikonu, Aries başlığı + durum, Bluetooth çıkışı. Ayarlar ve diğer sayfalar yalnız menüde.
         val top = Ui.row(this)
         top.addView(Ui.iconBtn(this, "jmenu", "Menü", 48, 22, Pal.TEXT, Pal.CARD2, Pal.LINE) { openSide() })
         val titleCol = Ui.column(this)
@@ -519,7 +519,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         top.addView(Ui.iconBtn(this, "jbt", "Bluetooth", 48, 20, Pal.TEXT) {
             showOutputPicker()
         })
-        top.addView(Ui.iconBtn(this, "jgear", "Ayarlar", 48, 20, Pal.TEXT) { showPage(4) })
+        top.addView(View(this), LinearLayout.LayoutParams(dp(48), dp(48)))
         col.addView(top, LinearLayout.LayoutParams(-1, -2))
 
         clockTv = Ui.text(this, "", 18f)
