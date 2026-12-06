@@ -566,6 +566,11 @@ object CareerDashboardEngine {
             CareerEducationFilter.ALL -> true
             CareerEducationFilter.KPSS_LOW -> CareerKpssFilter.matches(text)
             CareerEducationFilter.ISCI_ISKUR -> CareerWorkerFilter.matches(text)
+            CareerEducationFilter.KURUM_BAKANLIK -> CareerInstitutionFilter.matchesBakanlik(text)
+            CareerEducationFilter.KURUM_UNIVERSITE -> CareerInstitutionFilter.matchesUniversite(text)
+            CareerEducationFilter.KURUM_BELEDIYE -> CareerInstitutionFilter.matchesBelediye(text)
+            CareerEducationFilter.KURUM_ADALET -> CareerInstitutionFilter.matchesAdalet(text)
+            CareerEducationFilter.KURUM_SAGLIK -> CareerInstitutionFilter.matchesSaglik(text)
             CareerEducationFilter.HIGH_SCHOOL ->
                 text.contains("lise") || text.contains("ortaogretim") || text.contains("orta ogretim") ||
                     text.contains("p94") || text.contains("2001") || text.contains("2023")
@@ -712,7 +717,12 @@ enum class CareerEducationFilter(val label: String) {
     ASSOCIATE("Ön Lisans"),
     BACHELOR("Lisans"),
     KPSS_LOW("KPSS şartsız / düşük"),
-    ISCI_ISKUR("İŞKUR & işçi")
+    ISCI_ISKUR("İŞKUR & işçi"),
+    KURUM_BAKANLIK("Bakanlık"),
+    KURUM_UNIVERSITE("Üniversite"),
+    KURUM_BELEDIYE("Belediye"),
+    KURUM_ADALET("Adalet & güvenlik"),
+    KURUM_SAGLIK("Sağlık")
 }
 
 data class CareerChartPoint(
