@@ -18,6 +18,11 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class NewsActivity : Activity() {
+    private val newsVerificationStore by lazy {
+        CareerNewsVerificationStore(getSharedPreferences("j", MODE_PRIVATE))
+    }
+    private val newsVerificationUi by lazy { CareerNewsVerificationUi(this, newsVerificationStore) }
+
     companion object {
         const val EXTRA_NEWS_TAB = "news_tab"
         private const val PAGE_SIZE = 20
@@ -532,6 +537,19 @@ class NewsActivity : Activity() {
         }
         val openBtn = Ui.button(this, "Haberi aç") {
             ExternalLinks.openExternalHttpsUrl(this, item.url, "Haber bağlantısı açılamadı.")
+        }
+        if (activeTab == NewsTab.CAREER || item.category == "KPSS & Kamu") {
+            val nowMs = System.currentTimeMillis()
+            body.addView(
+                newsVerificationUi.createActionButton(
+                    headline = item.title,
+                    publisher = item.source,
+                    sourceUrl = item.url,
+                    collectedAtMillis = nowMs,
+                    firstSeenAtMillis = nowMs
+                ),
+                LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) }
+            )
         }
         body.addView(openBtn, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
         return outer
