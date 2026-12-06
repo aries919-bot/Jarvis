@@ -53,6 +53,7 @@ dependencies {
     testImplementation("org.json:json:20260814")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("androidx.browser:browser:1.8.0")
     // Resimli (taranmış) PDF sayfaları için cihaz içi yazı tanıma; belge cihazdan çıkmaz.
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("androidx.webkit:webkit:1.18.0")
