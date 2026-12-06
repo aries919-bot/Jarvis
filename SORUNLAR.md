@@ -93,6 +93,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 - [ ] **T-12 Arka planda belge okuma.** S60, derleme 47595985800. Kariyer listesini aç, 2-3 dakika bekle, "KPSS şartsız / düşük" ve "Lisans" seç. Donma, aşırı ısınma ya da listenin kendiliğinden zıplaması var mı bak.
 
+- [ ] **T-13 İlanı aç ve başvuru yönlendirmesi.** S61, APK henüz yok. Her kartta düğme görünmeli; e-Devlet, İŞKUR ve MEBAKBİS ilanlarında doğru yer açılmalı; PDF okuma ekranında da düğme olmalı.
+
 ## Çözüldü
 
 (henüz yok)
@@ -117,10 +119,12 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **S-23 İlan kartında "İlanı aç" düğmesi tutarlı değil.** Yalnız bazı kartlarda var (Türkiye İş Kurumu kartında var, Ankara Kalkınma Ajansı kartında görünmüyor).
   - İstek: her ilanda "İlanı aç" düğmesi olsun.
   - Ayrıca başvuru yönlendirmesi (S-24) bu düğmeye bağlanacak.
+  - Kod: `6adb75c` (S61), henüz derlenmedi. Telefon: T-13.
 
 - [ ] **S-24 Başvuru / PDF yönlendirmesi.** Cem: "PDF okuyucu nereden başvurulacaksa öğrenip oraya yönlendirsin."
   - Mevcut: S49 ile "e-Devlet ile başvur / İŞKUR'a git / İlanı aç" kuralı İlan Ayrıntısı'nda var. Kart üzerinde ve PDF okuyucu ekranında henüz yok.
   - Kabul: PDF okuyucu ve kart, başvuru adresini ilan metninden bulup aynı yere gitsin.
+  - Kod: `6adb75c` (S61), henüz derlenmedi. Telefon: T-13.
 
 - [ ] **S-25 "Uygunluk: Doğrulanamadı" her kartta.** Profil eksik olduğu için (doğum yılı, KPSS bilgisi vb.) hepsi aynı. Profil eksikliği kartta açıkça söylenmeli ya da profil kısayolu olmalı.
 
