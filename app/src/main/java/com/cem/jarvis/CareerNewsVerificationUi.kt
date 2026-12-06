@@ -61,11 +61,13 @@ class CareerNewsVerificationUi(
             .create()
 
         addText(body, record.headline, bold = true, size = 17)
-        addText(body, "Yayıncı: " + record.publisher)
+        addText(body, "Yayıncı: " + displayPublisher(record))
         addText(body, "Asıl kaynak: " + record.originalSourceUrl)
         addText(body, "Yayın tarihi: " + (record.publishedAt ?: "Kaynakta belirtilmemiş"))
-        addText(body, "Aries toplama zamanı: " + record.collectedAt)
-        addText(body, "H1 kaydında ilk görülme: " + record.firstSeenAt)
+        addText(body, "Kayıt oluşturma zamanı: " + record.collectedAt)
+        if (record.firstSeenAt != record.collectedAt) {
+            addText(body, "İlk görülme: " + record.firstSeenAt)
+        }
         addText(body, "Genel durum: " + newsVerdictLabel(record.verdict()), bold = true)
         addButton(body, "Asıl haber kaynağını aç") {
             CareerExternalLinks.open(activity, record.originalSourceUrl) { toast(it) }
@@ -287,6 +289,20 @@ class CareerNewsVerificationUi(
         }
         parent.dismiss()
         showRecord(updated)
+    }
+
+    /**
+     * Card status labels such as "Yaklaşan alım haberi · başvuru doğrulanmadı" are not
+     * publishers. For those, and for old records that stored them, show the source host.
+     */
+    private fun displayPublisher(record: CareerNewsVerificationRecord): String {
+        val raw = record.publisher.trim()
+        if (raw.isNotBlank() && !raw.contains('·')) return raw
+        val host = runCatching { java.net.URI(record.originalSourceUrl.trim()).host.orEmpty() }
+            .getOrDefault("")
+            .lowercase(Locale.ROOT)
+            .removePrefix("www.")
+        return host.ifBlank { raw }
     }
 
     private fun spinner(values: List<String>): Spinner = Spinner(activity).apply {
