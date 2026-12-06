@@ -4208,7 +4208,8 @@ class CareerActivity : Activity() {
                 results.addView(
                     CareerUiComponents.stateCard(
                         this, "info", "Arama tamamlanamadı", detail, warningColor,
-                        primaryLabel = "Yeniden dene", onPrimary = { searchJobs() }
+                        primaryLabel = "Yeniden dene", onPrimary = { searchJobs() },
+                        secondaryLabel = "Kaynak Kontrol Paneli", onSecondary = { showSourceHealthSheet() }
                     ),
                     params(-1, -2, 0, 2, 0, 8)
                 )
@@ -4221,7 +4222,9 @@ class CareerActivity : Activity() {
                     detail,
                     warningColor,
                     primaryLabel = "Yeniden dene",
-                    onPrimary = { searchJobs() }
+                    onPrimary = { searchJobs() },
+                    secondaryLabel = "Kaynak Kontrol Paneli",
+                    onSecondary = { showSourceHealthSheet() }
                 ),
                 params(-1, -2, 0, 2, 0, 8)
             )
@@ -4404,7 +4407,12 @@ class CareerActivity : Activity() {
             "${allCards.size} kayıt · ${pageStart + 1}–$pageEnd gösteriliyor · Son güncelleme: ${ConditionalHttpCache.formatUpdatedClock(searchUpdatedAtMs)}",
             12f, true, accentTextColor
         ))
-        if (searchDiagnostic.isNotBlank()) results.addView(label(searchDiagnostic, 10f, false, muted))
+        if (searchDiagnostic.isNotBlank()) {
+            results.addView(label(searchDiagnostic, 10f, false, muted))
+            if (searchDiagnostic.contains("geçici sorun")) {
+                results.addView(button("Kaynak Kontrol Paneli") { showSourceHealthSheet() }, params(-1, dp(48), 0, 4, 0, 4))
+            }
+        }
         var previousDayGroup = ""
         allCards.drop(pageStart).take(visibleCount).forEachIndexed { index, card ->
             val dayGroup = card.dayGroupLabel
@@ -4577,6 +4585,18 @@ class CareerActivity : Activity() {
 
         val metaRow = Ui.row(this).apply { setPadding(0, dp(3), 0, dp(4)) }
         metaRow.addView(
+            label(CareerInitials.of(displayInstitution), 12f, true, accentTextColor).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 0)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(accentBlue, 38))
+                }
+                contentDescription = displayInstitution
+            },
+            LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(6) }
+        )
+        metaRow.addView(
             CareerUiComponents.statusPill(
                 this, categoryLabel, accentBlue,
                 androidx.core.graphics.ColorUtils.setAlphaComponent(accentBlue, if (tokens.isLight) 24 else 38),
@@ -4621,6 +4641,24 @@ class CareerActivity : Activity() {
             )
         }
         card.addView(metaRow)
+        val unverified = if (documentResult != null) documentResult.verdict == ExpandedVerdict.UNREADABLE
+            else eligReport.verdict == EligibilityVerdict.UNVERIFIED
+        if (unverified) {
+            val profile = CareerExpandedEligibility.loadProfile(prefs)
+            val hint = CareerEligibilityHint.text(
+                documentRead = documentResult != null,
+                birthYear = profile.birthYear,
+                hasKpssScore = profile.kpssScore != null || profile.kpssScores.isNotEmpty()
+            )
+            card.addView(label("$hint Profili düzenle ›", 11f, false, accentTextColor).apply {
+                setPadding(0, dp(8), 0, dp(8))
+                setOnClickListener {
+                    CareerFeatureSheets.showExtendedProfileSheet(this@CareerActivity, prefs) {
+                        requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                    }
+                }
+            })
+        }
 
         // Kapali kart: baslik, uygunluk, son basvuru, kadro. Kalani dokununca acilir.
         val more = Ui.column(this)
