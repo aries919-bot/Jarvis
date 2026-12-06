@@ -35,8 +35,9 @@ Telefon testi sonucu "Telefon" satırına yazılır.
   - Sınır: kategori yalnız ilan metnindeki kurum adına bakıyor. Kurum adı metinde geçmiyorsa ilan hiçbir kategoriye girmez.
   - Not: öğrenim satırı artık 12 seçenek. Yer yetersiz kalırsa ayrı bir "Kurum" satırı yapılmalı.
 
-- [ ] **S-08 Tarih başlıkları yanıltıcı.** "Dün · 2 ilan" gibi başlıklar yayın tarihi yerine ilk görülme tarihine göre.
-  - Kanıt: S45 bulgu. Öneri: "İlk görüldü" etiketi.
+- [x] **S-08 Tarih başlıkları yanıltıcı.** Kod yazıldı, testleri geçti. Telefonda T-08 ile denenecek.
+  - Çözüm: `16cea35` (S55), derleme 47590400554. Yayın tarihi yoksa başlık artık "Dün" veya "Bugün" demiyor; ilk görülme gününü "· ilk görüldü" ekiyle gösteriyor. Hiç tarih yoksa "Tarih yok".
+  - Sınır: gerçek yayın tarihi okunamayan ilanların çoğu hâlâ ilk görüldüğü gün altında listelenir; yalnız etiket değişti.
 
 - [ ] **S-09 Kaynak kapsamı dar.** Katalogda ~100 kaynak var, ama düzenli okunan sadece birkaçı.
   - Kanıt: S50, S51. İŞKUR açık iş ilanları çekilmiyor.
@@ -81,6 +82,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **T-05 KPSS şartsız / düşük filtresi.** S52, derleme 47585674826. Öğrenim satırındaki "KPSS şartsız / düşük" seçilince ilan sayısı ve listelenen ilanların taban puanı kontrol edilecek.
 - [ ] **T-06 İŞKUR & işçi filtresi.** S53, derleme 47586610578. Öğrenim satırında "İŞKUR & işçi" seçilince işçi ilanları gelmeli, memur ilanları gelmemeli.
 - [ ] **T-07 Kurum kategorileri.** S54, derleme 47587630647. Öğrenim satırı kaydırılınca beş yeni seçenek görünmeli; her biri kendi kurumunun ilanlarını göstermeli.
+- [ ] **T-08 Tarih başlığı.** S55, derleme 47590400554. Yayın tarihi yazmayan bir ilanda başlık "… · ilk görüldü" olmalı, "Dün" yazmamalı.
 - [ ] **T-04 CV PDF bölüm başlığı.** S37. Uzun CV'de başlık sayfa sonunda tek kalmamalı.
 
 ## Çözüldü
