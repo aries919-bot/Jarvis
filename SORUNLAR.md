@@ -6,10 +6,11 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 ## Açık
 
-- [ ] **S-01 İlan yükleme çok yavaş.** Ekran her açılışta tüm ilanları yeniden hesaplıyor (önbellek yok).
-  - Kanıt: DEVIR_NOTU_6 K5, `CareerDashboardComponents.collectRichListings`.
-  - Öneri: sonuç önbelleği, açılışta son listeyi hemen göster, hesabı arka planda yap.
-  - Kabul: ikinci açılışta liste 1 sn altında görünür.
+- [ ] **S-01 İlan yükleme çok yavaş.** (kısmen düzeltildi, telefonda ölçülmeli)
+  - Kanıt: DEVIR_NOTU_6 K5. Liste her açılışta yeniden hesaplanıyordu; panoda hesaplama iki kez yapılıyordu.
+  - Çözüm 1: `acd2730` (S56), derleme 47591349632. Panoda hesaplama tek geçişe indi (yaklaşık yarı iş).
+  - Açık: uygulama yeniden açılınca önbellek sıfırlanıyor; ilk açılış hâlâ yavaş olabilir. Yinelenen ilan karşılaştırması hâlâ ikinci dereceden. Kalıcı önbellek ayrı iş.
+  - Kabul: ilk açılış süresi telefonda ölçülür (öncesi/sonrası saniye).
 
 - [ ] **S-02 Ana ekranda "Araçlar" bölümü ilanlara göre görünür olsun.** Cem'in ifadesi kesin değil, netleştirilecek.
   - Referans: diğer uygulamada alt menü "İlanlar · Bana Uygun · KPSS · Sertifika · Profil" şeklinde. Bizde de benzer bir alt menü düşünülebilir.
@@ -83,6 +84,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **T-06 İŞKUR & işçi filtresi.** S53, derleme 47586610578. Öğrenim satırında "İŞKUR & işçi" seçilince işçi ilanları gelmeli, memur ilanları gelmemeli.
 - [ ] **T-07 Kurum kategorileri.** S54, derleme 47587630647. Öğrenim satırı kaydırılınca beş yeni seçenek görünmeli; her biri kendi kurumunun ilanlarını göstermeli.
 - [ ] **T-08 Tarih başlığı.** S55, derleme 47590400554. Yayın tarihi yazmayan bir ilanda başlık "… · ilk görüldü" olmalı, "Dün" yazmamalı.
+- [ ] **T-09 Yavaşlık ölçümü.** S56, derleme 47591349632. Kariyer ekranını kapatıp aç, kaç saniyede liste geldiğini not et. Önceki süreyle karşılaştıralım.
 - [ ] **T-04 CV PDF bölüm başlığı.** S37. Uzun CV'de başlık sayfa sonunda tek kalmamalı.
 
 ## Çözüldü
