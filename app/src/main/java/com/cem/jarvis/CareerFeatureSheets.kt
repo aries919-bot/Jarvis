@@ -773,7 +773,9 @@ internal object CareerFeatureSheets {
     fun showPdfOcrResultSheet(
         activity: Activity,
         title: String,
-        result: PdfOcrResult
+        result: PdfOcrResult,
+        applyLabel: String,
+        onApply: () -> Unit
     ) {
         val t = ThemeManager.current
         fun lbl(text: String, sp: Float, bold: Boolean, color: Int): TextView =
@@ -793,6 +795,7 @@ internal object CareerFeatureSheets {
             if (!result.warningNote.isNullOrBlank()) {
                 body.addView(lbl(result.warningNote, 11f, false, t.amber), lp(activity, bottomDp = 6))
             }
+            body.addView(actionBtn(activity, applyLabel, true) { onApply() }, lp(activity, bottomDp = 6))
             val bodyBox = CareerUiComponents.glassPanel(activity)
             val txt = result.text.ifBlank { "Belgeden metin çıkarılamadı. Resmî ilanı tarayıcıdan inceleyin." }
             // Metin parça parça gösterilir; eskiden ilk 12.000 karakterden sonrası hiç görünmüyordu.

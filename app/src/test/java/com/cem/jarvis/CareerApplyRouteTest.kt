@@ -62,4 +62,22 @@ class CareerApplyRouteTest {
         val fake = "https://evilkariyerkapisi.gov.tr.example.com/x"
         assertEquals(CareerApplyRoute.EDEVLET_URL, CareerApplyRoute.from("e-Devlet ile başvuru", fake).url)
     }
+
+    @Test
+    fun mebakbisWinsOverItsEdevletLogin() {
+        val r = CareerApplyRoute.from("MEBAKBİS (mebakbis.meb.gov.tr/basvuru) · e-Devlet girişi", official)
+        assertEquals(CareerApplyRoute.Kind.MEBAKBIS, r.kind)
+        assertEquals(CareerApplyRoute.MEBAKBIS_URL, r.url)
+    }
+
+    @Test
+    fun buttonUsesRouteOrListingLink() {
+        assertEquals("İlanı aç" to official, CareerApplyRoute.button("Personel alımı", "", official))
+        assertEquals(
+            "e-Devlet ile başvur" to CareerApplyRoute.EDEVLET_URL,
+            CareerApplyRoute.button("Personel alımı", "e-Devlet / Kariyer Kapısı", official)
+        )
+        val turkiye = "https://www.turkiye.gov.tr/hizmet"
+        assertEquals("e-Devlet ile başvur" to turkiye, CareerApplyRoute.button("x", "e-Devlet", turkiye))
+    }
 }

@@ -4695,11 +4695,18 @@ class CareerActivity : Activity() {
                 }
             )
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) })
-        val isKariyerKapisi = hit.url.contains("kariyerkapisi.gov.tr", true) || hit.url.contains("turkiye.gov.tr", true)
-        actions.addView(primaryButton(if (isKariyerKapisi) "Resmî sayfada aç" else "İlanı aç") {
+        actions.addView(primaryButton("İlanı aç") {
             openCareerListingUrl(hit.url, "Bağlantı açılamadı.")
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) })
-        more.addView(actions)
+        card.addView(actions)
+        val applyLink = prepared.parsedMeta?.applicationLink?.takeIf { it.isNotBlank() && UrlSafety.isValidHttpsUrl(it) } ?: hit.url
+        val applyMethod = prepared.parsedMeta?.applicationMethod?.takeIf { it.isNotBlank() } ?: facts.applicationChannel
+        val (applyLabel, applyUrl) = CareerApplyRoute.button("${hit.title}\n${hit.snippet}", applyMethod, applyLink)
+        if (applyLabel != "İlanı aç" && applyUrl != hit.url && !CareerCancelNotice.isCancelled(hit.title) && !isInactive) {
+            card.addView(button(applyLabel) {
+                openCareerListingUrl(applyUrl, "Bağlantı açılamadı.")
+            }, params(-1, dp(48), 0, 4, 0, 0))
+        }
         val toggle = label("", 11f, true, accentTextColor).apply { gravity = Gravity.END }
         fun showMore(open: Boolean) {
             more.visibility = if (open) android.view.View.VISIBLE else android.view.View.GONE
@@ -5153,7 +5160,7 @@ class CareerActivity : Activity() {
                             if (pdfRes.text.isNotBlank() && dlg.isShowing) {
                                 reopenWithDocument(pdfRes.text)
                             }
-                            CareerFeatureSheets.showPdfOcrResultSheet(this, hit.title, pdfRes)
+                            showPdfResultWithApply(hit, pdfRes)
                         }
                     },
                     onInspectOnlinePdf = {
@@ -5165,7 +5172,7 @@ class CareerActivity : Activity() {
                                     runOnUiThread {
                                         if (!isFinishing && !isDestroyed && dlg.isShowing) {
                                             if (pdfRes.text.isNotBlank()) reopenWithDocument(pdfRes.text)
-                                            CareerFeatureSheets.showPdfOcrResultSheet(this, hit.title, pdfRes)
+                                            showPdfResultWithApply(hit, pdfRes)
                                         }
                                     }
                                 }
@@ -5424,10 +5431,7 @@ class CareerActivity : Activity() {
             bottomBar.addView(fitPill, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
 
             // Yalniz baslik/ozet/basvuru sekli: belge metnindeki "e-Devlet'ten belge alin" gibi ifadeler yonlendirmesin.
-            val route = CareerApplyRoute.from("${hit.title}\n${hit.snippet}\n$appMethodText", appLink)
-            val keepAppLink = route.kind == CareerApplyRoute.Kind.OFFICIAL || appLink.contains("turkiye.gov.tr", true)
-            val ctaUrl = if (keepAppLink) appLink else route.url ?: appLink
-            val primaryCtaLabel = if (route.kind == CareerApplyRoute.Kind.OFFICIAL) "İlanı aç" else route.label
+            val (primaryCtaLabel, ctaUrl) = CareerApplyRoute.button("${hit.title}\n${hit.snippet}", appMethodText, appLink)
             bottomBar.addView(primaryButton(primaryCtaLabel) {
                 dlg.dismiss()
                 openCareerListingUrl(ctaUrl, "Bağlantı açılamadı.")
@@ -7973,6 +7977,16 @@ class CareerActivity : Activity() {
         LinearLayout.LayoutParams(w, h).apply { setMargins(l, t, r, b) }
     private fun safeOpenUrl(rawUrl: String, errorMsg: String) {
         ExternalLinks.openExternalHttpsUrl(this, rawUrl, errorMsg)
+    }
+
+    /** Belgede yazan başvuru yeri okunur; yazmıyorsa ilanın kendisi açılır. */
+    private fun showPdfResultWithApply(hit: Net.Hit, result: PdfOcrResult) {
+        val method = if (result.text.isBlank()) "" else
+            CareerDocumentFacts.apply(null, hit.url, hit.title, result.text).applicationMethod.orEmpty()
+        val (label, url) = CareerApplyRoute.button(if (method.isBlank()) hit.title else "", method, hit.url)
+        CareerFeatureSheets.showPdfOcrResultSheet(this, hit.title, result, label) {
+            openCareerListingUrl(url, "Bağlantı açılamadı.")
+        }
     }
 
     private fun openCareerListingUrl(rawUrl: String, errorMsg: String) {
