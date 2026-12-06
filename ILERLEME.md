@@ -50,3 +50,4 @@ Devralan Claude buradan devam eder, her adimdan sonra bu dosyayi gunceller (kisi
 - S59 filtre duzeltmesi (4d657cb), CI 47595303995 YESIL. Ayrinti: gorevler/s59_kayit.md.
 - S60 belgelerin arka planda okunmasi (7b17d18), CI 47595985800 YESIL. Ayrinti: gorevler/s60_kayit.md.
 - S61 (6adb75c) Ilani ac ve basvuru yonlendirmesi. DERLENMEDI. Ayrinti: gorevler/s61_kayit.md.
+- S62 (b3b5cad) S-25, S-26, S-04. DERLENMEDI. Ayrinti: gorevler/s62_kayit.md.
