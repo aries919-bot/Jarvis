@@ -23,9 +23,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **S-04 İlan kartında kurum amblemi.** Referans: İŞKUR ve diğer uygulamalarda kurum logosu var.
   - Öneri: kurumun resmî sitesinden logo çekme yerine, şimdilik kurum adının baş harfleri. Telif ve izin riski var.
 
-- [ ] **S-05 KPSS şartsız / düşük KPSS filtresi yok.** Referans: İŞKUR'da "KPSS Şartsız / Düşük KPSS" kategorisi (19 ilan).
-  - Kanıt: DEVIR_NOTU_6 K7. Uygulamamızda KPSS şartsız modu bulunamadı.
-  - Öneri: ilan metninde "KPSS şartı aranmaz" veya taban puan (50/55/60) bilgisine göre kategori.
+- [x] **S-05 KPSS şartsız / düşük KPSS filtresi.** Kod yazıldı, kendi testleri geçti. Telefonda T-05 ile denenecek.
+  - Çözüm: `c577360` (S52), derleme 47585674826. Yeni `CareerKpssFilter`; kural: "KPSS şartı aranmaz" veya taban puan ≤ 60. Filtre "öğrenim" satırına "KPSS şartsız / düşük" olarak eklendi.
 
 - [ ] **S-06 İŞKUR & Sürekli İşçi kategorisi yok.** Referans: 7 ilan.
 
@@ -74,6 +73,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **T-01 e-Devlet / İŞKUR "Başvur" düğmesi.** S49, derleme 47577465090. SGK ilanında kariyerkapisi.gov.tr açmalı.
 - [ ] **T-02 "Başvuru açıldı" aşaması.** S48, derleme 47576984222. Başlangıç tarihi gelecekse yanlış aşama gösterilmemeli. Referans: "Başvuru 7 Aralık'ta açılıyor" ilanı.
 - [ ] **T-03 TPAO ve TTK taraması.** S51, derleme 47582046586. Kaynak Kontrol Paneli'nde ilan sayısı.
+- [ ] **T-05 KPSS şartsız / düşük filtresi.** S52, derleme 47585674826. Öğrenim satırındaki "KPSS şartsız / düşük" seçilince ilan sayısı ve listelenen ilanların taban puanı kontrol edilecek.
 - [ ] **T-04 CV PDF bölüm başlığı.** S37. Uzun CV'de başlık sayfa sonunda tek kalmamalı.
 
 ## Çözüldü
