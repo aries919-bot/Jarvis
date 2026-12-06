@@ -30,7 +30,10 @@ Telefon testi sonucu "Telefon" satırına yazılır.
   - Çözüm: `877d2be` (S53), derleme 47586610578. Yeni `CareerWorkerFilter`: metinde "İŞKUR" veya sürekli/geçici/sözleşmeli işçi ifadesi. Öğrenim satırına "İŞKUR & işçi" olarak eklendi.
   - Sınır: "İŞKUR" yalnız ilan metninde geçiyorsa yakalanır; kaynak adına bakılmıyor.
 
-- [ ] **S-07 Kurum kategorileri yok.** Referans: Bakanlıklar & Merkezî Atama (31), Üniversite Personel Alımı (7), Belediyeler (21), Adalet & Güvenlik (5), Sağlık & Hastaneler (3).
+- [x] **S-07 Kurum kategorileri.** Kod yazıldı, testleri geçti. Telefonda T-07 ile denenecek.
+  - Çözüm: `3c7b9a8` (S54), derleme 47587630647. Yeni `CareerInstitutionFilter`; öğrenim satırına Bakanlık, Üniversite, Belediye, Adalet & güvenlik, Sağlık eklendi.
+  - Sınır: kategori yalnız ilan metnindeki kurum adına bakıyor. Kurum adı metinde geçmiyorsa ilan hiçbir kategoriye girmez.
+  - Not: öğrenim satırı artık 12 seçenek. Yer yetersiz kalırsa ayrı bir "Kurum" satırı yapılmalı.
 
 - [ ] **S-08 Tarih başlıkları yanıltıcı.** "Dün · 2 ilan" gibi başlıklar yayın tarihi yerine ilk görülme tarihine göre.
   - Kanıt: S45 bulgu. Öneri: "İlk görüldü" etiketi.
@@ -77,6 +80,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **T-03 TPAO ve TTK taraması.** S51, derleme 47582046586. Kaynak Kontrol Paneli'nde ilan sayısı.
 - [ ] **T-05 KPSS şartsız / düşük filtresi.** S52, derleme 47585674826. Öğrenim satırındaki "KPSS şartsız / düşük" seçilince ilan sayısı ve listelenen ilanların taban puanı kontrol edilecek.
 - [ ] **T-06 İŞKUR & işçi filtresi.** S53, derleme 47586610578. Öğrenim satırında "İŞKUR & işçi" seçilince işçi ilanları gelmeli, memur ilanları gelmemeli.
+- [ ] **T-07 Kurum kategorileri.** S54, derleme 47587630647. Öğrenim satırı kaydırılınca beş yeni seçenek görünmeli; her biri kendi kurumunun ilanlarını göstermeli.
 - [ ] **T-04 CV PDF bölüm başlığı.** S37. Uzun CV'de başlık sayfa sonunda tek kalmamalı.
 
 ## Çözüldü
