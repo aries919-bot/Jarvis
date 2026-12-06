@@ -91,6 +91,8 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 
 - [ ] **T-11 Filtreler.** S59, derleme 47595303995. Öğrenim satırında her seçeneği dene; sayı ve yanlış ilan not edilsin. Boş listede sebep ve "Tüm öğrenime dön" görünmeli.
 
+- [ ] **T-12 Arka planda belge okuma.** S60, derleme 47595985800. Kariyer listesini aç, 2-3 dakika bekle, "KPSS şartsız / düşük" ve "Lisans" seç. Donma, aşırı ısınma ya da listenin kendiliğinden zıplaması var mı bak.
+
 ## Çözüldü
 
 (henüz yok)
@@ -108,6 +110,7 @@ Telefon testi sonucu "Telefon" satırına yazılır.
   - Kabul: her çip, kendi tanımına uyan ilanları gösteriyor ya da boş olduğunu doğru sebebiyle söylüyor.
   - 6 Aralık Cem: yalnız KPSS değil, filtrelerin hepsi böyle.
   - Kısmi çözüm: `4d657cb` (S59), derleme 47595303995 yeşil. Okunmamış PDF'teki bilgi hâlâ filtrelere girmiyor. Telefon: T-11.
+  - Ek: `7b17d18` (S60) resmî belgeler arka planda okunup filtrelere veriliyor, derleme 47595985800 yeşil. Telefon: T-12.
 
 - [ ] **S-22 Bazı düğmeler çalışmıyor.** Cem'in ifadesi: "çoğu seçenek böyle". Hangi düğmelerin çalışmadığı netleştirilmeli (ekran görüntüsü ya da liste).
 
