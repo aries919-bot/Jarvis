@@ -1703,16 +1703,15 @@ class CareerActivity : Activity() {
             urgentSummary = existingRich.urgentSummary
             todayOverview = existingRich.todayOverview
         } else {
-            val allRich = CareerDashboardEngine.collectRichListings(prefs, hits, nowMs)
-            val filteredRich = allRich.filter {
+            // S56: tek hesaplama; açık ve son 14 günde süresi dolan ilanlar birlikte gelir, sonra ayrılır.
+            val allRich = CareerDashboardEngine.collectRichListings(prefs, hits, nowMs, recentExpiredDays = 14)
+            val passesFilters: (CareerRichListing) -> Boolean = {
                 CareerCityFilter.matchesLocation(it.hit.title, it.hit.snippet, it.hit.url, placeText) &&
                     CareerDashboardEngine.matchesTargetMode(prefs, it.hit, targetMode, cvSnapshot)
             }
+            val filteredRich = allRich.filter { !it.deadlineSummary.isExpired && passesFilters(it) }
             richListings = filteredRich
-            val pastExpiredRich = CareerDashboardEngine.collectRichListings(prefs, hits, nowMs, recentExpiredDays = 14).filter {
-                CareerCityFilter.matchesLocation(it.hit.title, it.hit.snippet, it.hit.url, placeText) &&
-                    CareerDashboardEngine.matchesTargetMode(prefs, it.hit, targetMode, cvSnapshot)
-            }
+            val pastExpiredRich = allRich.filter { it.deadlineSummary.isExpired && passesFilters(it) }
             dayBuckets = CareerDashboardEngine.buildDayBuckets(
                 filteredRich + pastExpiredRich, dayCount = 14, nowMillis = nowMs, daysBack = 14
             )

@@ -270,7 +270,8 @@ object CareerDashboardEngine {
                 listOfNotNull(hit.snippet, meta?.deadlineDate?.let { "Son başvuru tarihi: $it" }).joinToString(" "),
                 nowMillis
             )
-            if (deadlineSummary.isExpired != (recentExpiredDays > 0)) continue
+            // S56: tek geçiş. Süresi dolanlar yalnız recentExpiredDays>0 iken gelir; diğerleri her iki durumda da gelir.
+            if (deadlineSummary.isExpired && recentExpiredDays == 0) continue
 
             val facts = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url, nowMillis)
             val startText = meta?.startDate?.takeIf { it.isNotBlank() }
@@ -301,7 +302,7 @@ object CareerDashboardEngine {
             val seenAt = CareerFirstSeenStore.pin(prefs, hit.url, seenAtRaw, nowMillis)
             val startDayMs = parseTurkishDateDayMillis(startText)
             val deadlineDayMs = parseTurkishDateDayMillis(deadlineText)
-            if (recentExpiredDays > 0 &&
+            if (deadlineSummary.isExpired && recentExpiredDays > 0 &&
                 (deadlineDayMs == null ||
                     deadlineDayMs < startOfDayMillis(nowMillis) - TimeUnit.DAYS.toMillis(recentExpiredDays.toLong()))
             ) continue
