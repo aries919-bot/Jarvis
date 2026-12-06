@@ -1564,6 +1564,8 @@ class CareerActivity : Activity() {
         preparedExpiredSnapshot = null
     }
 
+    private val preparedCardMemo = java.util.concurrent.ConcurrentHashMap<String, PreparedCardItem>()
+
     private fun prepareCardItemBg(
         hit: Net.Hit,
         eligProfile: EligibilityProfile,
@@ -1768,9 +1770,15 @@ class CareerActivity : Activity() {
             sortByDeadlineFirst = advFilter.sortByDeadlineFirst
         )
         val extProfile = CareerExpandedEligibility.loadProfile(prefs)
+        val profileStamp = prefs.getString("career_extended_profile_v1", "").orEmpty().hashCode()
+        val dayStamp = startOfDayMillis(nowMs)
+        if (preparedCardMemo.size > 3000) preparedCardMemo.clear()
         val rawPreparedCards = visibleHits.map { hit ->
             val dupCount = dupMap[CareerSearchEngine.fingerprint(hit.title, hit.url)] ?: 1
-            prepareCardItemBg(
+            // S57: filtre değişince aynı ilanın kartı yeniden hazırlanmaz. Kayıtlı durumu her seferinde yeniden işaretlenir.
+            val memoKey = "${hit.url}|${hit.title}|${hit.snippet.hashCode()}|$dupCount|${roleText.hashCode()}|" +
+                "$placeText|$associateGraduated|${cvSnapshot.hashCode()}|$profileStamp|$dayStamp"
+            val base = preparedCardMemo[memoKey] ?: prepareCardItemBg(
                 hit = hit,
                 eligProfile = eligProfile,
                 associateGraduated = associateGraduated,
@@ -1779,7 +1787,8 @@ class CareerActivity : Activity() {
                 savedUrls = savedUrls,
                 duplicateSourceCount = dupCount,
                 nowMillis = nowMs
-            )
+            ).also { preparedCardMemo[memoKey] = it }
+            base.copy(isSaved = savedUrls.contains(hit.url.trim().lowercase(Locale.ROOT)))
         }
         val rankedCards = CareerExpandedEligibility.orderLowMatchLast(rawPreparedCards) { item ->
             (item.documentResult ?: CareerExpandedEligibility.evaluate(
