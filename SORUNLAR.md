@@ -14,8 +14,11 @@ Telefon testi sonucu "Telefon" satırına yazılır.
 - [ ] **S-02 Ana ekranda "Araçlar" bölümü ilanlara göre görünür olsun.** Cem'in ifadesi kesin değil, netleştirilecek.
   - Referans: diğer uygulamada alt menü "İlanlar · Bana Uygun · KPSS · Sertifika · Profil" şeklinde. Bizde de benzer bir alt menü düşünülebilir.
 
-- [ ] **S-03 Son gün ilanları öne çıksın.** Ana ekranda "Son 3 gün" kartı var ama tıklayınca sadece 1 ilan görünüyor. Son gün ilanları ayrı ve belirgin bir bölüm olmalı.
-  - Referans: "Son başvuruya 1 gün kaldı" rozeti, "Son gün 7 Aralık" satırı.
+- [ ] **S-03 Son gün ilanları öne çıksın.** (6 Aralık, kod incelendi)
+  - Düzeltme: ilk yazdığım kanıt yanlıştı. "Son 3 gün · 1 ilan" ve "Uygun / Tek eksik" ekranları REFERANS uygulamaya ait, bizim değil.
+  - Bizde: ana ekrandaki "Son Günler" kartı 7 günlük sayıyı gösterir; tıklanınca açılan sayfa (`showSonGunlerSheet`) 3 gün, yarın ve bugün sayaçlarını ve tüm ilanları listeler. Uygunluk filtresi yok, dolayısıyla "1 ilan" sorunu bizde görünmüyor.
+  - Kalan iş: telefonda "Son Günler" kartının sayısı ile açılan listenin uyumunu doğrula. Sayılar tutmuyorsa madde yeniden açılacak.
+  - Kabul: kart sayısı ile listedeki ilan sayısı aynı kuralla hesaplanıyor.
 
 - [ ] **S-04 İlan kartında kurum amblemi.** Referans: İŞKUR ve diğer uygulamalarda kurum logosu var.
   - Öneri: kurumun resmî sitesinden logo çekme yerine, şimdilik kurum adının baş harfleri. Telif ve izin riski var.
