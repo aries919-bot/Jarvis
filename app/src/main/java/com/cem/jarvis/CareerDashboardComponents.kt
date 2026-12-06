@@ -515,8 +515,8 @@ object CareerDashboardEngine {
         )
     }
 
-    /** Yayın günü; okunamazsa null. */
-    fun publishDayMillisForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? {
+    /** Yayın günü; okunamazsa null. Yalnız ilan metninden / sayfadan gelen gerçek tarih. */
+    fun publishDayExplicitForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? {
         val meta = CareerListingDetailStore.get(prefs, hit.url)
         val notice = CareerListingParser.noticeText(hit.title, hit.snippet)
         val publishRaw = meta?.publishDate?.takeIf { it.isNotBlank() }
@@ -529,8 +529,14 @@ object CareerDashboardEngine {
         return parseTurkishDateDayMillis(publishRaw)
             ?: looseDateDayMillis(hit.title, hit.snippet, hit.url, System.currentTimeMillis(), excluded)
             ?: startDay?.takeIf { it <= startOfDayMillis(System.currentTimeMillis()) }
-            ?: prefs?.let { CareerFirstSeenStore.peek(it, hit.url) }?.let(::startOfDayMillis)
     }
+
+    /** İlk görüldüğü gün; yayın tarihi yoksa bu kullanılır ama etiketi farklıdır. */
+    fun firstSeenDayForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? =
+        prefs?.let { CareerFirstSeenStore.peek(it, hit.url) }?.let(::startOfDayMillis)
+
+    fun publishDayMillisForHit(prefs: SharedPreferences?, hit: Net.Hit): Long? =
+        publishDayExplicitForHit(prefs, hit) ?: firstSeenDayForHit(prefs, hit)
 
     /** Yeniden eskiye; tarihi okunamayanlar sonda. Aynı günün kendi sırası korunur. */
     fun <T> orderNewestDayFirst(items: List<T>, dayMillis: (T) -> Long?): List<T> =
@@ -550,7 +556,12 @@ object CareerDashboardEngine {
         prefs: SharedPreferences?,
         hit: Net.Hit,
         nowMillis: Long = System.currentTimeMillis()
-    ): String = dayGroupLabelForDay(publishDayMillisForHit(prefs, hit), nowMillis)
+    ): String {
+        publishDayExplicitForHit(prefs, hit)?.let { return dayGroupLabelForDay(it, nowMillis) }
+        // Yayın tarihi yok: ilk görülme günü gerçek yayın günü gibi gösterilmez.
+        val seen = firstSeenDayForHit(prefs, hit) ?: return "Tarih yok"
+        return dayGroupLabelForDay(seen, nowMillis) + " · ilk görüldü"
+    }
 
     fun matchesEducationFilter(
         prefs: SharedPreferences?,
