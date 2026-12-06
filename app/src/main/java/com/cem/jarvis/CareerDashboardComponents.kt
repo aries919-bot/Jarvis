@@ -567,22 +567,24 @@ object CareerDashboardEngine {
     fun matchesEducationFilter(
         prefs: SharedPreferences?,
         hit: Net.Hit,
-        filter: CareerEducationFilter
+        filter: CareerEducationFilter,
+        documentText: String? = null
     ): Boolean {
         if (filter == CareerEducationFilter.ALL) return true
         val meta = CareerListingDetailStore.get(prefs, hit.url)
         val text = CareerCategoryMapper.normalizeTurkish(
-            "${hit.title} ${hit.snippet} ${meta?.education.orEmpty()} ${meta?.kpssRequirement.orEmpty()}"
+            "${hit.title} ${hit.snippet} ${meta?.institution.orEmpty()} ${meta?.education.orEmpty()} ${meta?.kpssRequirement.orEmpty()}"
         )
         return when (filter) {
             CareerEducationFilter.ALL -> true
-            CareerEducationFilter.KPSS_LOW -> CareerKpssFilter.matches(text)
+            CareerEducationFilter.KPSS_LOW ->
+                CareerKpssFilter.matches(text) || (!documentText.isNullOrBlank() && CareerKpssFilter.matches(documentText))
             CareerEducationFilter.ISCI_ISKUR -> CareerWorkerFilter.matches(text)
             CareerEducationFilter.KURUM_BAKANLIK -> CareerInstitutionFilter.matchesBakanlik(text)
-            CareerEducationFilter.KURUM_UNIVERSITE -> CareerInstitutionFilter.matchesUniversite(text)
-            CareerEducationFilter.KURUM_BELEDIYE -> CareerInstitutionFilter.matchesBelediye(text)
-            CareerEducationFilter.KURUM_ADALET -> CareerInstitutionFilter.matchesAdalet(text)
-            CareerEducationFilter.KURUM_SAGLIK -> CareerInstitutionFilter.matchesSaglik(text)
+            CareerEducationFilter.KURUM_UNIVERSITE -> CareerInstitutionFilter.matchesUniversite(text, hit.url)
+            CareerEducationFilter.KURUM_BELEDIYE -> CareerInstitutionFilter.matchesBelediye(text, hit.url)
+            CareerEducationFilter.KURUM_ADALET -> CareerInstitutionFilter.matchesAdalet(text, hit.url)
+            CareerEducationFilter.KURUM_SAGLIK -> CareerInstitutionFilter.matchesSaglik(text, hit.url)
             CareerEducationFilter.HIGH_SCHOOL ->
                 text.contains("lise") || text.contains("ortaogretim") || text.contains("orta ogretim") ||
                     text.contains("p94") || text.contains("2001") || text.contains("2023")

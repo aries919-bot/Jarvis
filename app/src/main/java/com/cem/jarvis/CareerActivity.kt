@@ -1755,7 +1755,13 @@ class CareerActivity : Activity() {
         val sectorHits = cityFilteredJobs.filter {
             CareerDashboardEngine.matchesTargetMode(prefs, it, targetMode, cvSnapshot) &&
                 matchesSectorFilter(it.title, it.snippet, it.url, sectorFilter) &&
-                CareerDashboardEngine.matchesEducationFilter(prefs, it, resolvedEduFilter)
+                CareerDashboardEngine.matchesEducationFilter(
+                    prefs, it, resolvedEduFilter,
+                    // KPSS şartı çoğu zaman yalnız okunmuş resmî belgede yazar.
+                    documentText = if (resolvedEduFilter != CareerEducationFilter.KPSS_LOW) null else runCatching {
+                        CareerLocalStore.getListingBodyText(applicationContext, it.url, CareerTextCleaner.cleanTitle(it.title).ifBlank { it.title })
+                    }.getOrNull()
+                )
         }
         val eligibleHits = when (tabFilter) {
             1 -> sectorHits.filter(::isMainFeedCandidate)
@@ -4281,7 +4287,11 @@ class CareerActivity : Activity() {
 
         val allCards = snap.visibleCards
         if (allCards.isEmpty()) {
+            val eduActive = eduFilter != CareerEducationFilter.ALL
             val emptyMessage = when {
+                eduActive ->
+                    "\"${eduFilter.label}\" için eşleşen aktif ilan yok. Bu seçenek yalnız ilanda okunabilen bilgiye bakar; bilgisi yazmayan ilanlar listelenmez." +
+                        if (selectedTargetMode != CareerTargetMode.PROFILE) " \"${selectedTargetMode.label}\" hedefi de listeyi daraltıyor." else ""
                 selectedTargetMode != CareerTargetMode.PROFILE ->
                     "${selectedTargetMode.label} hedefi için mevcut kaynaklarda eşleşen aktif ilan bulunamadı."
                 snap.cityFilteredCount == 0 && snap.activeJobsCount > 0 ->
@@ -4291,11 +4301,18 @@ class CareerActivity : Activity() {
                 else -> "Bu kategoride gösterilecek aktif ilan adayı yok."
             }
             val resetLabel = when {
+                eduActive -> "Tüm öğrenime dön"
                 selectedTargetMode != CareerTargetMode.PROFILE -> "Profilime göre moduna geç"
                 searchFilter == 1 && snap.sectorHitsCount > 0 -> "Tümü (Aktif) sekmesini gör"
                 else -> null
             }
             val resetAction: (() -> Unit)? = when {
+                eduActive -> ({
+                    selectedEducationFilter = 0
+                    searchPage = 0
+                    searchVisibleLimit = cardBatchSize
+                    renderSearchResults()
+                })
                 selectedTargetMode != CareerTargetMode.PROFILE -> ({
                     selectedTargetMode = CareerTargetMode.PROFILE
                     CareerDashboardEngine.saveTargetMode(prefs, CareerTargetMode.PROFILE)
