@@ -131,7 +131,6 @@ class CareerActivity : Activity() {
     @Volatile private var expiredComputeSeq = 0L
     private var searchCacheVersion = 0L
     private var isInitialCacheLoading = false
-    @Volatile private var dbgStages = ""
     private var preparedListingsSnapshot: PreparedListingsSnapshot? = null
     private var primedHits: List<Net.Hit>? = null
     private var preparedDailySnapshot: PreparedDailySnapshot? = null
@@ -1727,7 +1726,6 @@ class CareerActivity : Activity() {
         existingDashboardSig: String
     ): PreparedListingsSnapshot {
         CareerListingDetailStore.prewarm(prefs)
-        val tS0 = System.currentTimeMillis()
         val nowMs = System.currentTimeMillis()
         val savedUrls = collectSavedUrlSetBg()
         val eligProfile = CareerEligibility.profileFromCvAndPrefs(cvSnapshot, prefs)
@@ -1769,7 +1767,6 @@ class CareerActivity : Activity() {
             todayOverview = CareerDashboardEngine.buildTodayOverview(prefs, filteredRich, urgentSummary, nowMillis = nowMs)
         }
 
-        val tS1 = System.currentTimeMillis()
         val jobHits = ArrayList<Net.Hit>(hits.size)
         val divertedItems = ArrayList<DivertedRecordItem>()
         hits.forEach { hit ->
@@ -1824,7 +1821,6 @@ class CareerActivity : Activity() {
             nowMillis = nowMs,
             sortByDeadlineFirst = advFilter.sortByDeadlineFirst
         )
-        val tS2 = System.currentTimeMillis(); dbgStages = "dash=${tS1 - tS0} filt=${tS2 - tS1}"
         val extProfile = CareerExpandedEligibility.loadProfile(prefs)
         val profileStamp = prefs.getString("career_extended_profile_v1", "").orEmpty().hashCode()
         val dayStamp = CareerDashboardEngine.startOfDayMillis(nowMs)
@@ -2098,7 +2094,6 @@ class CareerActivity : Activity() {
                 associateGraduated = assocSnap,
                 cvSnapshot = cvSnap
             )
-            val tCalcStart = System.currentTimeMillis()
             val snapshot = if (warmOk) (warmSnap as PreparedListingsSnapshot) else computePreparedListingsSnapshotBg(
                 signature = sig,
                 hits = loaded,
@@ -2121,7 +2116,6 @@ class CareerActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 isInitialCacheLoading = false
-                android.widget.Toast.makeText(this, "Liste hazirlama: ${System.currentTimeMillis() - tCalcStart} ms | $dbgStages", android.widget.Toast.LENGTH_LONG).show()
                 if (loaded.isNotEmpty() && (searchHits.isEmpty() || searchHits === primedHits)) {
                     primedHits = null
                     searchUpdatedAtMs = cachedTs
