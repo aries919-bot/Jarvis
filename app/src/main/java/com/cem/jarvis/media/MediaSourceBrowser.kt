@@ -8,6 +8,8 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import java.net.URL
+import java.net.HttpURLConnection
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -73,6 +75,115 @@ private data class AriesMediaCandidate(
     val headers: Map<String, String>,
     val score: Int
 )
+
+private suspend fun validateAriesMediaCandidate(
+    mediaUrl: String,
+    mimeType: String?,
+    headers: Map<String, String>
+): String? = withContext(Dispatchers.IO) {
+    val firstUri = runCatching { Uri.parse(mediaUrl) }.getOrNull()
+        ?: return@withContext null
+    if (!isAriesPublicMediaUrl(firstUri)) return@withContext null
+    val initialScheme = firstUri.scheme?.lowercase()
+    var currentUrl = mediaUrl
+    var requestHeaders = headers
+
+    // Follow only a few public redirects. Validate every destination and reject HTTPS downgrades.
+    for (redirectIndex in 0..4) {
+        val uri = runCatching { Uri.parse(currentUrl) }.getOrNull()
+            ?: return@withContext null
+        if (!isAriesPublicMediaUrl(uri)) return@withContext null
+        val connection = runCatching {
+            URL(currentUrl).openConnection() as? HttpURLConnection
+        }.getOrNull() ?: return@withContext null
+
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 7000
+            connection.readTimeout = 10000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Range", "bytes=0-8191")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            requestHeaders.forEach { (name, value) ->
+                if (
+                    isAriesForwardableHeader(name) &&
+                    value.isNotBlank() &&
+                    !name.equals("host", true) &&
+                    !name.equals("content-length", true) &&
+                    !name.equals("range", true) &&
+                    !name.equals("accept-encoding", true)
+                ) {
+                    connection.setRequestProperty(name, value)
+                }
+            }
+
+            val responseCode = connection.responseCode
+            if (responseCode in 300..399) {
+                val location = connection.getHeaderField("Location")
+                    ?: return@withContext null
+                val nextUrl = runCatching {
+                    URL(URL(currentUrl), location).toString()
+                }.getOrNull() ?: return@withContext null
+                val nextUri = runCatching { Uri.parse(nextUrl) }.getOrNull()
+                    ?: return@withContext null
+                if (initialScheme == "https" && nextUri.scheme != "https") {
+                    return@withContext null
+                }
+                if (!isAriesPublicMediaUrl(nextUri)) return@withContext null
+                requestHeaders = AriesMediaPolicy.headersForRedirect(currentUrl, nextUrl, requestHeaders)
+                currentUrl = nextUrl
+                continue
+            }
+            if (responseCode !in 200..299) return@withContext null
+
+            val responseMime = connection.contentType.orEmpty()
+                .substringBefore(";").trim().lowercase()
+            val prefixBytes = connection.inputStream.use { input ->
+                val bytes = ByteArray(8192)
+                val count = input.read(bytes)
+                if (count <= 0) ByteArray(0) else bytes.copyOf(count)
+            }
+
+            return@withContext AriesMediaPolicy.validatedMimeFromPrefix(
+                currentUrl,
+                mimeType,
+                responseMime,
+                prefixBytes
+            )
+        } catch (_: Exception) {
+            return@withContext null
+        } finally {
+            connection.disconnect()
+        }
+    }
+    null
+}
+
+/** Do not send locally-addressed, loopback or link-local URLs to the player probe. */
+private fun isAriesPublicMediaUrl(uri: Uri): Boolean {
+    if (uri.scheme != "https" && uri.scheme != "http") return false
+    if (!uri.userInfo.isNullOrBlank()) return false
+    val host = uri.host?.lowercase()?.removeSuffix(".") ?: return false
+    if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
+
+    val addresses = runCatching { java.net.InetAddress.getAllByName(host) }.getOrNull()
+        ?: return false
+    if (addresses.isEmpty()) return false
+    return addresses.all { address ->
+        val bytes = address.address
+        val uniqueLocalIpv6 = bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC
+        val sharedIpv4 = bytes.size == 4 &&
+            (bytes[0].toInt() and 0xFF) == 100 &&
+            ((bytes[1].toInt() and 0xC0) == 0x40)
+        !address.isAnyLocalAddress &&
+            !address.isLoopbackAddress &&
+            !address.isLinkLocalAddress &&
+            !address.isSiteLocalAddress &&
+            !address.isMulticastAddress &&
+            !uniqueLocalIpv6 &&
+            !sharedIpv4
+    }
+}
 
 private data class AriesSeason(val number: Int, val episodes: Int)
 
@@ -405,6 +516,21 @@ fun MediaSourceBrowser(
                 cookies = mergedCookies.ifBlank { null }
             )
 
+            status = "Video kaynağı doğrulanıyor…"
+            val validatedMime = validateAriesMediaCandidate(
+                candidate.url,
+                candidate.mime?.takeIf { it.isNotBlank() } ?: inferAriesMimeType(candidate.url),
+                headers
+            )
+            if (activeSite?.url != selectedSite.url || watching != currentWatch) {
+                return@LaunchedEffect
+            }
+            if (validatedMime == null) {
+                if (!failedMediaUrls.contains(candidate.url)) failedMediaUrls.add(candidate.url)
+                status = "Video yanıtı doğrulanamadı; diğer akış deneniyor…"
+                return@LaunchedEffect
+            }
+
             playbackCandidateUrl = candidate.url
             autoPlayedMediaUrl = candidate.url
             status = "Video akışı bulundu; Aries oynatıcısına aktarılıyor…"
@@ -417,7 +543,7 @@ fun MediaSourceBrowser(
 
             onPlayMedia(
                 candidate.url,
-                candidate.mime?.takeIf { it.isNotBlank() } ?: inferAriesMimeType(candidate.url),
+                validatedMime,
                 headers,
                 playableItem,
                 currentWatch.season ?: 0,
