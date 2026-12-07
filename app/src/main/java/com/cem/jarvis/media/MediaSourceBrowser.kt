@@ -8,6 +8,8 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import java.net.URL
+import java.net.HttpURLConnection
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -74,6 +76,115 @@ private data class AriesMediaCandidate(
     val score: Int
 )
 
+private suspend fun validateAriesMediaCandidate(
+    mediaUrl: String,
+    mimeType: String?,
+    headers: Map<String, String>
+): String? = withContext(Dispatchers.IO) {
+    val firstUri = runCatching { Uri.parse(mediaUrl) }.getOrNull()
+        ?: return@withContext null
+    if (!isAriesPublicMediaUrl(firstUri)) return@withContext null
+    val initialScheme = firstUri.scheme?.lowercase()
+    var currentUrl = mediaUrl
+    var requestHeaders = headers
+
+    // Follow only a few public redirects. Validate every destination and reject HTTPS downgrades.
+    for (redirectIndex in 0..4) {
+        val uri = runCatching { Uri.parse(currentUrl) }.getOrNull()
+            ?: return@withContext null
+        if (!isAriesPublicMediaUrl(uri)) return@withContext null
+        val connection = runCatching {
+            URL(currentUrl).openConnection() as? HttpURLConnection
+        }.getOrNull() ?: return@withContext null
+
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 7000
+            connection.readTimeout = 10000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Range", "bytes=0-8191")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            requestHeaders.forEach { (name, value) ->
+                if (
+                    isAriesForwardableHeader(name) &&
+                    value.isNotBlank() &&
+                    !name.equals("host", true) &&
+                    !name.equals("content-length", true) &&
+                    !name.equals("range", true) &&
+                    !name.equals("accept-encoding", true)
+                ) {
+                    connection.setRequestProperty(name, value)
+                }
+            }
+
+            val responseCode = connection.responseCode
+            if (responseCode in 300..399) {
+                val location = connection.getHeaderField("Location")
+                    ?: return@withContext null
+                val nextUrl = runCatching {
+                    URL(URL(currentUrl), location).toString()
+                }.getOrNull() ?: return@withContext null
+                val nextUri = runCatching { Uri.parse(nextUrl) }.getOrNull()
+                    ?: return@withContext null
+                if (initialScheme == "https" && nextUri.scheme != "https") {
+                    return@withContext null
+                }
+                if (!isAriesPublicMediaUrl(nextUri)) return@withContext null
+                requestHeaders = AriesMediaPolicy.headersForRedirect(currentUrl, nextUrl, requestHeaders)
+                currentUrl = nextUrl
+                continue
+            }
+            if (responseCode !in 200..299) return@withContext null
+
+            val responseMime = connection.contentType.orEmpty()
+                .substringBefore(";").trim().lowercase()
+            val prefixBytes = connection.inputStream.use { input ->
+                val bytes = ByteArray(8192)
+                val count = input.read(bytes)
+                if (count <= 0) ByteArray(0) else bytes.copyOf(count)
+            }
+
+            return@withContext AriesMediaPolicy.validatedMimeFromPrefix(
+                currentUrl,
+                mimeType,
+                responseMime,
+                prefixBytes
+            )
+        } catch (_: Exception) {
+            return@withContext null
+        } finally {
+            connection.disconnect()
+        }
+    }
+    null
+}
+
+/** Do not send locally-addressed, loopback or link-local URLs to the player probe. */
+private fun isAriesPublicMediaUrl(uri: Uri): Boolean {
+    if (uri.scheme != "https" && uri.scheme != "http") return false
+    if (!uri.userInfo.isNullOrBlank()) return false
+    val host = uri.host?.lowercase()?.removeSuffix(".") ?: return false
+    if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
+
+    val addresses = runCatching { java.net.InetAddress.getAllByName(host) }.getOrNull()
+        ?: return false
+    if (addresses.isEmpty()) return false
+    return addresses.all { address ->
+        val bytes = address.address
+        val uniqueLocalIpv6 = bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC
+        val sharedIpv4 = bytes.size == 4 &&
+            (bytes[0].toInt() and 0xFF) == 100 &&
+            ((bytes[1].toInt() and 0xC0) == 0x40)
+        !address.isAnyLocalAddress &&
+            !address.isLoopbackAddress &&
+            !address.isLinkLocalAddress &&
+            !address.isSiteLocalAddress &&
+            !address.isMulticastAddress &&
+            !uniqueLocalIpv6 &&
+            !sharedIpv4
+    }
+}
+
 private data class AriesSeason(val number: Int, val episodes: Int)
 
 private data class AriesSimilar(val title: String, val posterUrl: String?, val isTv: Boolean)
@@ -130,6 +241,12 @@ private const val ARIES_TMDB_KEY_FALLBACK = ""
 private fun ariesDdgUrl(term: String): String =
     "https://html.duckduckgo.com/html/?q=" + URLEncoder.encode(term.trim(), "UTF-8")
 
+private fun ariesBingUrl(term: String): String =
+    "https://www.bing.com/search?q=" + URLEncoder.encode(term.trim(), "UTF-8")
+
+private fun ariesGoogleUrl(term: String): String =
+    "https://www.google.com/search?q=" + URLEncoder.encode(term.trim(), "UTF-8")
+
 private fun ariesChipLabels(count: Int): List<String> {
     if (count <= 0) return emptyList()
     if (count <= 6) return (1..count).map { it.toString() }
@@ -169,6 +286,7 @@ fun MediaSourceBrowser(
     var pageUrl by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Film ve dizi siteleri aranıyor…") }
     var searching by remember { mutableStateOf(true) }
+    var searchEnginePass by remember { mutableIntStateOf(0) }
     val results = remember { mutableStateListOf<AriesSiteResult>() }
     var searchView by remember { mutableStateOf<WebView?>(null) }
     var siteView by remember { mutableStateOf<WebView?>(null) }
@@ -257,7 +375,8 @@ fun MediaSourceBrowser(
         webTerm = term
         results.clear()
         searching = true
-        status = "\"$term\" için siteler aranıyor…"
+        searchEnginePass = 0
+        status = "\"$term\" için kaynaklar aranıyor…"
         searchView?.loadUrl(ariesDdgUrl(term))
     }
 
@@ -405,6 +524,21 @@ fun MediaSourceBrowser(
                 cookies = mergedCookies.ifBlank { null }
             )
 
+            status = "Video kaynağı doğrulanıyor…"
+            val validatedMime = validateAriesMediaCandidate(
+                candidate.url,
+                candidate.mime?.takeIf { it.isNotBlank() } ?: inferAriesMimeType(candidate.url),
+                headers
+            )
+            if (activeSite?.url != selectedSite.url || watching != currentWatch) {
+                return@LaunchedEffect
+            }
+            if (validatedMime == null) {
+                if (!failedMediaUrls.contains(candidate.url)) failedMediaUrls.add(candidate.url)
+                status = "Video yanıtı doğrulanamadı; diğer akış deneniyor…"
+                return@LaunchedEffect
+            }
+
             playbackCandidateUrl = candidate.url
             autoPlayedMediaUrl = candidate.url
             status = "Video akışı bulundu; Aries oynatıcısına aktarılıyor…"
@@ -417,7 +551,7 @@ fun MediaSourceBrowser(
 
             onPlayMedia(
                 candidate.url,
-                candidate.mime?.takeIf { it.isNotBlank() } ?: inferAriesMimeType(candidate.url),
+                validatedMime,
                 headers,
                 playableItem,
                 currentWatch.season ?: 0,
@@ -762,16 +896,31 @@ fun MediaSourceBrowser(
                             if (results.none { it.url == result.url }) results.add(result)
                         },
                         onSearchFinished = {
-                            searching = false
-                            if (watching != null && results.isNotEmpty()) {
-                                attemptedSourceUrls.clear()
-                                sourceScanExhausted = false
-                                status = "${results.size} kaynak bulundu. İlk kaynak otomatik deneniyor…"
-                                openNextAutoSource()
-                            } else {
-                                status = if (results.isEmpty())
-                                    "Bu aramada site sonucu alınamadı. Başka kelimeler deneyebilirsin."
-                                else "${results.size} site sonucu bulundu"
+                            // Merge distinct results from three engines before selecting a source.
+                            when (searchEnginePass) {
+                                0 -> {
+                                    searchEnginePass = 1
+                                    status = "Bing de kaynakları tarıyor…"
+                                    searchView?.loadUrl(ariesBingUrl(webTerm))
+                                }
+                                1 -> {
+                                    searchEnginePass = 2
+                                    status = "Google da kaynakları tarıyor…"
+                                    searchView?.loadUrl(ariesGoogleUrl(webTerm))
+                                }
+                                else -> {
+                                    searching = false
+                                    if (watching != null && results.isNotEmpty()) {
+                                        attemptedSourceUrls.clear()
+                                        sourceScanExhausted = false
+                                        status = "${results.size} uygun kaynak sayfası bulundu. İlk kaynak kontrol ediliyor…"
+                                        openNextAutoSource()
+                                    } else {
+                                        status = if (results.isEmpty())
+                                            "Üç arama motorunda uygun kaynak bulunamadı. Başka bir başlık deneyebilirsin."
+                                        else "${results.size} uygun kaynak sayfası bulundu"
+                                    }
+                                }
                             }
                         }
                     ).also {
@@ -1550,19 +1699,37 @@ private fun createAriesSearchWebView(
                       function txt(el) {
                         return (el && (el.innerText || el.textContent) || '').trim();
                       }
-                      var anchors = document.querySelectorAll('a.result__a, a[data-testid="result-title-a"]');
-                      anchors.forEach(function(a) {
+                      var seen = Object.create(null);
+                      function addAnchor(a) {
+                        if (!a) return;
+                        var row = a.closest('.result, [data-testid="result"], li.b_algo, .web-result') || a.parentElement;
+                        if (row && (row.matches('.result--ad, [data-testid="ad"], article[data-testid="ad"]') ||
+                            row.querySelector('.result--ad, [data-testid="ad"], article[data-testid="ad"]'))) return;
                         var u = a.href || '';
                         try {
                           var parsed = new URL(u, location.href);
                           if (parsed.searchParams.has('uddg')) u = parsed.searchParams.get('uddg');
-                          else u = parsed.href;
+                          else if ((parsed.hostname === 'www.google.com' || parsed.hostname === 'google.com') &&
+                                   parsed.pathname === '/url' && parsed.searchParams.has('q')) {
+                            u = parsed.searchParams.get('q');
+                          } else u = parsed.href;
                         } catch(e) {}
-                        if (!/^https?:\/\//i.test(u)) return;
-                        var row = a.closest('.result') || a.closest('[data-testid="result"]') || a.parentElement;
-                        var sn = row ? row.querySelector('.result__snippet, [data-result="snippet"]') : null;
+                        if (!/^https?:\/\//i.test(u) || seen[u]) return;
+                        seen[u] = true;
+                        var sn = row ? row.querySelector('.result__snippet, [data-result="snippet"], .b_caption p') : null;
                         AriesSearchBridge.add(txt(a), u, txt(sn));
+                      }
+                      // DuckDuckGo, Bing and Google organic results; paid ads are skipped.
+                      var anchors = Array.prototype.slice.call(document.querySelectorAll(
+                        'a.result__a, a[data-testid="result-title-a"], a.result__title, ' +
+                        'article[data-testid="result"] h2 a, div[data-testid="result"] h2 a, ' +
+                        '#b_results li.b_algo h2 a, li.b_algo h2 a, .web-result h2 a'
+                      ));
+                      document.querySelectorAll('h3').forEach(function(heading) {
+                        var link = heading.closest('a[href]');
+                        if (link) anchors.push(link);
                       });
+                      anchors.forEach(addAnchor);
                       AriesSearchBridge.done();
                     })();
                 """.trimIndent()
