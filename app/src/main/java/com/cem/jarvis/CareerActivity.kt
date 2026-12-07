@@ -2094,6 +2094,7 @@ class CareerActivity : Activity() {
                 associateGraduated = assocSnap,
                 cvSnapshot = cvSnap
             )
+            val tCalcStart = System.currentTimeMillis()
             val snapshot = if (warmOk) (warmSnap as PreparedListingsSnapshot) else computePreparedListingsSnapshotBg(
                 signature = sig,
                 hits = loaded,
@@ -2116,6 +2117,7 @@ class CareerActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 isInitialCacheLoading = false
+                android.widget.Toast.makeText(this, "Liste hazirlama: ${System.currentTimeMillis() - tCalcStart} ms", android.widget.Toast.LENGTH_LONG).show()
                 if (loaded.isNotEmpty() && (searchHits.isEmpty() || searchHits === primedHits)) {
                     primedHits = null
                     searchUpdatedAtMs = cachedTs
