@@ -228,11 +228,12 @@ object CareerDashboardEngine {
     ): List<CareerRichListing> {
         CareerListingDetailStore.prewarm(prefs)
         val merged = ArrayList<Triple<Net.Hit, Long, Int>>()
+        val dupIdx = CareerDuplicateIndex()
         searchHits.forEach { hit ->
             val t = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
             val s = CareerTextCleaner.cleanSnippet(hit.snippet, t)
             if (t.isNotBlank() && UrlSafety.isValidHttpsUrl(hit.url)) {
-                merged += Triple(Net.Hit(t, hit.url, s), 0L, 1)
+                merged += Triple(Net.Hit(t, hit.url, s), 0L, 1); dupIdx.add(merged.last().first, merged.size - 1)
             }
         }
         val arr = runCatching { JSONArray(prefs.getString("career_monitor_results", "[]")) }
@@ -247,16 +248,14 @@ object CareerDashboardEngine {
             val seenTs = o.optLong("createdAt", o.optLong("lastSeenAt", 0L))
             val lastSeen = o.optLong("lastSeenAt", seenTs)
             val dupCount = o.optInt("dupCount", 1)
-            val existingIdx = merged.indexOfFirst { (oldHit, _, _) ->
-                CareerSearchEngine.areDuplicates(oldHit, candidate)
-            }
+            val existingIdx = dupIdx.findFirst(candidate) { merged[it].first }
             if (existingIdx < 0) {
-                merged += Triple(candidate, seenTs, dupCount)
+                merged += Triple(candidate, seenTs, dupCount); dupIdx.add(candidate, merged.size - 1)
             } else {
                 val old = merged[existingIdx]
                 val betterHit = if (candidate.snippet.length > old.first.snippet.length + 25) candidate else old.first
                 val bestSeen = listOf(old.second, seenTs, lastSeen).filter { it > 0L }.minOrNull() ?: 0L
-                merged[existingIdx] = Triple(betterHit, bestSeen, maxOf(old.third, dupCount))
+                merged[existingIdx] = Triple(betterHit, bestSeen, maxOf(old.third, dupCount)); dupIdx.add(betterHit, existingIdx)
             }
         }
 

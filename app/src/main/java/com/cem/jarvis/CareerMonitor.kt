@@ -1493,7 +1493,7 @@ object CareerSearchEngine {
         return "${rest.replace(electricWordRegex, " ")} $wanted".replace(Regex("\\s+"), " ").trim()
     }
 
-    private fun normalizedUrl(url: String): String {
+    internal fun normalizedUrl(url: String): String {
         return try {
             val uri = java.net.URI(url.trim())
             val host = (uri.host ?: "").lowercase(Locale.ROOT).removePrefix("www.")
@@ -1525,7 +1525,7 @@ object CareerSearchEngine {
         "genel", "icin", "ve", "ile", "de", "da", "2026", "2025", "2027"
     )
 
-    private fun duplicateTitleKey(title: String): String =
+    internal fun duplicateTitleKey(title: String): String =
         CareerEligibility.normalizeForFingerprint(title)
             .split(" ")
             .filter { it.length > 2 && it !in duplicateNoise }
@@ -1550,7 +1550,7 @@ object CareerSearchEngine {
         "isbul.net", "memur 365", "memurlar.net", "kamu ilan sistemi"
     )
 
-    private fun extractInstitutionKey(hit: Net.Hit): String {
+    internal fun extractInstitutionKey(hit: Net.Hit): String {
         val explicitKurum = Regex("""(?:^|[·|])\s*Kurum:\s*([^·|]+)""", RegexOption.IGNORE_CASE)
             .find(hit.snippet)?.groupValues?.getOrNull(1)?.trim()
         val titlePrefix = CareerCardFieldExtractor.extractInstitutionFromTitle(hit.title)
@@ -1576,7 +1576,7 @@ object CareerSearchEngine {
             ?: ""
     }
 
-    private fun titleWithoutInstitutionPrefix(title: String, orgKey: String): String {
+    internal fun titleWithoutInstitutionPrefix(title: String, orgKey: String): String {
         val sep = if (title.contains(" — ")) " — " else return title
         val prefix = title.substringBefore(sep).trim()
         val normPrefix = CareerEligibility.normalizeForFingerprint(prefix)
@@ -1590,7 +1590,7 @@ object CareerSearchEngine {
         }
     }
 
-    private fun institutionTitleDateKey(hit: Net.Hit): String? {
+    internal fun institutionTitleDateKey(hit: Net.Hit): String? {
         val org = extractInstitutionKey(hit)
         val coreTitle = titleWithoutInstitutionPrefix(hit.title, org)
         val titleKey = duplicateTitleKey(coreTitle)
