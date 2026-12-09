@@ -259,6 +259,7 @@ object CareerDashboardEngine {
             }
         }
 
+        CareerPerf.mark("merge")
         val out = ArrayList<CareerRichListing>(merged.size)
         for ((hit, seenAtRaw, dupCount) in merged) {
             if (!CareerContentClassifier.classify(hit.title, hit.snippet, hit.url).isJobListing) continue
