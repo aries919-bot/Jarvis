@@ -112,7 +112,8 @@ object CareerExpandedEligibility {
     private val secondaryLevelRegex = Regex("""ortaogretim(?:\s*\(lise ve dengi\))? duzeyinde|egitim duzeyi\s*-\s*ortaogretim""")
     // "Ortaogretim (lise) kurumlarinin ... mezun" yazimi: herhangi bir alan ya da adi verilen alan.
     private val anyBranchSecondaryRegex = Regex(
-        """ortaogretim(?:\s*\([^)]{0,30}\))? kurumlarinin herhangi bir alanindan mezun"""
+        """ortaogretim(?:\s*\([^)]{0,30}\))? kurumlarinin herhangi bir alanindan mezun|""" +
+            """herhangi bir ortaogretim kurumundan mezun"""
     )
     private val namedBranchSecondaryRegex = Regex(
         """ortaogretim(?:\s*\([^)]{0,30}\))? kurumlarinin ([a-z][a-z -]{5,80}?) alan(?:i|indan)\b"""
