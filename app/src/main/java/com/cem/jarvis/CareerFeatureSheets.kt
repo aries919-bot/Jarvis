@@ -950,5 +950,41 @@ internal object CareerFeatureSheets {
         box.addView(actionsRow2)
 
         parent.addView(box, lp(activity, bottomDp = 10))
+
+        // Çok kadrolu ilanlarda her kadronun kendi şartları ve 9 kriter sonucu (tek kadrolu ilanda liste boş).
+        val kadros = CareerKadroParser.evaluateAll(hit.title, hit.snippet, hit.url, fullBodyText, extProfile)
+        if (kadros.isNotEmpty()) {
+            val kBox = CareerUiComponents.glassPanel(activity)
+            kBox.addView(lbl("KADROLAR (${kadros.size}) · şartlar kadro başına", 11f, true, t.accentText), lp(activity, bottomDp = 4))
+            kadros.forEach { k ->
+                val kColor = when (k.result.verdict) {
+                    ExpandedVerdict.SUITABLE -> t.green
+                    ExpandedVerdict.PARTIAL -> t.accentText
+                    ExpandedVerdict.MISSING_DOC_CHECK -> t.amber
+                    ExpandedVerdict.NOT_ELIGIBLE, ExpandedVerdict.LOW_MATCH -> t.red
+                    ExpandedVerdict.UNREADABLE -> t.muted
+                }
+                val kRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(Ui.dp(activity, 8), Ui.dp(activity, 6), Ui.dp(activity, 8), Ui.dp(activity, 6))
+                    background = boxBg(t.card2, t.line, 10, activity)
+                }
+                val kTop = Ui.row(activity)
+                val countText = k.entry.count?.let { " · $it kişi" }.orEmpty()
+                kTop.addView(lbl("${k.entry.code} · ${k.entry.title}$countText", 12f, true, t.text), LinearLayout.LayoutParams(0, -2, 1f))
+                kTop.addView(lbl(k.result.labelWithPercent, 11f, true, kColor))
+                kRow.addView(kTop)
+                listOf("Eğitim", "KPSS").forEach { area ->
+                    k.result.criteria.firstOrNull { it.area == area }?.let {
+                        kRow.addView(lbl("$area: ${it.state.label} — ${it.detail}", 10.5f, false, t.text))
+                    }
+                }
+                k.result.criteria
+                    .filter { it.state == CriterionState.NOT_MET && it.area != "Eğitim" && it.area != "KPSS" }
+                    .forEach { kRow.addView(lbl("${it.area}: ${it.detail}", 10.5f, false, t.red)) }
+                kBox.addView(kRow, lp(activity, topDp = 3, bottomDp = 3))
+            }
+            parent.addView(kBox, lp(activity, bottomDp = 10))
+        }
     }
 }
