@@ -4888,6 +4888,7 @@ class CareerActivity : Activity() {
             }.takeIf { it != "--" }
             ?: CareerSourceCatalog.sourceName(hit.url).substringBefore(" – ").trim()
 
+        val officialTerms = CareerOfficialTermsReader.read(documentText ?: meta?.fullCleanText.orEmpty())
         val missingDetailFallback = when {
             !documentText.isNullOrBlank() -> "Belgede bulunamadı"
             meta == null || !meta.isDetailVerified -> "Okunamadı, resmî ilana bak"
@@ -4906,6 +4907,7 @@ class CareerActivity : Activity() {
         val educationText = meta?.education?.takeIf { it.isNotBlank() }
             ?: eligReport.criteria.firstOrNull { it.label.contains("Öğrenim", true) || it.label.contains("Mezuniyet", true) }
                 ?.detail?.takeIf { it.isNotBlank() && !it.contains("tespit edilemedi", true) && !it.contains("belirtilmemiş", true) }
+            ?: officialTerms.education
             ?: missingDetailFallback
 
         fun formatSummaryDate(raw: String?): String {
@@ -4935,6 +4937,7 @@ class CareerActivity : Activity() {
         val aiFindings = careerAiFindings[aiKey] ?: CareerAiFindings()
         val kpssBase = meta?.kpssRequirement?.takeIf { it.isNotBlank() }
             ?: facts.kpssScoreType?.takeIf { it.isNotBlank() }
+            ?: officialTerms.kpss
             ?: missingDetailFallback
         val kpssText = CareerAiDocumentCheck.mergeKpss(kpssBase, summaryDocText, aiFindings)
 
