@@ -13,14 +13,14 @@ son_not() {
 case "${1:-}" in
   durum)
     # En son oturum notunu yazdirir. Her oturum bununla baslar.
-    git fetch -q origin durum
+    git fetch -q origin +refs/heads/durum:refs/remotes/origin/durum
     son="$(son_not)"
     echo ">> En son oturum notu: $son (durum dali)"
     git show "origin/durum:$son"
     ;;
   not)
     # Yeni oturum notunu stdin'den okur, numarayi otomatik verir, durum dalina yazar (force yok).
-    git fetch -q origin durum
+    git fetch -q origin +refs/heads/durum:refs/remotes/origin/durum
     son="$(son_not)"
     n=$(( ${son//[!0-9]/} + 1 ))
     d="$(mktemp -d)"
@@ -35,7 +35,7 @@ case "${1:-}" in
     ;;
   baslat)
     [ -n "${2:-}" ] || { echo "kullanim: is.sh baslat <ad>"; exit 1; }
-    git fetch -q origin
+    git fetch -q origin "+refs/heads/$ARIES_BASE_BRANCH:refs/remotes/origin/$ARIES_BASE_BRANCH"
     if git ls-remote --exit-code --heads origin "is/$2" >/dev/null 2>&1; then
       echo "DUR: is/$2 zaten var. Baska bir bulut bu uzerinde calisiyor olabilir; baska is sec."
       exit 1
