@@ -11,7 +11,7 @@ object CareerKadroRules {
     private val associateRequired = Regex("""\bon ?lisans programlari""")
     private val notStudentRequired = Regex("""aktif orgun egitim ogrencisi""")
     private const val STUDENT_NOTE =
-        "Bu kadro aktif örgün yükseköğretim öğrencisi olmama şartı arıyor; örgün öğrenciysen başvuramazsın."
+        "Aktif örgün yükseköğretim öğrencisi olmama şartı var; örgün öğrenciysen başvuramazsın."
 
     private fun normalize(text: String): String =
         CareerCategoryMapper.normalizeTurkish(text).replace(spaces, " ").replace(gluedDigit, "")
@@ -49,7 +49,9 @@ object CareerKadroRules {
                 check.state == CriterionState.MET -> CriterionState.PARTIAL
                 else -> check.state
             }
-            val detail = listOfNotNull(levelBlock ?: check.detail, STUDENT_NOTE.takeIf { student }).joinToString(" ")
+            // Genel değerlendirme aynı uyarıyı zaten eklemiş olabilir; ikinci kez yazılmaz.
+            val addNote = student && (levelBlock != null || !check.detail.contains(STUDENT_NOTE))
+            val detail = listOfNotNull(levelBlock ?: check.detail, STUDENT_NOTE.takeIf { addNote }).joinToString(" ")
             check.copy(state = state, detail = detail)
         }
         val verdict = when {

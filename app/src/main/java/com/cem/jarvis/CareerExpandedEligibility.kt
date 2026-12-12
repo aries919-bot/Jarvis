@@ -118,6 +118,10 @@ object CareerExpandedEligibility {
     private val namedBranchSecondaryRegex = Regex(
         """ortaogretim(?:\s*\([^)]{0,30}\))? kurumlarinin ([a-z][a-z -]{5,80}?) alan(?:i|indan)\b"""
     )
+    // Belgede "aktif örgün öğrenci olmamak" şartı geçiyorsa Eğitim satırına uyarı eklenir.
+    private val notStudentRegex = Regex("""aktif orgun egitim ogrencisi""")
+    private const val STUDENT_WARNING =
+        "Aktif örgün yükseköğretim öğrencisi olmama şartı var; örgün öğrenciysen başvuramazsın."
     private val qualCodeRegex = Regex("""\b([1-7]\d{3})\b""")
     private val codeContextBeforeRegex = Regex("""(?:\bnitelik(?:\s+kod)?|\bkod(?:u|lar|lari|larindan|larina|unu|una)?)\s*[:(\-]?\s*(?:\d{4}\s*(?:,|/|-|ve|veya)?\s*)*$""")
     private val codeContextAfterRegex = Regex("""^\)?(?:\s*(?:,|ve|veya|ile)\s*\d{4})*\s*\)?\s*(?:(?:nolu|numarali)\s+)?(?:nitelik\s+)?kod(?:lu|u\b)""")
@@ -360,7 +364,7 @@ object CareerExpandedEligibility {
         val anyBranch = readSecondary && anyBranchSecondaryRegex.containsMatchIn(norm)
         val secondaryInDocument = eduState == CriterionState.UNKNOWN && secondaryLevelRegex.containsMatchIn(norm)
         val matchedBranch = if (secondaryInDocument) matchingBranch(combinedRaw, profile.cvText) else null
-        val eduDetail = when {
+        val eduDetailBase = when {
             requiresTitle -> "İlan akademik unvan, doktora veya kurumda görevli olma şartı arıyor; profilinizde bu yok."
             requiresFormal && !profile.formalEducation -> "İlanda örgün öğretim şartı geçiyor; profiliniz örgün olarak işaretli değil."
             namedBranch != null -> "Belgede alanınız ($namedBranch) için lise kadrosu geçiyor; o kadronun diğer şartlarını kontrol edin."
@@ -369,6 +373,7 @@ object CareerExpandedEligibility {
             secondaryInDocument -> "Belgede ortaöğretim (lise) düzeyi geçiyor; bölüm/dal şartını belgedeki tabloyla karşılaştırın."
             else -> baseEdu?.detail ?: "Eğitim düzeyi (${profile.educationLevel.label}) ile karşılaştırıldı."
         }
+        val eduDetail = if (notStudentRegex.containsMatchIn(norm)) "$eduDetailBase $STUDENT_WARNING" else eduDetailBase
         val shownEduState = when {
             namedBranch != null || anyBranch || matchedBranch != null -> CriterionState.MET
             secondaryInDocument -> CriterionState.PARTIAL
@@ -460,7 +465,9 @@ object CareerExpandedEligibility {
             .flatMap { it.groupValues[1].split(' ', ',').asSequence() }
             .mapNotNull { CareerCityFilter.extractCityOrNull(it, "", "") }
             .distinct().toList()
-        val cityInListing = CareerCityFilter.extractCityOrNull(title, snippet, url)
+        // Adında il geçmeyen üniversite ilanında (Munzur gibi) görev yeri rektörlüğün ilidir.
+        val cityInListing = CareerDocumentFacts.universityCity(norm)
+            ?: CareerCityFilter.extractCityOrNull(title, snippet, url)
         val resNorm = CareerCategoryMapper.normalizeTurkish(profile.residenceCity)
         // Serbest metin: "Malatya / Yeşilyurt" -> Malatya. İl adı bulunamazsa kesin hüküm verilmez.
         val userProvince = CareerCityFilter.extractCityOrNull(profile.residenceCity, "", "")
