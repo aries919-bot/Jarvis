@@ -83,10 +83,10 @@ object CareerKadroParser {
                 snippet = snippet,
                 url = url,
                 fullBodyText = shared + "\n" + entry.title + "\n" + entry.text,
-                profile = profile,
+                profile = CareerKadroRules.profileFor(entry.text, profile),
                 nowYear = nowYear
             )
-            KadroEvaluation(entry, result)
+            KadroEvaluation(entry, CareerKadroRules.apply(entry.text, profile, result))
         }
     }
 
