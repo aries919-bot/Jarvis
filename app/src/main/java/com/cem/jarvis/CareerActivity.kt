@@ -1726,7 +1726,6 @@ class CareerActivity : Activity() {
         existingDashboardSig: String
     ): PreparedListingsSnapshot {
         CareerListingDetailStore.prewarm(prefs)
-        CareerPerf.start()
         val nowMs = System.currentTimeMillis()
         val savedUrls = collectSavedUrlSetBg()
         val eligProfile = CareerEligibility.profileFromCvAndPrefs(cvSnapshot, prefs)
@@ -1753,9 +1752,7 @@ class CareerActivity : Activity() {
             todayOverview = existingRich.todayOverview
         } else {
             // S56: tek hesaplama; açık ve son 14 günde süresi dolan ilanlar birlikte gelir, sonra ayrılır.
-            CareerPerf.mark("pre")
             val allRich = CareerDashboardEngine.collectRichListings(prefs, hits, nowMs, recentExpiredDays = 14)
-            CareerPerf.mark("rich")
             val passesFilters: (CareerRichListing) -> Boolean = {
                 CareerCityFilter.matchesLocation(it.hit.title, it.hit.snippet, it.hit.url, placeText) &&
                     CareerDashboardEngine.matchesTargetMode(prefs, it.hit, targetMode, cvSnapshot)
@@ -1763,17 +1760,13 @@ class CareerActivity : Activity() {
             val filteredRich = allRich.filter { !it.deadlineSummary.isExpired && passesFilters(it) }
             richListings = filteredRich
             val pastExpiredRich = allRich.filter { it.deadlineSummary.isExpired && passesFilters(it) }
-            CareerPerf.mark("filtRich")
             dayBuckets = CareerDashboardEngine.buildDayBuckets(
                 filteredRich + pastExpiredRich, dayCount = 14, nowMillis = nowMs, daysBack = 14
             )
-            CareerPerf.mark("buckets")
             urgentSummary = CareerDashboardEngine.buildUrgentSummary(filteredRich, nowMillis = nowMs)
-            CareerPerf.mark("urgent")
             todayOverview = CareerDashboardEngine.buildTodayOverview(prefs, filteredRich, urgentSummary, nowMillis = nowMs)
         }
 
-        CareerPerf.mark("today")
         val jobHits = ArrayList<Net.Hit>(hits.size)
         val divertedItems = ArrayList<DivertedRecordItem>()
         hits.forEach { hit ->
@@ -1798,14 +1791,12 @@ class CareerActivity : Activity() {
         fun isMainFeedCandidate(hit: Net.Hit): Boolean =
             hasFutureDeadline(hit) && hasDirectSource(hit)
 
-        CareerPerf.mark("classify")
         val activeJobs = jobHits.filterNot(::isInactive)
         val expiredCount = jobHits.size - activeJobs.size
         val cityFilteredJobs = activeJobs.filter {
             CareerCityFilter.matchesLocation(it.title, it.snippet, it.url, placeText)
         }
         val futureDeadlineCount = cityFilteredJobs.count(::isMainFeedCandidate)
-        CareerPerf.mark("cityFilt")
         val resolvedEduFilter = CareerEducationFilter.entries.getOrElse(eduFilter) { CareerEducationFilter.ALL }
         val sectorHits = cityFilteredJobs.filter {
             CareerDashboardEngine.matchesTargetMode(prefs, it, targetMode, cvSnapshot) &&
@@ -1818,7 +1809,6 @@ class CareerActivity : Activity() {
                     }.getOrNull()
                 )
         }
-        CareerPerf.mark("sector")
         val eligibleHits = when (tabFilter) {
             1 -> sectorHits.filter(::isMainFeedCandidate)
             else -> sectorHits
@@ -1831,7 +1821,6 @@ class CareerActivity : Activity() {
             nowMillis = nowMs,
             sortByDeadlineFirst = advFilter.sortByDeadlineFirst
         )
-        CareerPerf.mark("sort")
         val extProfile = CareerExpandedEligibility.loadProfile(prefs)
         val profileStamp = prefs.getString("career_extended_profile_v1", "").orEmpty().hashCode()
         val dayStamp = CareerDashboardEngine.startOfDayMillis(nowMs)
@@ -2122,7 +2111,6 @@ class CareerActivity : Activity() {
                 existingDashboardSig = ""
             )
             if (!warmOk && loaded.isNotEmpty()) {
-                CareerPerf.mark("cards"); runOnUiThread { android.widget.Toast.makeText(this, CareerPerf.log, android.widget.Toast.LENGTH_LONG).show() }
                 warmHits = loaded; warmSnap = snapshot; warmDup = dupMap; warmKey = warmKeyNow
             }
             runOnUiThread {
