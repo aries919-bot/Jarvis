@@ -863,7 +863,7 @@ internal object CareerFeatureSheets {
             title = hit.title,
             snippet = hit.snippet,
             url = hit.url,
-            fullBodyText = fullBodyText,
+            fullBodyText = CareerSummaryTerms.merge(fullBodyText, educationText, kpssText),
             profile = extProfile
         )
 
