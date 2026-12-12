@@ -13,6 +13,20 @@ object CareerDocumentFacts {
     private val inPersonDeadlineRegex = Regex("""(?s)aday\s+basvuru\s+bilgileri.{0,400}?en\s+gec\s+(\d{1,2}\.\d{1,2}\.\d{4})""")
     private val tableDutyRegex =Regex("""\b([a-z]+) (?:adli tip (?:grup baskanlig|sube mudurlug)|merkez teskilati)""")
     private val softWrapRegex = Regex("""(?<![.:;])\n(?=\p{Ll})""")
+    /** Adında il geçmeyen üniversiteler; yalnız ilanı veren rektörlük için kullanılır. */
+    private val universityCities = mapOf(
+        "munzur" to "Tunceli",
+        "inonu" to "Malatya",
+        "firat" to "Elazığ",
+        "dicle" to "Diyarbakır",
+        "harran" to "Şanlıurfa",
+        "cukurova" to "Adana",
+        "erciyes" to "Kayseri"
+    )
+    private val rectorateRegex = Regex("""\b([a-z]+) universitesi rektorlug""")
+
+    internal fun universityCity(norm: String): String? =
+        rectorateRegex.findAll(norm).mapNotNull { universityCities[it.groupValues[1]] }.firstOrNull()
 
     fun apply(base: CareerParsedListingMetadata?, url: String, title: String, text: String): CareerParsedListingMetadata {
         val norm = CareerCategoryMapper.normalizeTurkishFull(text)
@@ -75,6 +89,7 @@ object CareerDocumentFacts {
             .mapNotNull { CareerCityFilter.extractCityOrNull(it.groupValues[1], "", "") }
             .distinct().toList()
             .takeIf { it.isNotEmpty() }?.joinToString(", ")
+            ?: universityCity(norm)
 
     /** Her puan türü alt alta, en az puanıyla. Hiçbirinin tabanı okunamazsa tür listesi aynen kalır. */
     fun kpssSummary(requirement: String, documentText: String): String {
