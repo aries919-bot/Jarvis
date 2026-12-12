@@ -406,6 +406,7 @@ object CareerExpandedEligibility {
             requiredScore != null && effKpssScore != null -> "Taban ${requiredScore.toInt()} puan · Profil ($kpssReqType): $effKpssScore."
             requiredScore != null -> "En az ${requiredScore.toInt()} KPSS puanı isteniyor; profil puanınızı girin."
             kpssUnread -> "Puan türü ve taban puan okunamadı; resmî ilandan teyit edin."
+            requiredScore == null && effKpssScore != null -> "Puan türü okundu ($kpssReqType) ama taban puan okunamadı; resmî ilandan teyit edin."
             else -> "KPSS puan türü ve taban puanı resmî ilandan teyit edin."
         }
         checks += ExpandedCriterionCheck("KPSS", kpssState, kpssDetail)
