@@ -92,7 +92,15 @@ object CareerKadroParser {
 
     private val itemStart = Regex("""^[a-zçğıöşü]\s?[-–)]\s*""", RegexOption.IGNORE_CASE)
     private val headingStart = Regex("""^\d{1,2}\s?[-–.]\s?\S""")
-    private const val MAX_ITEM = 170
+    private const val MAX_ITEM = 400
+
+    /** Uzun maddeyi kelime ortasında kesmez: sığmazsa son boşlukta keser ve "…" ekler. */
+    internal fun clipItem(text: String, max: Int = MAX_ITEM): String {
+        if (text.length <= max) return text
+        val space = text.lastIndexOf(' ', max)
+        val end = if (space >= max / 2) space else max
+        return text.substring(0, end).trimEnd(' ', ',', ';', '-') + "…"
+    }
 
     /** "4-İLAN EDİLEN POZİSYONLAR İÇİN;" gibi numaralı büyük harfli bölüm başlığı (OCR küçük harf karıştırsa da). */
     private fun isSectionHeading(line: String): Boolean {
@@ -115,7 +123,7 @@ object CareerKadroParser {
             if (items.isEmpty() || itemStart.containsMatchIn(line)) items += StringBuilder(line)
             else items.last().append(' ').append(line)
         }
-        return items.map { it.toString().take(MAX_ITEM) }.filter { it.length >= 6 }.take(max)
+        return items.map { clipItem(it.toString()) }.filter { it.length >= 6 }.take(max)
     }
 
     /** Kod satırı ve altındaki kadro metinleri çıkarılınca kalan ortak (genel şartlar) metin. */
