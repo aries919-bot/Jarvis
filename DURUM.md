@@ -1,25 +1,17 @@
-# DURUM (kaldigimiz yer)
+# DURUM
 
-## Son guncelleme: 1 Kasim 2026
+Bu dosya durum TUTMAZ (eskiyip yaniltiyordu). Guncel durum icin:
 
-## Bitti
-- OpenCode ajan duzeni: Build, Plan, Kucuk, Guclu, Denetci; yedek zincir calisiyor
-- G1 Notif.kt yamasi ~/Jarvis te uygulandi (commit/derleme yok)
-- G2 yamasi push edildi (4dc7377), Actions sonucu ve canli test bekliyor
-- G7 ve G8 kodda var (4794de1)
-- Deploy: main e git push, GitHub Actions otomatik
+    bash is.sh durum
 
-## Yapilmadi
-- G3-G6, G15 (tema, ekran kapanmamasi): kodda yok
-- G16 GOREVLER.md de yok
-- Android dosyalari henuz okunmadi
+Komut, durum dalindaki en son SNN_DURUM.md notunu yazdirir. Kod dali, yapilanlar ve siradaki isler orada.
 
-## Siradaki
-- Actions yesil mi, Telegram canli test
-- Worker hatalari: zaman asimi, 15+ karakter yonlendirme, hata bildirimi, oy kimligi, gizlilik maskesi, /arastir waitUntil
+Ilk oturum notu yazilirken sablon (bash is.sh not < dosya):
 
-## Kurallar
-- Anahtarlar sohbete yazilmaz, read -s ile girilir
-- Evren e Ai.kt ve docs/ verilmez
-- Her tur sonrasi git status --short, sonra /new
-- Termux ta wrangler ve /tmp yok
+    # SNN durum (tarih)
+    Kod dali: is/...  | Son commit: ...  | Derleme: Actions run ... basarili/kirmizi/yok
+    Yapildi: kisa maddeler (commit SHA ile)
+    Siradaki: 1) ... 2) ...   (bensiz calisan bulut bu listeyi yukaridan asagi yapar)
+    Dikkat/risk: ...   Cem'e soru: ...
+
+Kurallar AGENTS.md'de. Anahtarlar sohbete yazilmaz.
