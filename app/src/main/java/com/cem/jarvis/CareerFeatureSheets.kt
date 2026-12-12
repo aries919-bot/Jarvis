@@ -982,6 +982,10 @@ internal object CareerFeatureSheets {
                 k.result.criteria
                     .filter { it.state == CriterionState.NOT_MET && it.area != "Eğitim" && it.area != "KPSS" }
                     .forEach { kRow.addView(lbl("${it.area}: ${it.detail}", 10.5f, false, t.red)) }
+                CareerKadroParser.conditionLines(k.entry).takeIf { it.isNotEmpty() }?.let { lines ->
+                    kRow.addView(lbl("Şartlar:", 10.5f, true, t.muted), lp(activity, topDp = 4))
+                    lines.forEach { kRow.addView(lbl("• $it", 10.5f, false, t.text)) }
+                }
                 kBox.addView(kRow, lp(activity, topDp = 3, bottomDp = 3))
             }
             parent.addView(kBox, lp(activity, bottomDp = 10))
