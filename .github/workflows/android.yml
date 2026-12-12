@@ -2,16 +2,16 @@ name: Android APK
 on:
   workflow_dispatch:
   pull_request:
-    branches: [ kariyer-modulu, is/nitelik-yas-iptal ]
   push:
-    branches: [ is/nitelik-yas-iptal, apk-build-20261202, main, master, film-dizi-v2, kariyer-modulu, aries-career-monitor, career-ui-dedup-separation, is/kamu-kariyer-arama-ayristirma, is/kadro-radari-ve-kpss-2026-2, is/kariyer-platform-derinlestirme, is/1-18-kariyer-guvenilirlik-ve-akilli-tarih, is/1-19-ilan-duyuru-ayrimi-sirket-arastirmasi, is/1-20-kariyer-ilan-dogrulama, is/1-20-tarih-ayristirma-duzeltmesi, is/aries-document-kpss-20261203 ]
+    # Elle liste yok: her yeni is/fix/feat dali otomatik derlenir ve test edilir.
+    branches: [ 'is/**', 'fix/**', 'feat/**' ]
 
 # Keep workflow permissions minimal; checkout needs repository contents read access.
 permissions:
   contents: read
 
 concurrency:
-  # PR updates may supersede older PR checks. Never cancel an active push build on kariyer-modulu.
+  # PR updates may supersede older PR checks. Never cancel an active push build.
   group: android-apk-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
