@@ -6,6 +6,42 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CareerKadroParserTest {
+    private val munzurLike = """
+        3- İLAN EDİLEN POZİSYONLAR VE ARANAN NİTELİKLER
+        MÜ-1- MÜHENDİS (Bilgisayar Mühendisliği) - (Erkek/Kadın) - (1 Kişi)
+        a-Yükseköğretim Kurumlarının Bilgisayar Mühendisliği,
+        Yazılım Mühendisliği lisans programlarının birinden mezun olmak.
+        b- 2026 KPSS P3 Puan Türünde En az 60 Puan almış olmak.
+        MÜ-2- DESTEK PERSONELİ (Şoför) -(Erkek) -(1 Kişi)
+        a- Herhangi bir ortaöğretim kurumundan mezun olmak.
+        b- 2026 KPSS P94 Puan Türünde En az 60 Puan almış olmak.
+        fYükseköğretim Kurumlarında aktif örgün eğitim öğrencisi
+        olarak kaydı bulunmamak.
+        MÜ5- DESTEK PERSONELİ (Temizlik) -(Erkek) -(1 Kiş)
+        a- Herhangi bir ortaöğretim kurumundan mezun olmak;
+        4-İLAN EDİLEN POZiSYONLAR İÇİN;
+        a) BAŞVURU ŞEKLİ
+        1- Başvuru süresi 15 gündür.
+    """.trimIndent()
+
+    @Test
+    fun kadroSartlariKadroBasinaVeGenelBolumKarismadan() {
+        val list = CareerKadroParser.parse(munzurLike)
+        assertEquals(listOf("MÜ-1", "MÜ-2", "MÜ-5"), list.map { it.code })
+        assertEquals(listOf(1, 1, 1), list.map { it.count })
+        assertEquals("MÜHENDİS (Bilgisayar Mühendisliği) - (Erkek/Kadın)", list[0].title)
+        val m1 = CareerKadroParser.conditionLines(list[0])
+        assertEquals(2, m1.size)
+        assertTrue(m1[0].startsWith("a-Yükseköğretim") && m1[0].contains("Yazılım Mühendisliği"))
+        assertTrue(m1[1].contains("P3"))
+        val m2 = CareerKadroParser.conditionLines(list[1])
+        assertEquals(2, m2.size)
+        assertTrue(m2[0].contains("ortaöğretim") && m2[1].contains("P94"))
+        // OCR'da "-" düşmüş satır ("fYüksek...") önceki maddeye eklenir, genel bölüm (başvuru şekli) listeye girmez
+        assertTrue(m2[1].contains("örgün eğitim öğrencisi olarak kaydı bulunmamak"))
+        assertTrue(m2.none { it.contains("Başvuru süresi") || it.contains("BAŞVURU ŞEKLİ") })
+    }
+
     private val body = """
         Genel şartlar: Türk vatandaşı olmak.
         MÜ-1 Mühendis (Bilgisayar) 1 kişi

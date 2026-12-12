@@ -21,9 +21,11 @@ data class KadroEvaluation(
  */
 object CareerKadroParser {
     private val codeLine = Regex(
-        """^\s*([A-ZÇĞİÖŞÜ]{1,5}\s?-\s?\d{1,3})(?![\d-])[\s:.\-–)]*(.*)$"""
+        // "MÜ-1 ...", "MÜ-1- MÜHENDİS ..." ve OCR'da tire düşmüş "MÜ5- ..." biçimleri; "MÜ-1-2" gibi aralık değil.
+        """^\s*([A-ZÇĞİÖŞÜ]{1,5}\s?-\s?\d{1,3}|[A-ZÇĞİÖŞÜ]{2,5}\d{1,3})(?!\d)(?!-\d)[\s:.\-–)]*(.*)$"""
     )
-    private val countRegex = Regex("""(\d{1,3})\s*(?:kişi|adet|kadro)""", RegexOption.IGNORE_CASE)
+    private val countRegex = Regex("""(\d{1,3})\s*(?:kişi|kiş|kis|adet|kadro)""", RegexOption.IGNORE_CASE)
+    private val emptyParens = Regex("""\(\s*\)""")
     private const val MAX_TITLE = 90
 
     fun parse(text: String): List<KadroEntry> {
@@ -39,16 +41,19 @@ object CareerKadroParser {
             val m = codeLine.matchEntire(line)
             if (m != null) {
                 val code = m.groupValues[1].replace(Regex("""\s+"""), "").uppercase()
+                    .replace(Regex("""([A-ZÇĞİÖŞÜ])(\d)"""), "$1-$2") // OCR'da düşen tire: "MÜ5" -> "MÜ-5"
                 val rest = m.groupValues[2].trim()
                 val acc = byCode.getOrPut(code) {
                     order += code
                     Acc("", null, StringBuilder())
                 }
                 if (acc.count == null) acc.count = countRegex.find(rest)?.groupValues?.get(1)?.toIntOrNull()
-                val cleanTitle = rest.replace(countRegex, "").trim(' ', '-', '–', ',', ';', ':', '.')
+                val cleanTitle = rest.replace(countRegex, "").replace(emptyParens, "").trim(' ', '-', '–', ',', ';', ':', '.')
                 if (acc.title.isBlank() && cleanTitle.isNotBlank()) acc.title = cleanTitle.take(MAX_TITLE)
                 acc.body.append(line).append('\n')
                 current = acc
+            } else if (isSectionHeading(line)) {
+                current = null // numaralı genel bölüm başladı; son kadroya ait değil
             } else {
                 current?.body?.append(line)?.append('\n')
             }
@@ -83,6 +88,34 @@ object CareerKadroParser {
             )
             KadroEvaluation(entry, result)
         }
+    }
+
+    private val itemStart = Regex("""^[a-zçğıöşü]\s?[-–)]\s*""", RegexOption.IGNORE_CASE)
+    private val headingStart = Regex("""^\d{1,2}\s?[-–.]\s?\S""")
+    private const val MAX_ITEM = 170
+
+    /** "4-İLAN EDİLEN POZİSYONLAR İÇİN;" gibi numaralı büyük harfli bölüm başlığı (OCR küçük harf karıştırsa da). */
+    private fun isSectionHeading(line: String): Boolean {
+        if (!headingStart.containsMatchIn(line)) return false
+        val letters = line.filter { it.isLetter() }
+        return letters.length >= 8 && letters.count { it.isUpperCase() } >= letters.length * 0.8
+    }
+
+    /**
+     * Kadronun kendi şart maddeleri: kod/unvan satırları atılır, "a- ..." ile başlayan her madde tek satır olur,
+     * taşan satırlar önceki maddeye eklenir. Numaralı bölüm başlığında (örn. "5-DİĞER AÇIKLAMALAR") durur;
+     * böylece belgenin genel bölümleri son kadroya karışmaz.
+     */
+    fun conditionLines(entry: KadroEntry, max: Int = 8): List<String> {
+        val items = ArrayList<StringBuilder>()
+        for (raw in entry.text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty() || codeLine.matches(line)) continue
+            if (isSectionHeading(line)) break
+            if (items.isEmpty() || itemStart.containsMatchIn(line)) items += StringBuilder(line)
+            else items.last().append(' ').append(line)
+        }
+        return items.map { it.toString().take(MAX_ITEM) }.filter { it.length >= 6 }.take(max)
     }
 
     /** Kod satırı ve altındaki kadro metinleri çıkarılınca kalan ortak (genel şartlar) metin. */
