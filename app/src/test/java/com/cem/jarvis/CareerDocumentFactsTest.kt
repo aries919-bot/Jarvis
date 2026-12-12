@@ -22,6 +22,25 @@ class CareerDocumentFactsTest {
     private fun facts() = CareerDocumentFacts.apply(null, "https://example.invalid/ilan", "Örnek Alım", sample)
 
     @Test
+    fun kariyerKapisiWithInPersonDeliveryShowsTheExtraStep() {
+        val text = """
+            Adaylar başvurularını e-Devlet kapısı üzerinden Kariyer Kapısı platformundan yapacaklardır.
+            Başvuru sonrasında indirebilecekleri "Aday Başvuru Bilgileri" dokümanını en
+            geç 25.12.2026 tarihi mesai bitimine (saat 17:00) kadar Üniversitemiz Personel Daire
+            Başkanlığına şahsen teslim etmeleri gerekmektedir.
+        """.trimIndent()
+        val meta = CareerDocumentFacts.apply(null, "https://example.invalid/ilan", "Örnek", text)
+        assertEquals("e-Devlet / Kariyer Kapısı · başvuru çıktısı şahsen teslim (en geç 25.12.2026)", meta.applicationMethod)
+    }
+
+    @Test
+    fun kariyerKapisiWithoutInPersonDeliveryStaysPlain() {
+        val text = "Adaylar başvurularını Kariyer Kapısı üzerinden e-Devlet ile yapacaktır."
+        val meta = CareerDocumentFacts.apply(null, "https://example.invalid/ilan", "Örnek", text)
+        assertEquals("e-Devlet / Kariyer Kapısı", meta.applicationMethod)
+    }
+
+    @Test
     fun documentFillsSummaryFields() {
         val meta = facts()
         assertTrue(meta.education.orEmpty().startsWith("Ortaöğretim / Lise"))

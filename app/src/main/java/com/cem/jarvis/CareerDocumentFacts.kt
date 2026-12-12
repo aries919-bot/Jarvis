@@ -8,7 +8,10 @@ object CareerDocumentFacts {
     private val fieldRegex = Regex("""(?m)^\s*([^\n;:.]{5,90}?)\s+Alan(?:ı|ının)\s*;""")
     private val iskurApplicationRegex = Regex("""basvuru\w*[^.]{0,200}?(?:calisma ve is kurumu|\biskur\b)""")
     private val workProvinceRegex = Regex("""\b([a-z]+) (?:bolge mudurlug|calisma ve is kurumu il mudurlugu)""")
-    private val tableDutyRegex = Regex("""\b([a-z]+) (?:adli tip (?:grup baskanlig|sube mudurlug)|merkez teskilati)""")
+    /** Online başvurudan sonra "Aday Başvuru Bilgileri" çıktısının şahsen teslimi isteniyorsa. */
+    private val inPersonRegex = Regex("""(?s)aday\s+basvuru\s+bilgileri.{0,300}?sahsen\s+teslim""")
+    private val inPersonDeadlineRegex = Regex("""(?s)aday\s+basvuru\s+bilgileri.{0,400}?en\s+gec\s+(\d{1,2}\.\d{1,2}\.\d{4})""")
+    private val tableDutyRegex =Regex("""\b([a-z]+) (?:adli tip (?:grup baskanlig|sube mudurlug)|merkez teskilati)""")
     private val softWrapRegex = Regex("""(?<![.:;])\n(?=\p{Ll})""")
 
     fun apply(base: CareerParsedListingMetadata?, url: String, title: String, text: String): CareerParsedListingMetadata {
@@ -52,9 +55,15 @@ object CareerDocumentFacts {
         }
     }
 
+    private fun inPersonStep(norm: String): String {
+        if (!inPersonRegex.containsMatchIn(norm)) return ""
+        val deadline = inPersonDeadlineRegex.find(norm)?.groupValues?.get(1)
+        return " · başvuru çıktısı şahsen teslim" + if (deadline != null) " (en geç $deadline)" else ""
+    }
+
     private fun applicationMethod(norm: String): String? = when {
         norm.contains("mebakbis.meb.gov.tr") -> "MEBAKBİS (mebakbis.meb.gov.tr/basvuru) · e-Devlet girişi"
-        norm.contains("kariyer kapisi") || norm.contains("isealimkariyerkapisi") -> "e-Devlet / Kariyer Kapısı"
+        norm.contains("kariyer kapisi") || norm.contains("isealimkariyerkapisi") -> "e-Devlet / Kariyer Kapısı" + inPersonStep(norm)
         iskurApplicationRegex.containsMatchIn(norm) ->
             if (norm.contains("online") || norm.contains("internet sitesi uzerinden")) "İŞKUR (online veya il müdürlüğü)" else "İŞKUR"
         else -> null
