@@ -36,6 +36,31 @@ object CareerPositionParser {
     private val countRegex = Regex("""(\d+) ([a-z][a-z ]*?)(?=,| ve \d| ile |$)""")
     private val namedFieldRegex = Regex("""(?:kurumlarinin|dallari ile|,) ([a-z][a-z -]{5,80}?) alan""")
 
+    /** Kod ("MÜ-1") ile ayrılmış kadroları, Doğa Koruma düzenindeki kompakt satırlara çevirir. */
+    fun fromKadros(entries: List<KadroEntry>): List<CareerPosition> = entries.map { e ->
+        val flat = e.text.replace(spaceRegex, " ").trim()
+        val base = position(e.title, "", flat, emptyMap())
+        val norm = CareerCategoryMapper.normalizeTurkish(flat)
+        val level = if (base.level != CareerPositionLevel.UNKNOWN) base.level else when {
+            norm.contains("on lisans") -> CareerPositionLevel.ASSOCIATE
+            norm.contains("lisans") -> CareerPositionLevel.BACHELOR
+            norm.contains("ortaogretim") || norm.contains("lise ") -> CareerPositionLevel.HIGH_SCHOOL
+            else -> CareerPositionLevel.UNKNOWN
+        }
+        val kpss = Regex("""kpss ?\(?p ?-?(\d{1,3})\)?[^0-9]{0,60}?(\d{2})""").find(norm)
+        val extra = if (base.extraConditions.isNotEmpty()) base.extraConditions else
+            e.text.lines().drop(1).map { it.trim() }.filter { it.length > 12 && !CareerCategoryMapper.normalizeTurkish(it).contains("kpss") }
+        base.copy(
+            level = level,
+            anyField = base.anyField || norm.contains("herhangi bir"),
+            kpssType = base.kpssType ?: kpss?.let { "P" + it.groupValues[1] },
+            kpssMin = base.kpssMin ?: kpss?.groupValues?.get(2)?.toIntOrNull(),
+            extraConditions = extra,
+            quota = e.count,
+            groupQuota = null
+        )
+    }
+
     fun parse(text: String): List<CareerPosition> {
         val flat = text.replace(spaceRegex, " ").trim()
         val headings = headingRegex.findAll(flat).toList()
