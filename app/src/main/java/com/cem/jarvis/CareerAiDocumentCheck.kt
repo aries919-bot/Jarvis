@@ -121,7 +121,7 @@ object CareerAiDocumentCheck {
             val ai = findings.kpssMinimums[type]
             when {
                 rule != null && ai != null && rule != ai -> "$type: en az $rule (AI: $ai, teyit et)"
-                rule != null && ai != null -> "$type: en az $rule ✓"
+                rule != null && ai != null -> "$type: en az $rule (AI de aynı okudu)"
                 rule != null -> "$type: en az $rule"
                 ai != null -> "$type: en az $ai (AI)"
                 else -> "$type: tabanı teyit et"
