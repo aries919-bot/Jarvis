@@ -2643,6 +2643,70 @@ class CareerActivity : Activity() {
     }
 
     /** Takipteki kayıttan ilan ayrıntı sayfasını yeniden açar (şartlar, kadrolar, özet). */
+    private val compareQueue = ArrayList<Triple<String, String, String>>() // url, title, snippet
+
+    private fun toggleCompare(title: String, url: String, snippet: String) {
+        val existing = compareQueue.indexOfFirst { it.first == url }
+        if (existing >= 0) {
+            compareQueue.removeAt(existing)
+            Toast.makeText(this, "Karşılaştırmadan çıkarıldı.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (compareQueue.size >= 2) compareQueue.removeAt(0)
+        compareQueue.add(Triple(url, title, snippet))
+        if (compareQueue.size < 2) {
+            Toast.makeText(this, "Eklendi. Karşılaştırmak için ikinci bir ilan seç.", Toast.LENGTH_LONG).show()
+        } else {
+            showCompareSheet(compareQueue[0], compareQueue[1])
+        }
+    }
+
+    private fun compareColumn(entry: Triple<String, String, String>): List<String> {
+        val (url, title, snippet) = entry
+        val meta = CareerListingDetailStore.get(prefs, url)
+        val facts = CareerListingIntelligence.analyze(title, snippet, url)
+        val institution = meta?.institution?.takeIf { it.isNotBlank() }
+            ?: CareerSourceCatalog.sourceName(url).substringBefore(" – ").trim()
+        val special = CareerCompare.specialConditions(facts.requirementSignals, meta?.fullCleanText)
+        return listOf(
+            CareerCompare.dash(institution),
+            CareerCompare.dash(CareerTextCleaner.cleanTitle(title).ifBlank { title }),
+            CareerCompare.dash(meta?.quota ?: facts.quotaText),
+            CareerCompare.dash(meta?.workLocation ?: CareerCityFilter.extractCityOrNull(title, snippet, url)),
+            CareerCompare.dash(meta?.deadlineDate ?: facts.explicitDeadline),
+            CareerCompare.dash(meta?.education),
+            CareerCompare.dash(meta?.kpssRequirement ?: facts.kpssScoreType),
+            CareerCompare.dash(meta?.applicationMethod ?: facts.applicationChannel),
+            if (special.isEmpty()) "—" else special.joinToString("\n") { "• $it" }
+        )
+    }
+
+    private fun showCompareSheet(a: Triple<String, String, String>, b: Triple<String, String, String>) {
+        val labels = listOf(
+            "Kurum", "Unvan", "Kontenjan", "Görev yeri", "Son başvuru",
+            "Öğrenim", "KPSS", "Başvuru yeri", "Özel şartlar"
+        )
+        val colA = compareColumn(a)
+        val colB = compareColumn(b)
+        UiEffects.showBottomSheet(this, "İlan karşılaştırma") { body, dlg ->
+            labels.forEachIndexed { i, name ->
+                body.addView(label(name, 12f, true, accentTextColor), params(-1, -2, 0, 8, 0, 2))
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(label(colA[i], 11f, false, primaryText).apply {
+                    setPadding(0, 0, dp(6), 0)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(label(colB[i], 11f, false, primaryText).apply {
+                    setPadding(dp(6), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                body.addView(row)
+            }
+            body.addView(button("Seçimi temizle") {
+                compareQueue.clear()
+                dlg.dismiss()
+            }, params(-1, dp(48), 0, 12, 0, 0))
+        }
+    }
+
     private fun openSavedListingDetail(title: String, url: String, snippet: String) {
         val hit = Net.Hit(title, url, snippet)
         val categoryLabel = CareerCategoryMapper.mapToUiCategory(hit.title, hit.snippet, hit.url)
@@ -7824,6 +7888,13 @@ class CareerActivity : Activity() {
             actions.addView(Ui.iconBtn(this, "more_horiz", "Başvuru işlemleri", 48, 20, Pal.TEXT, Pal.CARD2, Pal.LINE) {
                 UiEffects.showBottomSheet(this, "Başvuru İşlemleri") { body, dlg ->
                     body.addView(label(title, 14f, true, primaryText))
+                    body.addView(button(
+                        if (compareQueue.any { it.first == url }) "Karşılaştırmadan çıkar"
+                        else "Karşılaştırmaya ekle (${compareQueue.size}/2)"
+                    ) {
+                        dlg.dismiss()
+                        toggleCompare(title, url, item.optString("snippet"))
+                    }, params(-1, dp(48), 0, 8, 0, 6))
                     body.addView(button(if (followUpAt > 0L) "Hatırlatmayı düzenle" else "Takip hatırlatması ekle") {
                         dlg.dismiss()
                         chooseFollowUpReminder(url, title, status)
