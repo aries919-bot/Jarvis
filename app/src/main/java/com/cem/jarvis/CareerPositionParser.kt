@@ -36,6 +36,39 @@ object CareerPositionParser {
     private val countRegex = Regex("""(\d+) ([a-z][a-z ]*?)(?=,| ve \d| ile |$)""")
     private val namedFieldRegex = Regex("""(?:kurumlarinin|dallari ile|,) ([a-z][a-z -]{5,80}?) alan""")
 
+    private val knownTitles = listOf(
+        "ziraat muhendisi" to "Ziraat Mühendisi", "gida muhendisi" to "Gıda Mühendisi",
+        "su urunleri muhendisi" to "Su Ürünleri Mühendisi", "balikcilik teknolojisi muhendisi" to "Balıkçılık Teknolojisi Mühendisi",
+        "harita muhendisi" to "Harita Mühendisi", "orman muhendisi" to "Orman Mühendisi", "cevre muhendisi" to "Çevre Mühendisi",
+        "insaat muhendisi" to "İnşaat Mühendisi", "makine muhendisi" to "Makine Mühendisi", "elektrik muhendisi" to "Elektrik Mühendisi",
+        "bilgisayar muhendisi" to "Bilgisayar Mühendisi", "peyzaj mimari" to "Peyzaj Mimarı", "jeoloji muhendisi" to "Jeoloji Mühendisi",
+        "veteriner hekim" to "Veteriner Hekim", "biyolog" to "Biyolog", "avukat" to "Avukat", "kimyager" to "Kimyager",
+        "koruma ve guvenlik gorevlisi" to "Koruma ve Güvenlik Görevlisi", "buro personeli" to "Büro Personeli",
+        "destek personeli" to "Destek Personeli", "sofor" to "Şoför", "asci" to "Aşçı", "temizlik gorevlisi" to "Temizlik Görevlisi",
+        "tekniker" to "Tekniker", "teknisyen" to "Teknisyen", "gemi adami" to "Gemi Adamı", "hemsire" to "Hemşire",
+        "diyetisyen" to "Diyetisyen", "laborant" to "Laborant", "orman muhafaza memuru" to "Orman Muhafaza Memuru"
+    )
+
+    /** Kadro tablosu okunamayan ilanda metinde geçen unvanları ve (varsa) yanındaki sayıyı çıkarır. */
+    fun fromTitles(text: String): List<CareerPosition> {
+        val norm = CareerCategoryMapper.normalizeTurkish(text.replace(spaceRegex, " "))
+        val found = knownTitles.mapNotNull { (key, label) ->
+            // "muhendisi" için "su urunleri muhendisi" gibi daha uzun adın parçası sayılmasın diye sınır kontrolü
+            val re = Regex("(?<![a-z])" + Regex.escape(key) + "(?![a-z])")
+            val m = re.find(norm) ?: return@mapNotNull null
+            val after = Regex("^ ?[:\\-]? ?(\\d{1,3})(?!\\d)").find(norm.substring(m.range.last + 1, minOf(norm.length, m.range.last + 8)))
+            val count = after?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..999 }
+            val degree = Regex("muhendis|hekim|biyolog|avukat|kimyager|mimar").containsMatchIn(key)
+            CareerPosition(
+                name = label, unit = "", education = if (degree) "Lisans" else "",
+                level = if (degree) CareerPositionLevel.BACHELOR else CareerPositionLevel.UNKNOWN,
+                anyField = false, kpssType = if (degree) "P3" else null, kpssMin = null,
+                extraConditions = emptyList(), quota = count, groupQuota = null
+            )
+        }
+        return if (found.size >= 2) found else emptyList()
+    }
+
     /** Kod ("MÜ-1") ile ayrılmış kadroları, Doğa Koruma düzenindeki kompakt satırlara çevirir. */
     fun fromKadros(entries: List<KadroEntry>): List<CareerPosition> = entries.map { e ->
         val flat = e.text.replace(spaceRegex, " ").trim()
