@@ -5152,7 +5152,7 @@ class CareerActivity : Activity() {
                 kpssConditionView?.text = "• Sınav / KPSS: $merged"
                 val aiQuota = found.fields[CareerAiDocumentCheck.FIELD_QUOTA]
                 aiStatus.text = if (aiQuota != null && quotaText != missingDetailFallback &&
-                    quotaText.filter { it.isDigit() } != aiQuota.filter { it.isDigit() }
+                    quotaText.filter { it.isDigit() } != aiQuota.filter { it.isDigit() } && CareerKadroParser.parse(summaryDocText).isEmpty()
                 ) {
                     "AI kontenjanı farklı okudu: $aiQuota. Resmî ilandan teyit et."
                 } else if (found.isEmpty) {
