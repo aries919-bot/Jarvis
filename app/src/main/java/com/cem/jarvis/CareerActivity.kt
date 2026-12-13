@@ -5340,6 +5340,29 @@ class CareerActivity : Activity() {
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
             val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
                 CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
+            }.ifEmpty {
+                val m = meta
+                val f = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url)
+                val edu = m?.education.orEmpty()
+                val en = CareerCategoryMapper.normalizeTurkish(edu)
+                val kp = Regex("p ?(\\d{1,3})").find(CareerCategoryMapper.normalizeTurkish(m?.kpssRequirement ?: f.kpssScoreType.orEmpty()))
+                listOf(CareerPosition(
+                    name = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title },
+                    unit = m?.workLocation.orEmpty(),
+                    education = edu,
+                    level = when {
+                        en.contains("on lisans") -> CareerPositionLevel.ASSOCIATE
+                        en.contains("lisans") -> CareerPositionLevel.BACHELOR
+                        en.contains("ortaogretim") || en.contains("lise") -> CareerPositionLevel.HIGH_SCHOOL
+                        else -> CareerPositionLevel.UNKNOWN
+                    },
+                    anyField = en.contains("herhangi"),
+                    kpssType = kp?.let { "P" + it.groupValues[1] },
+                    kpssMin = null,
+                    extraConditions = CareerCompare.specialConditions(f.requirementSignals, m?.fullCleanText),
+                    quota = Regex("\\d+").find(m?.quota ?: f.quotaText.orEmpty())?.value?.toIntOrNull(),
+                    groupQuota = null
+                ))
             }
             if (positions.isNotEmpty()) addPositionsCard(body, positions)
             val branches = meta?.branches.orEmpty()
@@ -5693,6 +5716,14 @@ class CareerActivity : Activity() {
             body.addView(button("AI ile incele") {
                 dlg.dismiss()
                 confirmReview(hit)
+            }, params(-1, dp(48), 0, 0, 0, 8))
+
+            body.addView(button(
+                if (compareQueue.any { it.first == hit.url }) "Karşılaştırmadan çıkar"
+                else "Karşılaştırmaya ekle (${compareQueue.size}/2)"
+            ) {
+                toggleCompare(hit.title, hit.url, hit.snippet)
+                dlg.dismiss()
             }, params(-1, dp(48), 0, 0, 0, 8))
 
             // 7. ALT EYLEM ÇUBUĞU: Resmî ilan | Uygun muyum? | e-Devlet / İlanı aç
