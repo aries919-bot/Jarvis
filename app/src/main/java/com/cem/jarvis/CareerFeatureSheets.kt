@@ -955,7 +955,15 @@ internal object CareerFeatureSheets {
         val kadros = CareerKadroParser.evaluateAll(hit.title, hit.snippet, hit.url, fullBodyText, extProfile)
         if (kadros.isNotEmpty()) {
             val kBox = CareerUiComponents.glassPanel(activity)
-            kBox.addView(lbl("KADROLAR (${kadros.size}) · şartlar kadro başına", 11f, true, t.accentText), lp(activity, bottomDp = 4))
+            val kList = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = android.view.View.GONE }
+            val kToggle = lbl("KADROLAR (${kadros.size}) · kadro kadro uygunluk ▼ göster", 11f, true, t.accentText)
+            kToggle.setOnClickListener {
+                val open = kList.visibility != android.view.View.VISIBLE
+                kList.visibility = if (open) android.view.View.VISIBLE else android.view.View.GONE
+                kToggle.text = "KADROLAR (${kadros.size}) · kadro kadro uygunluk " + if (open) "▲ gizle" else "▼ göster"
+            }
+            kBox.addView(kToggle, lp(activity, bottomDp = 4))
+            kBox.addView(kList)
             kadros.forEach { k ->
                 val kColor = when (k.result.verdict) {
                     ExpandedVerdict.SUITABLE -> t.green
@@ -986,7 +994,7 @@ internal object CareerFeatureSheets {
                     kRow.addView(lbl("Şartlar:", 10.5f, true, t.muted), lp(activity, topDp = 4))
                     lines.forEach { kRow.addView(lbl("• $it", 10.5f, false, t.text)) }
                 }
-                kBox.addView(kRow, lp(activity, topDp = 3, bottomDp = 3))
+                kList.addView(kRow, lp(activity, topDp = 3, bottomDp = 3))
             }
             parent.addView(kBox, lp(activity, bottomDp = 10))
         }
