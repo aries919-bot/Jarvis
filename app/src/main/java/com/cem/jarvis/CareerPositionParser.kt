@@ -56,9 +56,8 @@ object CareerPositionParser {
             // "muhendisi" için "su urunleri muhendisi" gibi daha uzun adın parçası sayılmasın diye sınır kontrolü
             val re = Regex("(?<![a-z])" + Regex.escape(key) + "(?![a-z])")
             val m = re.find(norm) ?: return@mapNotNull null
-            val before = Regex("(\\d{1,3}) ?$").find(norm.substring(maxOf(0, m.range.first - 6), m.range.first))
             val after = Regex("^ ?[:\\-]? ?(\\d{1,3})(?!\\d)").find(norm.substring(m.range.last + 1, minOf(norm.length, m.range.last + 8)))
-            val count = (before ?: after)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..999 }
+            val count = after?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..999 }
             val degree = Regex("muhendis|hekim|biyolog|avukat|kimyager|mimar").containsMatchIn(key)
             CareerPosition(
                 name = label, unit = "", education = if (degree) "Lisans" else "",
