@@ -2689,15 +2689,35 @@ class CareerActivity : Activity() {
         val colA = compareColumn(a)
         val colB = compareColumn(b)
         UiEffects.showBottomSheet(this, "İlan karşılaştırma") { body, dlg ->
+            // Üstte iki ilanın kurum + unvanı, altında satır satır; farklı olanlar vurgulu, aynı olanlar sönük.
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf(colA, colB).forEachIndexed { k, col ->
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    background = rounded(androidx.core.graphics.ColorUtils.setAlphaComponent(accentTextColor, 40), accentTextColor)
+                }
+                box.addView(label(col[0], 12f, true, accentTextColor))
+                box.addView(label(col[1], 11f, false, primaryText).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END })
+                head.addView(box, LinearLayout.LayoutParams(0, -2, 1f).apply { if (k == 0) rightMargin = dp(4) else leftMargin = dp(4) })
+            }
+            body.addView(head, params(-1, -2, 0, 0, 0, 6))
             labels.forEachIndexed { i, name ->
-                body.addView(label(name, 12f, true, accentTextColor), params(-1, -2, 0, 8, 0, 2))
+                if (i < 2) return@forEachIndexed
+                val same = colA[i] == colB[i]
+                body.addView(label(if (same) "$name · aynı" else "$name · FARKLI", 11f, true,
+                    if (same) tokens.muted else accentTextColor), params(-1, -2, 0, 8, 0, 2))
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                row.addView(label(colA[i], 11f, false, primaryText).apply {
-                    setPadding(0, 0, dp(6), 0)
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                row.addView(label(colB[i], 11f, false, primaryText).apply {
-                    setPadding(dp(6), 0, 0, 0)
-                }, LinearLayout.LayoutParams(0, -2, 1f))
+                listOf(colA[i], colB[i]).forEachIndexed { k, v ->
+                    val cell = label(v, 11f, false, if (same) tokens.muted else primaryText).apply {
+                        setPadding(dp(8), dp(6), dp(8), dp(6))
+                        background = rounded(
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(accentTextColor, if (same) 0 else 28),
+                            androidx.core.graphics.ColorUtils.setAlphaComponent(accentTextColor, if (same) 40 else 160)
+                        )
+                    }
+                    row.addView(cell, LinearLayout.LayoutParams(0, -1, 1f).apply { if (k == 0) rightMargin = dp(4) else leftMargin = dp(4) })
+                }
                 body.addView(row)
             }
             body.addView(button("Seçimi temizle") {
@@ -5340,6 +5360,8 @@ class CareerActivity : Activity() {
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
             val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
                 CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
+            }.ifEmpty {
+                CareerPositionParser.fromTitles(documentText.orEmpty())
             }.ifEmpty {
                 val m = meta
                 val f = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url)
