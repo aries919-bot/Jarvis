@@ -17,7 +17,7 @@ object CareerListingClass {
     private val levelRules = listOf(
         "Ortaöğretim" to Regex("\\b(ortaogretim\\w*|lise(si|den|ler)?\\b)"),
         "Ön lisans" to Regex("\\bon ?lisans"),
-        "Lisans" to Regex("(?<!\\bon )(?<!yuksek )\\blisans(?!ustu)")
+        "Lisans" to Regex("(?<!\\bon )(?<!yuksek )(?<![a-z])lisans(?!ustu)")
     )
 
     fun classify(title: String, body: String, url: String = ""): Result {

@@ -22,4 +22,16 @@ class CareerListingClassTest {
         assertEquals(listOf("Lisans"), r.levels)
         assertEquals(listOf("Belediye"), r.groups)
     }
+
+    @Test
+    fun bitisikYazilanLisansTanir() {
+        val r = CareerListingClass.classify("Üniversite Sözleşmeli Personel", "Mühendisliği 1lisans programlarının birinden mezun olmak.")
+        assertEquals(listOf("Lisans"), r.levels)
+    }
+
+    @Test
+    fun onlisansLisansSayilmaz() {
+        val r = CareerListingClass.classify("Üniversite Sözleşmeli Personel", "önlisans programlarından mezun olmak.")
+        assertEquals(listOf("Ön lisans"), r.levels)
+    }
 }
