@@ -4333,12 +4333,30 @@ class CareerActivity : Activity() {
             overScrollMode = android.view.View.OVER_SCROLL_NEVER
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        sectorFilterLabels.forEachIndexed { index, title ->
+        // Ana çipler: Tümü, KPSS'li Kamu, KPSS'siz Kamu, Özel Sektör. Gerisi "Diğer" altında.
+        val primaryCount = 4
+        sectorFilterLabels.take(primaryCount).forEachIndexed { index, title ->
             row.addView(chipButton(title, selected == index) { onSelected(index) },
                 LinearLayout.LayoutParams(-2, dp(48)).apply {
                     setMargins(dp(3), dp(2), dp(3), dp(2))
                 })
         }
+        val moreSelected = selected >= primaryCount
+        val moreLabel = if (moreSelected) "Diğer: ${sectorFilterLabels.getOrNull(selected).orEmpty()}" else "Diğer"
+        row.addView(chipButton(moreLabel, moreSelected) {
+            UiEffects.showBottomSheet(this, "Kategori") { body, dlg ->
+                sectorFilterLabels.forEachIndexed { index, title ->
+                    if (index >= primaryCount) {
+                        body.addView(button(title) {
+                            dlg.dismiss()
+                            onSelected(index)
+                        }, params(-1, dp(48), 0, 4, 0, 4))
+                    }
+                }
+            }
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply {
+            setMargins(dp(3), dp(2), dp(3), dp(2))
+        })
         horizontal.addView(row)
         parent.addView(horizontal, params(-1, dp(52), 0, 4, 0, 4))
     }
