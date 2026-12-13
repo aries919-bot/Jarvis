@@ -4327,6 +4327,28 @@ class CareerActivity : Activity() {
         parent.addView(block, params(-1, -2, 0, 9, 0, 2))
     }
 
+    /** Resmî ilanı henüz çıkmamış, haberlerde duyurulan alımlar (ilan değil, ayrı kart). */
+    private fun addExpectedHiresCards(parent: LinearLayout) {
+        CareerExpectedHires.active(System.currentTimeMillis()).forEach { item ->
+            val card = CareerUiComponents.glassPanel(this)
+            card.addView(label("BEKLENEN ALIM · RESMÎ İLAN HENÜZ YOK", 10f, true, warningColor))
+            card.addView(label(item.title, 14f, true, primaryText).apply { setPadding(0, dp(2), 0, dp(2)) })
+            card.addView(label(item.note, 11f, false, primaryText))
+            card.addView(label("Kaynak: ${item.sourceName} · ${item.asOf}", 10f, false, muted).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.addView(button("Haberi aç") {
+                safeOpenUrl(item.newsUrl, "Haber bağlantısı açılamadı.")
+            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) })
+            actions.addView(button("Resmî site") {
+                safeOpenUrl(item.officialUrl, "Resmî site açılamadı.")
+            }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            card.addView(actions, params(-1, dp(48), 0, 6, 0, 0))
+            parent.addView(card, params(-1, -2, 0, 2, 0, 8))
+        }
+    }
+
     private fun addSectorFilterRow(parent: LinearLayout, selected: Int, onSelected: (Int) -> Unit) {
         val horizontal = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -5937,6 +5959,7 @@ class CareerActivity : Activity() {
         }
 
         val activeLocation = currentLocationText()
+        addExpectedHiresCards(parent)
         addSectorFilterRow(parent, dailySectorFilter) { selected ->
             dailySectorFilter = selected
             dailyPage = 0
