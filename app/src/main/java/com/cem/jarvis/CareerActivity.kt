@@ -5367,10 +5367,17 @@ class CareerActivity : Activity() {
                 fun renderConds() {
                     listContainer.removeAllViews()
                     val visible = if (expandedConds) specialItems.take(20) else specialItems.take(4)
-                    visible.forEachIndexed { idx, clause ->
-                        listContainer.addView(label("${idx + 1}. $clause", 11f, false, primaryText).apply {
-                            setPadding(0, dp(2), 0, dp(2))
+                    var condNo = 0
+                    CareerCondGroups.group(visible).forEach { (title, items) ->
+                        listContainer.addView(label(title, 12f, true, primaryText).apply {
+                            setPadding(0, dp(6), 0, dp(2))
                         })
+                        items.forEach { clause ->
+                            condNo++
+                            listContainer.addView(label("$condNo. $clause", 11f, false, primaryText).apply {
+                                setPadding(0, dp(2), 0, dp(2))
+                            })
+                        }
                     }
                     if (specialItems.size > 4) {
                         val toggleText = if (expandedConds) "Maddeleri daralt" else "Tüm maddeleri göster (${specialItems.size})"
