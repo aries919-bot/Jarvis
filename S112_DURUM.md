@@ -1,6 +1,6 @@
-# S112: PR #124-#128, #134-#141 birleşti, issue #129-#133 ele alındı
+# S112: PR #124-#128, #134-#142 birleşti, issue #129-#133 ele alındı
 
-Kod dalı: is/nitelik-yas-iptal (son birleşme 4e6e69b)
+Kod dalı: is/nitelik-yas-iptal (son birleşme 3f0e4e3)
 
 - #124 (81c607d): "AI kontenjanı farklı okudu" uyarısı çok kadrolu ilanda çıkmaz.
 - #125 (4e4c4f6): Genel ve özel şartlar kartı Öğrenim / KPSS-Puan / Belge / Diğer başlıklı.
@@ -14,20 +14,21 @@ Kod dalı: is/nitelik-yas-iptal (son birleşme 4e6e69b)
 - #138 (ec81fa3): Kategori çipleri 5'e (#129, #133).
 - #139 (5fbd967): "Beklenen alım" kartı (#130).
 - #140 (329bff7): Kodlu (MÜ-1) çok kadrolu ilanlarda da gruplu "Kadrolar" kartı.
-- #141 (4e6e69b): Kadro listesi okunamayan ilanlarda (Tarım Bakanlığı tipi) özet verisinden tek satırlık "Kadrolar" kartı; İlan Ayrıntısı'nda "Karşılaştırmaya ekle (n/2)" düğmesi (artık her ilanda).
-Hepsinde derleme 2 kez yeşil. #134-#141 telefonda denenmedi. Worker değişmedi, canlı deploy yok.
+- #141 (4e6e69b): Okunamayan ilanlarda tek satırlık "Kadrolar" kartı; İlan Ayrıntısı'nda "Karşılaştırmaya ekle (n/2)".
+- #142 (3f0e4e3): Uzun "KADROLAR (N) · şartlar kadro başına" listesi varsayılan kapalı, başlığa dokununca açılır; kompakt kart öne çıkar.
+Hepsinde derleme 2 kez yeşil. #134-#142 telefonda denenmedi. Worker değişmedi, canlı deploy yok.
 
 ## DÜZELTME
 13 Aralık 03:53'teki ekran görüntüleri KadromuBul uygulamasından, ÖRNEK. Issue #132 metnindeki "başlık üst üste biniyor" KadromuBul hatası, Aries ile ilgisiz.
 
-## Telefonda bak (yeni APK, açıklamada 4e6e69b)
+## Telefonda bak (yeni APK, açıklamada 3f0e4e3)
 1. Tarım ve Orman 128 personel ilanında "Kadrolar" kartı var mı.
-2. Herhangi bir ilanın ayrıntısında "Karşılaştırmaya ekle"; iki ilanda karşılaştırma sayfası.
-3. Munzur'da kompakt kart ile uzun liste birlikte; uzun olanı kaldırmak gerekebilir.
+2. Munzur'da kompakt kart üstte, uzun liste kapalı mı.
+3. İlan ayrıntısında "Karşılaştırmaya ekle"; iki ilanda karşılaştırma sayfası.
 4. "BEKLENEN ALIM" kartı İlanlar ekranının üstünde görünüyor mu.
 
 ## Kalan (isteğe bağlı)
-- Tek satırlık kart özet verisinden; çok kadrolu olup parser'ın okuyamadığı ilanlarda kadro kadro ayrım yok.
+- Parser'ın okuyamadığı çok kadrolu ilanlarda kadro kadro ayrım yok.
 - Beklenen alım için "ilan yayımlandı" bildirimi.
 - Özel sektör için ayrı sayfa.
 
