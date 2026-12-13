@@ -5338,7 +5338,9 @@ class CareerActivity : Activity() {
             body.addView(summaryCard, params(-1, -2, 0, 8, 0, 10))
 
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
-            val positions = CareerPositionParser.parse(documentText.orEmpty())
+            val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
+                CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
+            }
             if (positions.isNotEmpty()) addPositionsCard(body, positions)
             val branches = meta?.branches.orEmpty()
             if (positions.isEmpty() && branches.isNotEmpty()) {
