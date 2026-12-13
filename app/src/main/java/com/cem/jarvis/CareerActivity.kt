@@ -590,20 +590,37 @@ class CareerActivity : Activity() {
         if (themeSignature() != lastAppliedThemeSig) applyThemeLive()
     }
 
+    private val MORE_TABS_INDEX = -100
+
+    /** Sık kullanılmayan sekmeler tek yerde: Aramalarım ve Süresi Dolan. */
+    private fun showMoreTabsSheet() {
+        UiEffects.showBottomSheet(this, "Diğer") { body, dlg ->
+            body.addView(button("Aramalarım") {
+                dlg.dismiss()
+                renderPage(CareerTabMapper.TAB_SEARCHES)
+            }, params(-1, dp(48), 0, 8, 0, 6))
+            body.addView(button("Süresi Dolan ilanlar") {
+                dlg.dismiss()
+                renderPage(CareerTabMapper.TAB_EXPIRED)
+            }, params(-1, dp(48), 0, 0, 0, 0))
+        }
+    }
+
     private fun renderTabBar() {
         if (!::topTabRow.isInitialized) return
         topTabRow.removeAllViews()
         val tabs = listOf(
             Triple(CareerTabMapper.TAB_LISTINGS, "career_listings", "İlanlar"),
-            Triple(CareerTabMapper.TAB_KPSS, "star", "KPSS"),
-            Triple(CareerTabMapper.TAB_SEARCHES, "filter", "Aramalarım"),
             Triple(CareerTabMapper.TAB_TRACKING, "career_tracking", "Takip"),
+            Triple(CareerTabMapper.TAB_KPSS, "star", "KPSS"),
             Triple(CareerTabMapper.TAB_CV, "career_cv", "CV'im"),
-            Triple(CareerTabMapper.TAB_EXPIRED, "reminder", "Süresi Dolan")
+            Triple(MORE_TABS_INDEX, "more_horiz", "Diğer")
         )
         tabs.forEach { (tabIndex, iconName, title) ->
             val selected = currentPage == tabIndex ||
-                (currentPage == CareerTabMapper.TAB_APPLICATIONS && tabIndex == CareerTabMapper.TAB_TRACKING)
+                (currentPage == CareerTabMapper.TAB_APPLICATIONS && tabIndex == CareerTabMapper.TAB_TRACKING) ||
+                (tabIndex == MORE_TABS_INDEX &&
+                    (currentPage == CareerTabMapper.TAB_SEARCHES || currentPage == CareerTabMapper.TAB_EXPIRED))
             val pill = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -616,7 +633,7 @@ class CareerActivity : Activity() {
                 contentDescription = title
                 setOnClickListener {
                     ThemeManager.performHaptic(this)
-                    renderPage(tabIndex)
+                    if (tabIndex == MORE_TABS_INDEX) showMoreTabsSheet() else renderPage(tabIndex)
                 }
             }
             pill.addView(
