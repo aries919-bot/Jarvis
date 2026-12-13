@@ -4749,6 +4749,15 @@ class CareerActivity : Activity() {
             )
         }
         card.addView(metaRow)
+        val applyWhere = prepared.parsedMeta?.applicationMethod?.takeIf { it.isNotBlank() }
+            ?: prepared.facts.applicationChannel.takeIf { it.isNotBlank() && it != "--" }
+        if (applyWhere != null) {
+            card.addView(label("Başvuru: $applyWhere", 11f, false, muted).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, 0, 0, dp(2))
+            })
+        }
         val unverified = if (documentResult != null) documentResult.verdict == ExpandedVerdict.UNREADABLE
             else eligReport.verdict == EligibilityVerdict.UNVERIFIED
         if (unverified) {
