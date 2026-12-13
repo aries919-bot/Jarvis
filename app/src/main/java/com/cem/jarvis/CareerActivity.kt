@@ -2625,6 +2625,36 @@ class CareerActivity : Activity() {
         }
     }
 
+    /** Takipteki kayıttan ilan ayrıntı sayfasını yeniden açar (şartlar, kadrolar, özet). */
+    private fun openSavedListingDetail(title: String, url: String, snippet: String) {
+        val hit = Net.Hit(title, url, snippet)
+        val categoryLabel = CareerCategoryMapper.mapToUiCategory(hit.title, hit.snippet, hit.url)
+        val cvSnapshot = if (::cv.isInitialized) cv.text.toString() else prefs.getString("career_cv", "").orEmpty()
+        val eligibility = CareerEligibility.assess(
+            hit.title, hit.snippet, hit.url, prefs.getBoolean("career_associate_graduated", false)
+        )
+        val eligProfile = CareerEligibility.profileFromCvAndPrefs(cvSnapshot, prefs)
+        val eligReport = CareerEligibility.evaluateDetailed(hit.title, hit.snippet, hit.url, eligProfile)
+        val roleText = if (::role.isInitialized) role.text.toString() else prefs.getString("career_role", "").orEmpty()
+        val placeText = if (::place.isInitialized) place.text.toString() else prefs.getString("career_place", "").orEmpty()
+        val matchScore = CareerEligibility.profileMatchScore(
+            hit.title, hit.snippet, roleText, placeText, eligibility, eligProfile, eligReport, selectedTargetMode
+        )
+        val matchReason = CareerEligibility.profileMatchReason(hit.title, hit.snippet, roleText, placeText, eligibility)
+        showHitDetailSheet(
+            hit = hit,
+            categoryLabel = categoryLabel,
+            eligibility = eligibility,
+            matchScore = matchScore,
+            matchReason = matchReason,
+            facts = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url),
+            classification = CareerContentClassifier.classify(hit.title, hit.snippet, hit.url),
+            listingStatus = null,
+            storedDeadline = null,
+            onSaved = { refreshSavedList() }
+        )
+    }
+
     private fun openRichListingDetail(rich: CareerRichListing) {
         val hit = rich.hit
         val categoryLabel = CareerCategoryMapper.mapToUiCategory(hit.title, hit.snippet, hit.url)
@@ -7782,6 +7812,9 @@ class CareerActivity : Activity() {
                     }, params(-1, dp(48), 0, 0, 0, 0))
                 }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            card.addView(button("Şartlar ve ayrıntılar") {
+                openSavedListingDetail(title, url, item.optString("snippet"))
+            }, params(-1, dp(48), 0, 6, 0, 0))
             card.addView(actions, params(-1, dp(48), 0, 6, 0, 0))
             parent.addView(outerCard, params(-1, -2, 0, 2, 0, 8))
         }
@@ -7896,6 +7929,9 @@ class CareerActivity : Activity() {
             actions.addView(Ui.iconBtn(this, "trash", "Listeden çıkar", 48, 20, Pal.MUTED) {
                 confirmDeleteJob(url, title)
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            card.addView(button("Şartlar ve ayrıntılar") {
+                openSavedListingDetail(title, url, item.optString("snippet"))
+            }, params(-1, dp(48), 0, 6, 0, 0))
             card.addView(actions, params(-1, dp(48), 0, 6, 0, 0))
             parent.addView(outerCard, params(-1, -2, 0, 2, 0, 8))
         }
