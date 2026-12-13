@@ -5125,6 +5125,9 @@ class CareerActivity : Activity() {
             addSummaryRow("Görev yeri", CareerAiDocumentCheck.fill(workLocText, CareerAiDocumentCheck.FIELD_PLACE, aiFindings))
             addSummaryRow("Başvuru linki", appLink, accentBlue, linkTarget = appLink)
             addSummaryRow("Yayın", publishDisplay, muted)
+            val listingClass = CareerListingClass.classify(hit.title, summaryDocText, hit.url)
+            val listingClassText = (listingClass.types + listingClass.levels + listingClass.groups).joinToString(" · ")
+            if (listingClassText.isNotBlank()) addSummaryRow("Sınıf", listingClassText, muted)
             var kpssConditionView: TextView? = null
             val aiStatus = label("", 11f, false, muted)
 
