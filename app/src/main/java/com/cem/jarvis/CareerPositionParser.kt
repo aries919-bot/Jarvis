@@ -49,6 +49,45 @@ object CareerPositionParser {
         "diyetisyen" to "Diyetisyen", "laborant" to "Laborant", "orman muhafaza memuru" to "Orman Muhafaza Memuru"
     )
 
+    private val rowTitleFirst = Regex("""^(?:\d{1,2}[.)]?\s+)?(\p{Lu}[\p{L}()/ .,'-]{2,70}?)\s*[:·–—-]?\s*(\d{1,3})\s*(?:kişi|kisi|adet|kadro)?\.?$""")
+    private val rowCountFirst = Regex("""^(\d{1,3})\s+(\p{Lu}[\p{L}()/ .,'-]{2,70})$""")
+    private val rowStop = Regex("(toplam|sayfa|madde|tarih|puan|kpss|başvuru|basvuru|ilan no|sıra|sira|yaş|yas|ek |bölüm|bolum)", RegexOption.IGNORE_CASE)
+
+    /** Metinde art arda gelen "Unvan  Sayı" / "Sayı  Unvan" satırlarından kadro tablosunu çıkarır (sözlüksüz). */
+    fun fromTable(text: String): List<CareerPosition> {
+        data class Row(val title: String, val count: Int)
+        fun parseRow(line: String): Row? {
+            val l = line.replace(spaceRegex, " ").trim()
+            if (l.length < 4 || l.length > 90) return null
+            val m1 = rowTitleFirst.find(l)
+            val (title, count) = when {
+                m1 != null -> m1.groupValues[1].trim(' ', '.', ',', ':', '-') to m1.groupValues[2]
+                else -> rowCountFirst.find(l)?.let { it.groupValues[2].trim(' ', '.', ',') to it.groupValues[1] } ?: return null
+            }
+            val n = count.toIntOrNull() ?: return null
+            if (n !in 1..999 || title.length < 3 || title.split(' ').size > 7 || rowStop.containsMatchIn(title)) return null
+            return Row(title, n)
+        }
+        val groups = ArrayList<MutableList<Row>>()
+        var cur = ArrayList<Row>()
+        for (line in text.lineSequence()) {
+            val r = parseRow(line)
+            if (r != null) cur.add(r) else if (line.isNotBlank() && cur.isNotEmpty()) { groups.add(cur); cur = ArrayList() }
+        }
+        if (cur.isNotEmpty()) groups.add(cur)
+        val best = groups.filter { g -> g.size >= 3 && g.map { it.title.lowercase() }.distinct().size == g.size }.maxByOrNull { it.size } ?: return emptyList()
+        return best.map { r ->
+            val n = CareerCategoryMapper.normalizeTurkish(r.title)
+            val degree = Regex("muhendis|hekim|biyolog|avukat|kimyager|mimar").containsMatchIn(n)
+            CareerPosition(
+                name = r.title, unit = "", education = if (degree) "Lisans" else "",
+                level = if (degree) CareerPositionLevel.BACHELOR else CareerPositionLevel.UNKNOWN,
+                anyField = false, kpssType = if (degree) "P3" else null, kpssMin = null,
+                extraConditions = emptyList(), quota = r.count, groupQuota = null
+            )
+        }
+    }
+
     /** Kadro tablosu okunamayan ilanda metinde geçen unvanları ve (varsa) yanındaki sayıyı çıkarır. */
     fun fromTitles(text: String): List<CareerPosition> {
         val norm = CareerCategoryMapper.normalizeTurkish(text.replace(spaceRegex, " "))

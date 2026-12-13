@@ -5361,7 +5361,7 @@ class CareerActivity : Activity() {
             val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
                 CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
             }.ifEmpty {
-                CareerPositionParser.fromTitles(documentText.orEmpty())
+                CareerPositionParser.fromTable(documentText.orEmpty()).ifEmpty { CareerPositionParser.fromTitles(documentText.orEmpty()) }
             }.ifEmpty {
                 val m = meta
                 val f = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url)
