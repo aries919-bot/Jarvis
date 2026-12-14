@@ -90,6 +90,12 @@ object CareerPositionParser {
 
     private val unvanHeader = Regex("""^(\p{Lu}[\p{L}()/ .,'-]{2,70}?)\s*[–—-]\s*(\d{1,3})\s*(?:personel|kişi|kisi|kadro)\.?$""", RegexOption.IGNORE_CASE)
 
+    /** İlan metni kadro tablosunu ayrı bir ek olarak anıyor mu ("Özel Nitelik Tablosu ilanın sonundadır", "ekte" vb.)? */
+    fun mentionsSeparateTable(text: String): Boolean {
+        val n = CareerCategoryMapper.normalizeTurkish(text).replace(spaceRegex, " ")
+        return Regex("(ozel nitelik(ler)?|nitelik) tablo(su|sunda|lari|larinda)?").containsMatchIn(n)
+    }
+
     /** "Avukat – 8 personel" gibi unvan başlıklı tablolar (altında görev yeri / kontenjan satırları). */
     fun fromUnvanHeaders(text: String): List<CareerPosition> {
         val rows = text.lineSequence().mapNotNull { line ->
