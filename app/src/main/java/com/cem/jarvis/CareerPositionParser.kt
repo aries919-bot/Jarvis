@@ -51,7 +51,7 @@ object CareerPositionParser {
 
     private val rowTitleFirst = Regex("""^(?:\d{1,2}[.)]?\s+)?(\p{Lu}[\p{L}()/ .,'-]{2,70}?)\s*[:·–—-]?\s*(\d{1,3})\s*(?:kişi|kisi|adet|kadro)?\.?$""")
     private val rowCountFirst = Regex("""^(\d{1,3})\s+(\p{Lu}[\p{L}()/ .,'-]{2,70})$""")
-    private val rowStop = Regex("(toplam|sayfa|madde|tarih|puan|kpss|başvuru|basvuru|ilan no|sıra|sira|yaş|yas|ek |bölüm|bolum)", RegexOption.IGNORE_CASE)
+    private val rowStop = Regex("(?<!\\p{L})(toplam|sayfa|madde|tarih|puan|kpss|başvuru|basvuru|ilan no|sıra|sira|yaş|yas|ek|bölüm|bolum)(?!\\p{L})", RegexOption.IGNORE_CASE)
 
     /** Metinde art arda gelen "Unvan  Sayı" / "Sayı  Unvan" satırlarından kadro tablosunu çıkarır (sözlüksüz). */
     fun fromTable(text: String): List<CareerPosition> {
