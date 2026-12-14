@@ -1,19 +1,17 @@
-# S112: PR #124-#128, #134-#143, #145, #146 birleşti, issue #129-#133 ele alındı
+# S112: PR #124-#128, #134-#143, #145-#147 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #146 birleşti, derleme 2 kez yeşil)
+Kod dalı: is/nitelik-yas-iptal (PR #147 birleşti, derleme 2 kez yeşil)
 
-- #124-#142: sekmeler, çipler, Başvuru satırı, Takip ayrıntı, karşılaştırma, beklenen alım, kompakt kadro kartı her ilanda, uzun liste kapalı.
+- #124-#142: sekmeler, çipler, Başvuru satırı, Takip ayrıntı, karşılaştırma, beklenen alım, kompakt kadro kartı, uzun liste kapalı.
 - #143: sözlükle unvan listesi (yedek).
-- #145 (cc1d578): fromTable: metinde art arda en az 3 "Unvan: Sayı" / "Sayı Unvan" satırı kadro tablosu sayılır.
-- #146: karşılaştırma tablo düzeni (Cem seçti): solda etiket, iki ilan sütunu, farklı satırlar vurgulu.
-Telefonda denenmedi. Gerçek Tarım PDF metnini görmedim; tablo satır satır değilse kadro yine çıkmaz. Worker değişmedi.
+- #145: fromTable: art arda en az 3 "Unvan: Sayı" satırı kadro tablosu sayılır.
+- #146: karşılaştırma tablo düzeni (Cem seçti).
+- #147: üst sekme şeridi seçili sekmeye kayar. Cem 14 Aralık 06:30 ekran görüntüsünde "İlanlar gitti" dedi: şeritte İlanlar yarım ("ır") görünüyordu; liste/çipler görüntüde aşağıdaydı, listenin kaybolduğu doğrulanmadı.
+Telefonda denenmedi. Worker değişmedi.
 
-## Telefonda bak
-1. Tarım 128 ilanında kadrolar unvan unvan çıkıyor mu. Çıkmazsa "Tamamını oku" ekranındaki tablonun görüntüsü lazım.
-2. Karşılaştırma tablo düzeni.
-
-## Kalan
-- Kadro satırında öğrenim/KPSS, tablo biçimi görülünce.
+## Açık
+- "İlanlar gitti" gerçekten liste kaybıysa: ekranı aşağı kaydırılmış görüntü lazım.
+- Tarım 128 kadro tablosu: "Tamamını oku" tablo görüntüsü lazım.
 - Beklenen alım bildirimi; özel sektör sayfası.
 
 Eski dal is/ilan-siniflandirma gereksiz; silmeyi Cem SHA doğrulayarak Termux'ta yapar.
