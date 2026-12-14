@@ -1,31 +1,19 @@
-# S112: PR #124-#128, #134-#143 birleşti, issue #129-#133 ele alındı
+# S112: PR #124-#128, #134-#143, #145 birleşti, issue #129-#133 ele alındı
 
-Kod dalı: is/nitelik-yas-iptal (son birleşme b279d1b)
+Kod dalı: is/nitelik-yas-iptal (son birleşme cc1d578)
 
-- #124 (81c607d): "AI kontenjanı farklı okudu" uyarısı çok kadrolu ilanda çıkmaz.
-- #125 (4e4c4f6): Genel ve özel şartlar kartı Öğrenim / KPSS-Puan / Belge / Diğer başlıklı.
-- #126 (ea46007): özet KPSS "✓" yerine "(AI de aynı okudu)".
-- #127 (72d1e24): ilan sınıflandırma özette "Sınıf" satırı.
-- #128 (33901fa): "1lisans" bitişik yazımı Lisans sayılır.
-- #134 (4f78031): Takip kartlarında "Şartlar ve ayrıntılar" düğmesi (#131).
-- #135 (06e332d): İlan kartında "Başvuru: ..." satırı (#129).
-- #136 (03a0c1d): Üst sekmeler İlanlar / Takip / KPSS / CV'im / Diğer (#133).
-- #137 (a23c52f): İki ilan karşılaştırma, özel şartlarla (#132).
-- #138 (ec81fa3): Kategori çipleri 5'e (#129, #133).
-- #139 (5fbd967): "Beklenen alım" kartı (#130).
-- #140 (329bff7): Kodlu (MÜ-1) çok kadrolu ilanlarda da gruplu "Kadrolar" kartı.
-- #141 (4e6e69b): Okunamayan ilanlarda tek satırlık "Kadrolar" kartı; İlan Ayrıntısı'nda "Karşılaştırmaya ekle (n/2)".
-- #142 (3f0e4e3): Uzun kadro listesi varsayılan kapalı.
-- #143 (b279d1b): Kadro tablosu okunamayan ilanda (Tarım 128) metindeki unvanlar (Ziraat Mühendisi, Veteriner Hekim, Büro Personeli…) ayrı satır; sayı yalnız unvanın hemen arkasındaysa. Karşılaştırma sayfası: üstte kurum+unvan, satırlar FARKLI/aynı işaretli. Unvan listesi sabit sözlük (CareerPositionParser.knownTitles); yeni unvan çıkarsa eklenir.
-Hepsinde derleme 2 kez yeşil. #134-#143 telefonda denenmedi. Worker değişmedi, canlı deploy yok.
+- #124-#142: önceki notlardaki gibi (sekmeler, çipler, Başvuru satırı, Takip ayrıntı, karşılaştırma, beklenen alım, kompakt kadro kartı her ilanda, uzun liste kapalı).
+- #143 (b279d1b): sözlükle unvan listesi + karşılaştırma yeni düzen (Cem karşılaştırmayı beğenmedi, ne istediği netleşmedi).
+- #145 (cc1d578): CareerPositionParser.fromTable: ilan metninde art arda en az 3 "Unvan: Sayı" / "Unvan · Sayı" / "Sayı Unvan" satırı varsa kadro tablosu sayılır, sözlük gerekmez. Sözlük (fromTitles) yedek. İlk derleme düştü (filtre "Destek" kelimesini eliyordu), düzeltildi, sonra 2 derleme yeşil.
+Telefonda denenmedi. Gerçek Tarım PDF metnini görmedim; PDF'de tablo satır satır değilse kadro yine çıkmaz. Worker değişmedi.
 
-## Telefonda bak (APK açıklamasında b279d1b)
-1. Tarım ve Orman 128 personel ilanında "Kadrolar · N pozisyon" altında unvanlar görünüyor mu; kontenjan ve öğrenim çoğunda "okunamadı" olabilir (PDF biçimi bilinmiyor).
-2. İki ilanı karşılaştır: yeni düzen.
-3. "BEKLENEN ALIM" kartı.
+## Telefonda bak
+1. Tarım 128 ilanında kadrolar unvan unvan çıkıyor mu. Çıkmazsa "Tamamını oku" ekranındaki tablo kısmının görüntüsü lazım.
+2. Karşılaştırma: Cem'in istediği biçim sorulacak.
 
 ## Kalan
-- Unvan satırlarında öğrenim/KPSS/kontenjan, gerçek PDF metni görülünce doldurulmalı (ilan metni örneği lazım).
+- Karşılaştırma tasarımı (Cem'den tarif).
+- Kadro satırında öğrenim/KPSS, tablo biçimi görülünce.
 - Beklenen alım bildirimi; özel sektör sayfası.
 
 Eski dal is/ilan-siniflandirma gereksiz; silmeyi Cem SHA doğrulayarak Termux'ta yapar.
