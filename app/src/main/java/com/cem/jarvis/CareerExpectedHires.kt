@@ -12,7 +12,11 @@ object CareerExpectedHires {
         val asOf: String,
         val newsUrl: String,
         val officialUrl: String,
-        val showUntilMs: Long
+        val showUntilMs: Long,
+        /** Resmî ilan başlığında hepsi geçmeli (ASCII, küçük harf). */
+        val publishedAll: List<String>,
+        /** Bunlardan en az biri de geçmeli. */
+        val publishedAny: List<String>
     )
 
     // 31 Ocak 2027 00:00 (UTC+3) = 2027-01-30T21:00:00Z
@@ -28,9 +32,22 @@ object CareerExpectedHires {
             asOf = "7 Aralık 2026",
             newsUrl = "https://www.milligazete.com.tr/saglik-bakanligi-38-bin-personel-alimi-kadro-dagilimi-1",
             officialUrl = "https://www.saglik.gov.tr/",
-            showUntilMs = UNTIL_2027_01_31
+            showUntilMs = UNTIL_2027_01_31,
+            publishedAll = listOf("saglik bakanligi"),
+            publishedAny = listOf("alim", "alacak", "alinacak", "personel")
         )
     )
 
-    fun active(nowMs: Long): List<Item> = all.filter { nowMs < it.showUntilMs }
+    private fun ascii(value: String): String = value.lowercase(java.util.Locale("tr", "TR"))
+        .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g').replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+
+    /** Resmî kaynaktan gelen ilan başlıkları verilmişse, ilanı çıkmış alımın kartı kalkar. */
+    fun active(nowMs: Long, officialTitles: List<String> = emptyList()): List<Item> {
+        val norm = officialTitles.map(::ascii)
+        return all.filter { item ->
+            nowMs < item.showUntilMs && norm.none { t ->
+                item.publishedAll.all(t::contains) && item.publishedAny.any(t::contains)
+            }
+        }
+    }
 }

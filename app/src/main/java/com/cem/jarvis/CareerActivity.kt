@@ -4346,7 +4346,10 @@ class CareerActivity : Activity() {
 
     /** Resmî ilanı henüz çıkmamış, haberlerde duyurulan alımlar (ilan değil, ayrı kart). */
     private fun addExpectedHiresCards(parent: LinearLayout) {
-        CareerExpectedHires.active(System.currentTimeMillis()).forEach { item ->
+        val officialTitles = searchHits
+            .filter { CareerSourceCatalog.isTrustedUrl(it.url) && !CareerSourceCatalog.isSecondary(it.url) }
+            .map { it.title }
+        CareerExpectedHires.active(System.currentTimeMillis(), officialTitles).forEach { item ->
             val card = CareerUiComponents.glassPanel(this)
             card.addView(label("BEKLENEN ALIM · RESMÎ İLAN HENÜZ YOK", 10f, true, warningColor))
             card.addView(label(item.title, 14f, true, primaryText).apply { setPadding(0, dp(2), 0, dp(2)) })
