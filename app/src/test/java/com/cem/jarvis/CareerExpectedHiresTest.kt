@@ -20,4 +20,11 @@ class CareerExpectedHiresTest {
             assertTrue(it.note.contains("ilan değildir"))
         }
     }
+
+    @Test
+    fun resmiIlanCikincaKartKalkar() {
+        val now = CareerExpectedHires.all.first().showUntilMs - 1
+        assertEquals(1, CareerExpectedHires.active(now, listOf("Ankara Üniversitesi personel alımı")).size)
+        assertTrue(CareerExpectedHires.active(now, listOf("SAĞLIK BAKANLIĞI 38.000 PERSONEL ALACAK")).isEmpty())
+    }
 }
