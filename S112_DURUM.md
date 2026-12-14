@@ -1,10 +1,11 @@
-# S112: PR #124-#128, #134-#143, #145-#151 birleşti
+# S112: PR #124-#128, #134-#143, #145-#152 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #151 birleşti, derleme 2 kez yeşil, merge 4b30b8c)
+Kod dalı: is/nitelik-yas-iptal (PR #152 birleşti, derleme 2 kez yeşil, merge 21a7169)
 
 - #124-#149: bkz. önceki notlar (kadro kartı, karşılaştırma tablosu, liste boşalma düzeltmesi #148, beklenen alım otomatik kalkma #149).
 - #150: kadro kartında KPSS puan türü okunduysa "KPSS P94/P93/P3 · taban puan okunamadı" yazar.
 - #151: `fromUnvanHeaders` ("Avukat – 8 personel" başlıklı tablo, en az 3 unvan) + PDF Belge Okuma ekranında "N karakter okundu · PDF M sayfa".
+- #152: ilan metni "Özel Nitelik Tablosu"ndan söz ediyor ama kadro ayrıştırılamadıysa kartta "Kadro tablosu bu PDF'te yok" notu + "Kariyer Kapısı'nda aç" düğmesi (`mentionsSeparateTable`).
 
 ## Tarım 128 KESİN BULGU (15 Aralık 02:14)
 Kadro/özel nitelik tablosu ana ilan PDF'inde (3 sayfa) YOK; Kariyer Kapısı'nda AYRI PDF olarak yayımlı (haber sitesi isinolsa bağlantıları):
@@ -15,7 +16,6 @@ Uygulama bu ek PDF'in adresini şu an bilmiyor => kadro ayrımı yapılamıyor.
 
 ## Açık / sonraki iş
 - Ek PDF adresini uygulama nereden bulur? SBB ilan sayfası HTML'inde ek bağlantısı var mı (telefondan/Termux'ta SBB sayfa kaynağına bakılmalı). Varsa: ek PDF'i de okuyup fromTable/fromUnvanHeaders ile kadro çıkar.
-- Bulunamazsa: kadro kartında "Kadro tablosu ayrı ekte (Kariyer Kapısı)" notu + Kariyer Kapısı'nı aç düğmesi.
 - #129 özel sektör ayrı sayfa; #130 yayımlandı bildirimi; #133 düzen kalanı. Eski PR'lar #31/#106/#107'ye dokunulmadı.
 
 Eski dal is/ilan-siniflandirma gereksiz; silmeyi Cem SHA doğrulayarak Termux'ta yapar.
