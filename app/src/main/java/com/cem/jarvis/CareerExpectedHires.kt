@@ -50,4 +50,14 @@ object CareerExpectedHires {
             }
         }
     }
+
+    /** Resmî kaynakta ilanı çıkmış beklenen alımlar ve eşleşen ilan başlığı (bildirim için). */
+    fun published(nowMs: Long, officialTitles: List<String>): List<Pair<Item, String>> =
+        all.filter { nowMs < it.showUntilMs }.mapNotNull { item ->
+            val hit = officialTitles.firstOrNull { raw ->
+                val t = ascii(raw)
+                item.publishedAll.all(t::contains) && item.publishedAny.any(t::contains)
+            }
+            hit?.let { item to it }
+        }
 }

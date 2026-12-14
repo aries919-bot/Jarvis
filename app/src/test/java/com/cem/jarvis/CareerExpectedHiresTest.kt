@@ -27,4 +27,13 @@ class CareerExpectedHiresTest {
         assertEquals(1, CareerExpectedHires.active(now, listOf("Ankara Üniversitesi personel alımı")).size)
         assertTrue(CareerExpectedHires.active(now, listOf("SAĞLIK BAKANLIĞI 38.000 PERSONEL ALACAK")).isEmpty())
     }
+
+    @Test
+    fun publishedGivesMatchingOfficialTitle() {
+        val now = 1_700_000_000_000L
+        assertEquals(0, CareerExpectedHires.published(now, listOf("Ankara Valiliği alım ilanı")).size)
+        val r = CareerExpectedHires.published(now, listOf("T.C. Sağlık Bakanlığı personel alım ilanı"))
+        assertEquals(1, r.size)
+        assertEquals("T.C. Sağlık Bakanlığı personel alım ilanı", r[0].second)
+    }
 }

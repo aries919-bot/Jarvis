@@ -4344,11 +4344,31 @@ class CareerActivity : Activity() {
         parent.addView(block, params(-1, -2, 0, 9, 0, 2))
     }
 
+    /** Haberde beklenen alımın resmî ilanı çıktıysa bir kez bildirim gönderir (aynı alım için tekrar etmez). */
+    private fun notifyPublishedExpectedHires(officialTitles: List<String>) {
+        val key = "career_expected_notified_v1"
+        val done = prefs.getStringSet(key, emptySet()).orEmpty()
+        val fresh = CareerExpectedHires.published(System.currentTimeMillis(), officialTitles).filter { it.first.title !in done }
+        if (fresh.isEmpty()) return
+        fresh.forEach { (item, officialTitle) ->
+            CareerLocalSyncScheduler.showSimpleNotification(
+                applicationContext,
+                8200 + (item.title.hashCode() and 0xFF),
+                "Beklenen ilan yayımlandı",
+                "${item.title}\nResmî ilan: $officialTitle",
+                0,
+                null
+            )
+        }
+        prefs.edit().putStringSet(key, done + fresh.map { it.first.title }).apply()
+    }
+
     /** Resmî ilanı henüz çıkmamış, haberlerde duyurulan alımlar (ilan değil, ayrı kart). */
     private fun addExpectedHiresCards(parent: LinearLayout) {
         val officialTitles = searchHits
             .filter { CareerSourceCatalog.isTrustedUrl(it.url) && !CareerSourceCatalog.isSecondary(it.url) }
             .map { it.title }
+        notifyPublishedExpectedHires(officialTitles)
         CareerExpectedHires.active(System.currentTimeMillis(), officialTitles).forEach { item ->
             val card = CareerUiComponents.glassPanel(this)
             card.addView(label("BEKLENEN ALIM · RESMÎ İLAN HENÜZ YOK", 10f, true, warningColor))
