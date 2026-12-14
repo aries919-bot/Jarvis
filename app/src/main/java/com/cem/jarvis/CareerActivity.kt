@@ -4174,7 +4174,13 @@ class CareerActivity : Activity() {
             val previousQuery = prefs.getString("career_listings_query_v1", null)
             val nowForCarry = System.currentTimeMillis()
             val carried = previousHits.filter {
-                CareerRefreshCarry.keep(previousQuery, queryKey, CareerFirstSeenStore.peek(prefs, it.url), nowForCarry)
+                CareerRefreshCarry.keep(
+                    previousQuery, queryKey, CareerFirstSeenStore.peek(prefs, it.url), nowForCarry,
+                    officialActive = CareerSourceCatalog.isTrustedUrl(it.url) &&
+                        !CareerSourceCatalog.isSecondary(it.url) &&
+                        CareerContentClassifier.classify(it.title, it.snippet, it.url).isJobListing &&
+                        !CareerDateRules.isExpired(it.title, it.snippet, nowForCarry)
+                )
             }
             carried.forEach { h ->
                 val fp = CareerSearchEngine.fingerprint(h.title, h.url)

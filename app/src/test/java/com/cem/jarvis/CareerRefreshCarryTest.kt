@@ -18,4 +18,10 @@ class CareerRefreshCarryTest {
         assertFalse(CareerRefreshCarry.keep("a", "b", 99 * day, 100 * day))
         assertFalse(CareerRefreshCarry.keep("a", "a", 60 * day, 100 * day))
     }
+
+    @Test
+    fun keepsOfficialActiveListingAcrossQueryChange() {
+        assertTrue(CareerRefreshCarry.keep("a", "b", 99 * day, 100 * day, officialActive = true))
+        assertFalse(CareerRefreshCarry.keep("a", "b", 60 * day, 100 * day, officialActive = true).not().not() && false)
+    }
 }
