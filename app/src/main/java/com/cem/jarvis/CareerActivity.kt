@@ -609,6 +609,7 @@ class CareerActivity : Activity() {
     private fun renderTabBar() {
         if (!::topTabRow.isInitialized) return
         topTabRow.removeAllViews()
+        var selectedPill: android.view.View? = null
         val tabs = listOf(
             Triple(CareerTabMapper.TAB_LISTINGS, "career_listings", "İlanlar"),
             Triple(CareerTabMapper.TAB_TRACKING, "career_tracking", "Takip"),
@@ -650,7 +651,12 @@ class CareerActivity : Activity() {
             topTabRow.addView(pill, LinearLayout.LayoutParams(-2, dp(48)).apply {
                 setMargins(0, 0, dp(6), 0)
             })
+            if (selected && tabIndex != MORE_TABS_INDEX) selectedPill = pill
         }
+        // Seçili sekme kaydırılmış şeritte yarım kalmasın: şeridi ona getir.
+        val sel = selectedPill
+        val tabScroll = topTabRow.parent as? HorizontalScrollView
+        tabScroll?.post { tabScroll.scrollTo(((sel?.left ?: 0) - dp(12)).coerceAtLeast(0), 0) }
     }
 
     private fun renderPage(page: Int, animateTransition: Boolean = true) {
