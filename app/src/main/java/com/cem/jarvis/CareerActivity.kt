@@ -2689,36 +2689,21 @@ class CareerActivity : Activity() {
         val colA = compareColumn(a)
         val colB = compareColumn(b)
         UiEffects.showBottomSheet(this, "İlan karşılaştırma") { body, dlg ->
-            // Üstte iki ilanın kurum + unvanı, altında satır satır; farklı olanlar vurgulu, aynı olanlar sönük.
-            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            listOf(colA, colB).forEachIndexed { k, col ->
-                val box = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    background = rounded(androidx.core.graphics.ColorUtils.setAlphaComponent(accentTextColor, 40), accentTextColor)
-                }
-                box.addView(label(col[0], 12f, true, accentTextColor))
-                box.addView(label(col[1], 11f, false, primaryText).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END })
-                head.addView(box, LinearLayout.LayoutParams(0, -2, 1f).apply { if (k == 0) rightMargin = dp(4) else leftMargin = dp(4) })
-            }
-            body.addView(head, params(-1, -2, 0, 0, 0, 6))
+            // Tablo: solda etiket, yanında iki ilan sütunu; farklı satırlar hafif vurgulu.
             labels.forEachIndexed { i, name ->
-                if (i < 2) return@forEachIndexed
                 val same = colA[i] == colB[i]
-                body.addView(label(if (same) "$name · aynı" else "$name · FARKLI", 11f, true,
-                    if (same) tokens.muted else accentTextColor), params(-1, -2, 0, 8, 0, 2))
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                listOf(colA[i], colB[i]).forEachIndexed { k, v ->
-                    val cell = label(v, 11f, false, if (same) tokens.muted else primaryText).apply {
-                        setPadding(dp(8), dp(6), dp(8), dp(6))
-                        background = rounded(
-                            androidx.core.graphics.ColorUtils.setAlphaComponent(accentTextColor, if (same) 0 else 28),
-                            androidx.core.graphics.ColorUtils.setAlphaComponent(accentTextColor, if (same) 40 else 160)
-                        )
-                    }
-                    row.addView(cell, LinearLayout.LayoutParams(0, -1, 1f).apply { if (k == 0) rightMargin = dp(4) else leftMargin = dp(4) })
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    background = rounded(
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(accentTextColor, if (same || i < 2) 0 else 26),
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(tokens.muted, 50)
+                    )
                 }
-                body.addView(row)
+                row.addView(label(name, 10f, true, tokens.muted), LinearLayout.LayoutParams(0, -2, 0.7f))
+                row.addView(label(colA[i], 11f, i < 2, primaryText).apply { setPadding(dp(4), 0, dp(4), 0) }, LinearLayout.LayoutParams(0, -2, 1.15f))
+                row.addView(label(colB[i], 11f, i < 2, primaryText).apply { setPadding(dp(4), 0, dp(4), 0) }, LinearLayout.LayoutParams(0, -2, 1.15f))
+                body.addView(row, params(-1, -2, 0, 0, 0, 3))
             }
             body.addView(button("Seçimi temizle") {
                 compareQueue.clear()
