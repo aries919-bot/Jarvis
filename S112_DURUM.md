@@ -1,18 +1,16 @@
-# S112: PR #124-#128, #134-#143, #145-#148 birleşti
+# S112: PR #124-#128, #134-#143, #145-#149 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #148 birleşti, derleme 2 kez yeşil)
+Kod dalı: is/nitelik-yas-iptal (PR #149 birleşti, derleme 2 kez yeşil)
 
-- #124-#142: sekmeler, çipler, Başvuru satırı, Takip ayrıntı, karşılaştırma, beklenen alım, kompakt kadro kartı, uzun liste kapalı.
-- #143: sözlükle unvan listesi (yedek). #145: fromTable (art arda Unvan: Sayı satırları). #146: karşılaştırma tablo düzeni. #147: sekme şeridi seçili sekmeye kayar.
-- #148: LİSTE BOŞALMA HATASI. Yenilemede arama anahtarı (kategori|meslek|yer) değişince önceki ilanların hepsi atılıyor (CareerRefreshCarry.keep) ve önbellek yalnız yeni sonuçla (çoğu haber) üzerine yazılıyordu. Cem 14 Aralık 07:28: "1 aktif aday · 27 Haber'e ayrıldı". Düzeltme: arama değişse de resmî kaynaklı, iş ilanı sayılan, süresi dolmamış, 30 günden eski olmayan ilanlar taşınır. Not: 06:29 ekran görüntüsünde VPN açıktı; SBB yurt dışı IP'yi engelliyor olabilir, bu da yenilemede resmî ilanların gelmemesine yol açar (doğrulanmadı).
-Telefonda denenmedi. Worker değişmedi.
-
-## Cem için
-- VPN kapalıyken yenile. Önbellekteki eski ilanlar (Tarım 128, Doğa Koruma, Munzur) arama değişikliğinde artık silinmez; zaten silinmiş olan önbellek yenilemeyle yeniden dolar.
-- Tarım 128 kadro tablosu hâlâ görülmedi: "Tamamını oku" tablo görüntüsü lazım.
+- #124-#147: sekmeler, çipler, Başvuru satırı, Takip ayrıntı, karşılaştırma (tablo düzeni), beklenen alım, kompakt kadro kartı (kodlu / tablo okuyucu / sözlük / tek satır yedek), uzun liste kapalı, sekme şeridi seçili sekmeye kayar.
+- #148: yenilemede arama değişince resmî, süresi dolmamış ilanlar silinmesin. Cem 14 Aralık 08:43: liste düzeldi (neyin düzelttiği doğrulanmadı; mod çipi ya da yenileme).
+- #149: beklenen alım kartı, resmî kaynaktan gelen ilan başlığında kurum adı ve alım sözcüğü geçince kendiliğinden kalkar (#130 ikinci adım). Telefonda denenmedi.
+Worker değişmedi.
 
 ## Açık
-- Beklenen alım bildirimi; özel sektör sayfası.
+- Tarım 128 kadro tablosu: gerçek PDF metni görülmedi; "Tamamını oku" tablo görüntüsü lazım.
+- #129 özel sektör ayrı sayfa; #133 sekme/ekran düzeninin kalanı (Cem'le karar).
+- Eski açık PR'lar #31, #106, #107 (Aralık başı, taslak/eski) bu oturumda dokunulmadı.
 
 Eski dal is/ilan-siniflandirma gereksiz; silmeyi Cem SHA doğrulayarak Termux'ta yapar.
 Not: merge yetkisi Cem tarafından 13 Aralık 2026 için sözlü verildi (yalnız yeşil derlemede).
