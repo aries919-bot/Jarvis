@@ -179,9 +179,11 @@ object CareerPositionParser {
         return if (clause.length > 220 && cut in 30..320) clause.substring(0, cut + 1) else clause
     }
 
-    fun kpssLabel(position: CareerPosition): String =
-        if (position.kpssType != null && position.kpssMin != null) "KPSS ${position.kpssType} en az ${position.kpssMin}"
-        else "KPSS okunamadı"
+    fun kpssLabel(position: CareerPosition): String = when {
+        position.kpssType != null && position.kpssMin != null -> "KPSS ${position.kpssType} en az ${position.kpssMin}"
+        position.kpssType != null -> "KPSS ${position.kpssType} · taban puan okunamadı"
+        else -> "KPSS okunamadı"
+    }
 
     private fun counts(norm: String, regex: Regex): Map<String, Int> {
         val list = regex.find(norm)?.groupValues?.get(1) ?: return emptyMap()
