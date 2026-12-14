@@ -32,4 +32,10 @@ class CareerFromTableTest {
         assertEquals(listOf("Avukat", "Büro personeli", "Veteriner Hekim"), p.map { it.name })
         assertEquals(14, p[1].quota)
     }
+
+    @Test
+    fun ayriTabloAnilir() {
+        assertEquals(true, CareerPositionParser.mentionsSeparateTable("ilanın sonunda bulunan Özel Nitelik Tablosu'nda belirtilen"))
+        assertEquals(false, CareerPositionParser.mentionsSeparateTable("Başvurular Kariyer Kapısı üzerinden yapılır."))
+    }
 }

@@ -5358,6 +5358,7 @@ class CareerActivity : Activity() {
             body.addView(summaryCard, params(-1, -2, 0, 8, 0, 10))
 
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
+            var usedSingleFallback = false
             val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
                 CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
             }.ifEmpty {
@@ -5365,6 +5366,7 @@ class CareerActivity : Activity() {
                     .ifEmpty { CareerPositionParser.fromUnvanHeaders(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromTitles(documentText.orEmpty()) }
             }.ifEmpty {
+                usedSingleFallback = true
                 val m = meta
                 val f = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url)
                 val edu = m?.education.orEmpty()
@@ -5390,6 +5392,15 @@ class CareerActivity : Activity() {
                 ))
             }
             if (positions.isNotEmpty()) addPositionsCard(body, positions)
+            if (usedSingleFallback && CareerPositionParser.mentionsSeparateTable(documentText.orEmpty())) {
+                val noteCard = CareerUiComponents.glassPanel(this)
+                noteCard.addView(label("Kadro tablosu bu PDF'te yok", 14f, true, primaryText))
+                noteCard.addView(label("İlan metni unvan ve kontenjan dağılımını ayrı ek (Özel Nitelik Tablosu) olarak veriyor. Bu ek Kariyer Kapısı'ndaki ilan sayfasında olur; uygulama henüz o ekin adresini bulamıyor.", 11f, false, muted))
+                noteCard.addView(button("Kariyer Kapısı'nda aç") {
+                    safeOpenUrl("https://kariyerkapisi.gov.tr/isealim", "Kariyer Kapısı açılamadı.")
+                }, params(-1, -2, 0, 8, 0, 0))
+                body.addView(noteCard, params(-1, -2, 0, 0, 0, 10))
+            }
             val branches = meta?.branches.orEmpty()
             if (positions.isEmpty() && branches.isNotEmpty()) {
                 val branchCard = CareerUiComponents.glassPanel(this)
