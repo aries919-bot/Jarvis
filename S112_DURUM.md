@@ -6,12 +6,16 @@ Kod dalı: is/nitelik-yas-iptal (PR #151 birleşti, derleme 2 kez yeşil, merge 
 - #150: kadro kartında KPSS puan türü okunduysa "KPSS P94/P93/P3 · taban puan okunamadı" yazar.
 - #151: `fromUnvanHeaders` ("Avukat – 8 personel" başlıklı tablo, en az 3 unvan) + PDF Belge Okuma ekranında "N karakter okundu · PDF M sayfa".
 
-## Tarım 128 bulgusu (Cem'in 14 Aralık 08:54 ekran görüntüleri)
-"PDF Belge Okuma": 12140 karakter okundu. Metin "İlan olunur. BİLGİ İÇİN ... Tarım ve Orman Bakanl" ile biter, son satır sayfa numarası "3". İlan "Özel Nitelik Tablosu ilanın sonundadır" diyor ama tablo okunan metinde YOK. Ayrıştırıcı hatası değil, veri eksik.
-Olası nedenler: (a) indirilen PDF yalnız 3 sayfalık kılavuz, tablo SBB sayfasında ayrı ek; (b) tablo sayfaları görüntü ve OCR atlandı/başarısız; (c) okuma 3. sayfada durdu.
+## Tarım 128 KESİN BULGU (15 Aralık 02:14)
+Kadro/özel nitelik tablosu ana ilan PDF'inde (3 sayfa) YOK; Kariyer Kapısı'nda AYRI PDF olarak yayımlı (haber sitesi isinolsa bağlantıları):
+- https://kariyerkapisi.gov.tr/Ups/Evraklar/tob111226-nitelik.pdf (özel nitelik tablosu, 4 sayfa; sütunlar: Alt İlan No | Alt İlan Adı | Aday Sayısı | Öğrenim Düzeyi | Aranan Nitelikler; 15 alt ilan)
+- https://kariyerkapisi.gov.tr/Ups/Evraklar/tob111226-kontenjan.pdf (il/ilçe/pozisyon kontenjanı)
+Ad deseni "tob" + ddmmyy; ana ilan PDF'inden türetilemiyor. IlanDetay?i=GUID sayfası JS ile çiziliyor, PDF bağlantısı HTML'de yok. kamuilan.sbb.gov.tr bu ortamdan açılmadı (client_error).
+Uygulama bu ek PDF'in adresini şu an bilmiyor => kadro ayrımı yapılamıyor.
 
-## Açık
-- Cem yeni APK ile Tarım 128 > İlan Ayrıntısı > PDF Oku ekranında "PDF M sayfa" satırına bakacak. M=3 ise tablo ayrı ek (a); M>3 ise OCR/okuma sorunu (b/c) araştırılacak.
+## Açık / sonraki iş
+- Ek PDF adresini uygulama nereden bulur? SBB ilan sayfası HTML'inde ek bağlantısı var mı (telefondan/Termux'ta SBB sayfa kaynağına bakılmalı). Varsa: ek PDF'i de okuyup fromTable/fromUnvanHeaders ile kadro çıkar.
+- Bulunamazsa: kadro kartında "Kadro tablosu ayrı ekte (Kariyer Kapısı)" notu + Kariyer Kapısı'nı aç düğmesi.
 - #129 özel sektör ayrı sayfa; #130 yayımlandı bildirimi; #133 düzen kalanı. Eski PR'lar #31/#106/#107'ye dokunulmadı.
 
 Eski dal is/ilan-siniflandirma gereksiz; silmeyi Cem SHA doğrulayarak Termux'ta yapar.
