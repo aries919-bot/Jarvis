@@ -220,6 +220,7 @@ object CareerPositionParser {
 
     fun kpssLabel(position: CareerPosition): String =
         if (position.kpssType != null && position.kpssMin != null) "KPSS ${position.kpssType} en az ${position.kpssMin}"
+        else if (position.kpssType != null) "KPSS ${position.kpssType} · taban puan okunamadı"
         else "KPSS okunamadı"
 
     private fun counts(norm: String, regex: Regex): Map<String, Int> {

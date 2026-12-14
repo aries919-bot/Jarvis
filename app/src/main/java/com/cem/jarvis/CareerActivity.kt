@@ -5367,7 +5367,8 @@ class CareerActivity : Activity() {
                 val f = CareerListingIntelligence.analyze(hit.title, hit.snippet, hit.url)
                 val edu = m?.education.orEmpty()
                 val en = CareerCategoryMapper.normalizeTurkish(edu)
-                val kp = Regex("p ?(\\d{1,3})").find(CareerCategoryMapper.normalizeTurkish(m?.kpssRequirement ?: f.kpssScoreType.orEmpty()))
+                val kpTypes = Regex("p ?(\\d{1,3})").findAll(CareerCategoryMapper.normalizeTurkish(m?.kpssRequirement ?: f.kpssScoreType.orEmpty()))
+                    .map { "P" + it.groupValues[1] }.distinct().toList()
                 listOf(CareerPosition(
                     name = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title },
                     unit = m?.workLocation.orEmpty(),
@@ -5379,7 +5380,7 @@ class CareerActivity : Activity() {
                         else -> CareerPositionLevel.UNKNOWN
                     },
                     anyField = en.contains("herhangi"),
-                    kpssType = kp?.let { "P" + it.groupValues[1] },
+                    kpssType = kpTypes.takeIf { it.isNotEmpty() }?.joinToString("/"),
                     kpssMin = null,
                     extraConditions = CareerCompare.specialConditions(f.requirementSignals, m?.fullCleanText),
                     quota = Regex("\\d+").find(m?.quota ?: f.quotaText.orEmpty())?.value?.toIntOrNull(),
