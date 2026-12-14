@@ -805,7 +805,7 @@ internal object CareerFeatureSheets {
             // Metin parça parça gösterilir; eskiden ilk 12.000 karakterden sonrası hiç görünmüyordu.
             val pages = txt.chunked(12_000)
             if (result.text.isNotBlank()) {
-                body.addView(lbl("${result.text.length} karakter okundu", 11f, true, t.blue), lp(activity, bottomDp = 4))
+                body.addView(lbl("${result.text.length} karakter okundu" + (if (result.pageCount > 0) " · PDF ${result.pageCount} sayfa" else ""), 11f, true, t.blue), lp(activity, bottomDp = 4))
             }
             bodyBox.addView(lbl(pages.first(), 11.5f, false, t.text))
             body.addView(bodyBox)

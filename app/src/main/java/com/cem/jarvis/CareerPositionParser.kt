@@ -88,6 +88,29 @@ object CareerPositionParser {
         }
     }
 
+    private val unvanHeader = Regex("""^(\p{Lu}[\p{L}()/ .,'-]{2,70}?)\s*[–—-]\s*(\d{1,3})\s*(?:personel|kişi|kisi|kadro)\.?$""", RegexOption.IGNORE_CASE)
+
+    /** "Avukat – 8 personel" gibi unvan başlıklı tablolar (altında görev yeri / kontenjan satırları). */
+    fun fromUnvanHeaders(text: String): List<CareerPosition> {
+        val rows = text.lineSequence().mapNotNull { line ->
+            val m = unvanHeader.find(line.replace(spaceRegex, " ").trim()) ?: return@mapNotNull null
+            val title = m.groupValues[1].trim(' ', '.', ',')
+            val n = m.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+            if (n !in 1..999 || rowStop.containsMatchIn(title)) null else title to n
+        }.distinctBy { it.first.lowercase() }.toList()
+        if (rows.size < 3) return emptyList()
+        return rows.map { (title, n) ->
+            val norm = CareerCategoryMapper.normalizeTurkish(title)
+            val degree = Regex("muhendis|hekim|biyolog|avukat|kimyager|mimar").containsMatchIn(norm)
+            CareerPosition(
+                name = title, unit = "", education = if (degree) "Lisans" else "",
+                level = if (degree) CareerPositionLevel.BACHELOR else CareerPositionLevel.UNKNOWN,
+                anyField = false, kpssType = if (degree) "P3" else null, kpssMin = null,
+                extraConditions = emptyList(), quota = n, groupQuota = null
+            )
+        }
+    }
+
     /** Kadro tablosu okunamayan ilanda metinde geçen unvanları ve (varsa) yanındaki sayıyı çıkarır. */
     fun fromTitles(text: String): List<CareerPosition> {
         val norm = CareerCategoryMapper.normalizeTurkish(text.replace(spaceRegex, " "))

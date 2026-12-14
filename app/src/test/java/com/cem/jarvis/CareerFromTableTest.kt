@@ -24,4 +24,12 @@ class CareerFromTableTest {
     fun duzMetinBosDoner() {
         assertTrue(CareerPositionParser.fromTable("Adaylar başvuru yapacaktır.\nMadde 5\nKPSS 50").isEmpty())
     }
+
+    @Test
+    fun unvanBasliklari() {
+        val t = "Avukat – 8 personel\nGörev yeri Kontenjan\nArtvin İl Tarım ve Orman Müdürlüğü 1\nBüro personeli – 14 personel\nGörev yeri Kontenjan\nAğrı İl Tarım ve Orman Müdürlüğü 1\nVeteriner Hekim - 46 personel"
+        val p = CareerPositionParser.fromUnvanHeaders(t)
+        assertEquals(listOf("Avukat", "Büro personeli", "Veteriner Hekim"), p.map { it.name })
+        assertEquals(14, p[1].quota)
+    }
 }
