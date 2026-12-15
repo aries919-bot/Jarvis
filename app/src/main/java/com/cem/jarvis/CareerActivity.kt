@@ -4423,20 +4423,22 @@ class CareerActivity : Activity() {
         parent.addView(horizontal, params(-1, dp(52), 0, 4, 0, 4))
     }
 
+    /** Öğrenim filtresi tek çip: seçili değeri gösterir, dokununca liste açılır (ekranı kalabalık etmez). */
     private fun addEducationFilterRow(parent: LinearLayout, selected: Int, onSelected: (Int) -> Unit) {
-        val horizontal = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = android.view.View.OVER_SCROLL_NEVER
-        }
+        val current = CareerEducationFilter.entries.getOrNull(selected)?.label.orEmpty()
+        val isDefault = selected <= 0
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        CareerEducationFilter.entries.forEachIndexed { index, edu ->
-            row.addView(chipButton(edu.label, selected == index) { onSelected(index) },
-                LinearLayout.LayoutParams(-2, dp(48)).apply {
-                    setMargins(dp(3), dp(2), dp(3), dp(2))
-                })
-        }
-        horizontal.addView(row)
-        parent.addView(horizontal, params(-1, dp(52), 0, 0, 0, 4))
+        row.addView(chipButton(if (isDefault) "Öğrenim: Tümü ▾" else "Öğrenim: $current ▾", !isDefault) {
+            UiEffects.showBottomSheet(this, "Öğrenim durumu") { body, dlg ->
+                CareerEducationFilter.entries.forEachIndexed { index, edu ->
+                    body.addView(button(edu.label) {
+                        dlg.dismiss()
+                        onSelected(index)
+                    }, params(-1, dp(48), 0, 4, 0, 4))
+                }
+            }
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) })
+        parent.addView(row, params(-1, dp(52), 0, 0, 0, 4))
     }
 
     private fun renderSearchResults(failed: Boolean = false) {
