@@ -90,6 +90,42 @@ object CareerPositionParser {
 
     private val unvanHeader = Regex("""^(\p{Lu}[\p{L}()/ .,'-]{2,70}?)\s*[–—-]\s*(\d{1,3})\s*(?:personel|kişi|kisi|kadro)\.?$""", RegexOption.IGNORE_CASE)
 
+    private val nitelikEdu = Regex("^(on ?lisans|lisans|ortaogretim|lise)\\b")
+    private val nitelikOneLine = Regex("^(\\d{1,2})\\s+(.{3,90}?)\\s+(\\d{1,3})\\s+(\\S.*)$")
+
+    private fun nitelikPosition(name: String, count: Int, eduRaw: String): CareerPosition? {
+        val e = CareerCategoryMapper.normalizeTurkish(eduRaw).trim()
+        if (!nitelikEdu.containsMatchIn(e) || count !in 1..999) return null
+        val (level, edu, kpss) = when {
+            e.startsWith("on") -> Triple(CareerPositionLevel.ASSOCIATE, "Ön lisans", "P93")
+            e.startsWith("lisans") -> Triple(CareerPositionLevel.BACHELOR, "Lisans", "P3")
+            else -> Triple(CareerPositionLevel.HIGH_SCHOOL, "Ortaöğretim / Lise", "P94")
+        }
+        return CareerPosition(
+            name = name.trim(), unit = "", education = edu, level = level, anyField = false,
+            kpssType = kpss, kpssMin = null, extraConditions = emptyList(), quota = count, groupQuota = null
+        )
+    }
+
+    /** Kariyer Kapısı "Özel Nitelik Tablosu" eki: No | Alt ilan adı | Sayı | Öğrenim (tek satır ya da hücre başına satır). */
+    fun fromNitelikRows(text: String): List<CareerPosition> {
+        val lines = text.lineSequence().map { it.replace(spaceRegex, " ").trim() }.filter { it.isNotEmpty() }.toList()
+        val out = ArrayList<CareerPosition>()
+        var i = 0
+        while (i < lines.size) {
+            val one = nitelikOneLine.find(lines[i])
+            val p = if (one != null) {
+                nitelikPosition(one.groupValues[2], one.groupValues[3].toInt(), one.groupValues[4])
+            } else if (i + 3 < lines.size && lines[i].matches(Regex("\\d{1,2}")) && lines[i + 2].matches(Regex("\\d{1,3}"))) {
+                nitelikPosition(lines[i + 1], lines[i + 2].toInt(), lines[i + 3]).also { if (it != null) i += 3 }
+            } else null
+            if (p != null) out += p
+            i++
+        }
+        val distinct = out.distinctBy { it.name.lowercase() + it.quota }
+        return if (distinct.size >= 3) distinct else emptyList()
+    }
+
     /** İlan metni kadro tablosunu ayrı bir ek olarak anıyor mu ("Özel Nitelik Tablosu ilanın sonundadır", "ekte" vb.)? */
     fun mentionsSeparateTable(text: String): Boolean {
         val n = CareerCategoryMapper.normalizeTurkish(text).replace(spaceRegex, " ")
