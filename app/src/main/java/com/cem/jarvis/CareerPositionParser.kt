@@ -126,6 +126,70 @@ object CareerPositionParser {
         return if (distinct.size >= 3) distinct else emptyList()
     }
 
+    private val kkUnvan = Regex("^Unvan \\((.+)\\)$")
+    private val kkKontenjan = Regex("^(.*?)\\s*Kontenjan \\((\\d{1,3})\\)$")
+    private val trLocale = java.util.Locale("tr", "TR")
+
+    private fun titleCaseTr(raw: String): String = raw.lowercase(trLocale).split(' ').joinToString(" ") { w ->
+        val i = w.indexOfFirst { it.isLetter() }
+        if (i < 0) w else w.substring(0, i) + w[i].titlecase(trLocale) + w.substring(i + 1)
+    }
+
+    /**
+     * Kariyer Kapısı ilan sayfası metni (sayfadan kopyalanan ya da uygulamanın okuduğu): her unvan için
+     * önce şartlar, sonra "Unvan (X)" ve "... Kontenjan (n)" satırları gelir. Kontenjan satırları toplanır.
+     */
+    fun fromKariyerKapisiPage(text: String): List<CareerPosition> {
+        val lines = text.lineSequence().map { it.replace(spaceRegex, " ").trim() }.filter { it.isNotEmpty() }.toList()
+        val out = ArrayList<CareerPosition>()
+        var boundary = 0
+        var i = 0
+        while (i < lines.size) {
+            val m = kkUnvan.find(lines[i])
+            if (m == null) { i++; continue }
+            var end = i
+            if (end > boundary && lines[end - 1].startsWith("İlan Bilgileri", ignoreCase = true)) end--
+            var j = i + 1
+            var total = 0
+            val places = LinkedHashSet<String>()
+            while (j < lines.size) {
+                val k = kkKontenjan.find(lines[j])
+                if (k != null) {
+                    total += k.groupValues[2].toInt()
+                    k.groupValues[1].substringBefore(" İL ").trim().takeIf { it.isNotEmpty() }?.let { places += titleCaseTr(it) }
+                    j++
+                } else if (lines[j].equals("Kontenjan", ignoreCase = true)) j++ else break
+            }
+            if (total > 0) {
+                val region = lines.subList(boundary, end).filterNot {
+                    it.startsWith("Değerleme") || it.startsWith("İlan Numarası") || it.startsWith("ILN") || it.startsWith("İlan Türü")
+                }
+                val firstNo = region.indexOfLast { it.startsWith("1.") }
+                val nitelik = if (firstNo >= 0) region.subList(firstNo, region.size) else region.takeLast(15)
+                val norm = CareerCategoryMapper.normalizeTurkish(nitelik.joinToString(" "))
+                val (level, edu) = when {
+                    Regex("(^|\\W)on ?lisans").containsMatchIn(norm) -> CareerPositionLevel.ASSOCIATE to "Ön lisans"
+                    norm.contains("lisans") -> CareerPositionLevel.BACHELOR to "Lisans"
+                    norm.contains("ortaogretim") || norm.contains("lise") -> CareerPositionLevel.HIGH_SCHOOL to "Ortaöğretim / Lise"
+                    else -> CareerPositionLevel.UNKNOWN to ""
+                }
+                val kpss = Regex("kpss ?p ?(\\d{1,3})").find(norm)?.let { "P" + it.groupValues[1] }
+                val kpssMin = Regex("asgari (\\d{2,3})").find(norm)?.groupValues?.get(1)?.toIntOrNull()
+                val conditions = nitelik.filter { it.startsWith("•") }.map { it.trimStart('•', ' ').take(200) }.take(12)
+                val unit = if (places.isEmpty()) "" else places.take(6).joinToString(", ") +
+                    if (places.size > 6) " +${places.size - 6} il" else ""
+                out += CareerPosition(
+                    name = titleCaseTr(m.groupValues[1]), unit = unit, education = edu, level = level,
+                    anyField = false, kpssType = kpss, kpssMin = kpssMin, extraConditions = conditions,
+                    quota = total, groupQuota = null
+                )
+            }
+            boundary = j
+            i = j
+        }
+        return out.distinctBy { it.name }
+    }
+
     /** İlan metni kadro tablosunu ayrı bir ek olarak anıyor mu ("Özel Nitelik Tablosu ilanın sonundadır", "ekte" vb.)? */
     fun mentionsSeparateTable(text: String): Boolean {
         val n = CareerCategoryMapper.normalizeTurkish(text).replace(spaceRegex, " ")

@@ -51,4 +51,44 @@ class CareerFromTableTest {
         assertEquals(listOf("Mühendis (Ziraat Mühendisi)", "Avukat", "Destek Personeli (Şoför)"), b.map { it.name })
         assertEquals(emptyList<CareerPosition>(), CareerPositionParser.fromNitelikRows("1 Avukat 8 Lisans"))
     }
+
+    @Test
+    fun kariyerKapisiSayfaMetni() {
+        val t = """
+            Tel : (312) 287 33 60
+            Özel Nitelikler Tablosunu görüntülemek için tıklayınız.
+            1. Yükseköğretim kurumlarının lisans düzeyinde eğitim veren Ziraat fakültelerinin bölümlerinden mezun olmak,
+            • Ziraat Mühendisliği lisans programından mezun olmak.
+            • Biyosistem Mühendisliği lisans programından mezun olmak.
+            2. KPSS (B) Grubu için KPSSP3 puan türünden asgari 50 ve daha yukarı puan almak kaydıyla,
+            3. Görevini yapmasına engel olabilecek hastalık bulunmamak.
+            İlan Bilgileri
+            Unvan (ZİRAAT MÜHENDİSİ)
+            Kontenjan
+            ARDAHAN İL TARIM VE ORMAN MÜDÜRLÜĞÜ / POSOF İLÇE TARIM VE ORMAN MÜDÜRLÜĞÜ Kontenjan (1)
+            ŞIRNAK İL TARIM VE ORMAN MÜDÜRLÜĞÜ / İDİL İLÇE TARIM VE ORMAN MÜDÜRLÜĞÜ Kontenjan (2)
+            ŞIRNAK İL TARIM VE ORMAN MÜDÜRLÜĞÜ / BEYTÜŞŞEBAP İLÇE TARIM VE ORMAN MÜDÜRLÜĞÜ Kontenjan (1)
+            Değerleme Puanı
+            Değerleme Puanı = KPSS * ( % 100 )
+            MÜHENDİS (GIDA MÜHENDİSİ)
+            1. Ön lisans düzeyinde eğitim veren okullardan mezun olmak,
+            2. KPSSP93 puan türünden asgari 55 puan almak,
+            İlan Bilgileri
+            Unvan (BÜRO PERSONELİ)
+            Kontenjan
+            ANKARA İL TARIM VE ORMAN MÜDÜRLÜĞÜ / ÇANKAYA İLÇE TARIM VE ORMAN MÜDÜRLÜĞÜ Kontenjan (3)
+        """.trimIndent()
+        val p = CareerPositionParser.fromKariyerKapisiPage(t)
+        assertEquals(listOf("Ziraat Mühendisi", "Büro Personeli"), p.map { it.name })
+        assertEquals(4, p[0].quota)
+        assertEquals("P3", p[0].kpssType)
+        assertEquals(50, p[0].kpssMin)
+        assertEquals(CareerPositionLevel.BACHELOR, p[0].level)
+        assertEquals(2, p[0].extraConditions.size)
+        assertEquals("Ardahan, Şırnak", p[0].unit)
+        assertEquals(3, p[1].quota)
+        assertEquals(CareerPositionLevel.ASSOCIATE, p[1].level)
+        assertEquals("P93", p[1].kpssType)
+        assertEquals(55, p[1].kpssMin)
+    }
 }

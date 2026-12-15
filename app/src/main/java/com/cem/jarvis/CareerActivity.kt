@@ -4344,6 +4344,48 @@ class CareerActivity : Activity() {
         parent.addView(block, params(-1, -2, 0, 9, 0, 2))
     }
 
+    /**
+     * Kariyer Kapısı ilan sayfası script ile çizilir; görünmez bir WebView'da yüklenir, kapalı başlıklar açılır
+     * ve görünen metin okunur. En çok ~22 sn bekler; "Unvan (" ve "Kontenjan (" görülüp metin durulunca biter.
+     */
+    private fun scrapeKariyerKapisiPage(url: String, onDone: (String?) -> Unit) {
+        val wv = android.webkit.WebView(this)
+        wv.settings.javaScriptEnabled = true
+        wv.settings.domStorageEnabled = true
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var finished = false
+        var attempts = 0
+        var best = ""
+        var lastLen = -1
+        fun finish() {
+            if (finished) return
+            finished = true
+            runCatching { wv.stopLoading(); wv.destroy() }
+            onDone(best.takeIf { it.contains("Unvan (") && it.contains("Kontenjan (") })
+        }
+        val js = "(function(){document.querySelectorAll('[aria-expanded=\"false\"],.accordion-button.collapsed').forEach(function(e){try{e.click()}catch(x){}});return document.body?document.body.innerText:'';})()"
+        lateinit var poll: Runnable
+        poll = Runnable {
+            if (finished) return@Runnable
+            attempts++
+            wv.evaluateJavascript(js) { raw ->
+                val text = runCatching { org.json.JSONArray("[$raw]").getString(0) }.getOrDefault("")
+                if (text.length > best.length) best = text
+                val ready = best.contains("Unvan (") && best.contains("Kontenjan (")
+                val stable = ready && text.length == lastLen
+                lastLen = text.length
+                if (stable || attempts >= 14) finish() else handler.postDelayed(poll, 1600)
+            }
+        }
+        wv.webViewClient = object : android.webkit.WebViewClient() {
+            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                if (!finished && attempts == 0) handler.postDelayed(poll, 1500)
+            }
+        }
+        wv.loadUrl(url)
+        handler.postDelayed({ finish() }, 30_000)
+    }
+
     /** Haberde beklenen alımın resmî ilanı çıktıysa bir kez bildirim gönderir (aynı alım için tekrar etmez). */
     private fun notifyPublishedExpectedHires(officialTitles: List<String>) {
         val key = "career_expected_notified_v1"
@@ -5387,7 +5429,8 @@ class CareerActivity : Activity() {
             val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
                 CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
             }.ifEmpty {
-                CareerPositionParser.fromNitelikRows(documentText.orEmpty())
+                CareerPositionParser.fromKariyerKapisiPage(documentText.orEmpty())
+                    .ifEmpty { CareerPositionParser.fromNitelikRows(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromTable(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromUnvanHeaders(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromTitles(documentText.orEmpty()) }
@@ -5425,41 +5468,53 @@ class CareerActivity : Activity() {
                 noteCard.addView(button("Kariyer Kapısı'nda aç") {
                     safeOpenUrl("https://kariyerkapisi.gov.tr/isealim", "Kariyer Kapısı açılamadı.")
                 }, params(-1, -2, 0, 8, 0, 0))
-                noteCard.addView(button("Ek PDF adresini yapıştır") {
+                noteCard.addView(button("Ek sayfa / PDF ekle") {
                     val clip = runCatching {
                         (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                             .primaryClip?.getItemAt(0)?.text?.toString().orEmpty().trim()
                     }.getOrDefault("")
+                    val clipIsPage = clip.contains("Unvan (") && clip.contains("Kontenjan (")
                     val input = EditText(this).apply {
-                        hint = "https://kariyerkapisi.gov.tr/.../...-nitelik.pdf"
-                        setText(if (clip.startsWith("https://") && clip.contains(".pdf", true)) clip else "")
+                        hint = "https://kariyerkapisi.gov.tr/IlanDetay?i=…  ya da  …nitelik.pdf"
+                        setText(if (!clipIsPage && clip.startsWith("https://")) clip else "")
                         setSingleLine(true)
                     }
                     android.app.AlertDialog.Builder(this)
-                        .setTitle("Ek PDF adresi")
-                        .setMessage("Kariyer Kapısı'ndaki Özel Nitelik Tablosu bağlantısını yapıştır.")
+                        .setTitle("Kadro tablosu eki")
+                        .setMessage(
+                            if (clipIsPage) "Panoda Kariyer Kapısı sayfa metni var. Boş bırakıp Oku'ya basarsan o kullanılır."
+                            else "Kariyer Kapısı ilan sayfasının (IlanDetay) ya da Özel Nitelik Tablosu PDF'inin adresini yapıştır."
+                        )
                         .setView(input)
                         .setPositiveButton("Oku") { _, _ ->
                             val url = input.text.toString().trim()
-                            if (!url.startsWith("https://") || !url.contains(".pdf", true)) {
-                                toast("Adres https ile başlayan bir PDF bağlantısı olmalı.")
-                                return@setPositiveButton
+                            fun saveAndReopen(text: String) {
+                                CareerLocalStore.saveListingBodyText(applicationContext, hit.url + "#ek", hit.title, text)
+                                toast("Ek okundu.")
+                                reopenWithDocument(documentTextMain.orEmpty())
                             }
-                            toast("Ek PDF okunuyor…")
-                            ioExecutor.execute {
-                                val res = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, url, hit.title)
-                                if (res.text.isNotBlank()) {
-                                    CareerLocalStore.saveListingBodyText(applicationContext, hit.url + "#ek", hit.title, res.text)
-                                }
-                                runOnUiThread {
-                                    if (isFinishing || isDestroyed) return@runOnUiThread
-                                    if (res.text.isBlank()) {
-                                        toast(res.errorNote ?: "Ek PDF'ten yazı çıkarılamadı.")
-                                    } else {
-                                        toast("Ek okundu.")
-                                        reopenWithDocument(documentTextMain.orEmpty())
+                            when {
+                                url.isEmpty() && clipIsPage -> saveAndReopen(clip)
+                                url.startsWith("https://") && url.contains("kariyerkapisi.gov.tr/IlanDetay", true) -> {
+                                    toast("Kariyer Kapısı sayfası okunuyor…")
+                                    scrapeKariyerKapisiPage(url) { page ->
+                                        if (isFinishing || isDestroyed) return@scrapeKariyerKapisiPage
+                                        if (page.isNullOrBlank()) toast("Sayfa okunamadı. Sayfayı tarayıcıda aç, başlıkları aç, metni kopyalayıp tekrar dene.")
+                                        else saveAndReopen(page)
                                     }
                                 }
+                                url.startsWith("https://") && url.contains(".pdf", true) -> {
+                                    toast("Ek PDF okunuyor…")
+                                    ioExecutor.execute {
+                                        val res = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, url, hit.title)
+                                        runOnUiThread {
+                                            if (isFinishing || isDestroyed) return@runOnUiThread
+                                            if (res.text.isBlank()) toast(res.errorNote ?: "Ek PDF'ten yazı çıkarılamadı.")
+                                            else saveAndReopen(res.text)
+                                        }
+                                    }
+                                }
+                                else -> toast("Adres https ile başlayan IlanDetay sayfası ya da PDF olmalı.")
                             }
                         }
                         .setNegativeButton("Vazgeç", null)
