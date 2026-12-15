@@ -5057,10 +5057,13 @@ class CareerActivity : Activity() {
         classification: CareerContentClassification,
         listingStatus: String?,
         storedDeadline: String?,
-        documentText: String? = null,
+        documentTextMain: String? = null,
         reuse: Pair<LinearLayout, android.app.Dialog>? = null,
         onSaved: () -> Unit = {}
     ) {
+        // Elle eklenen ek PDF (Özel Nitelik Tablosu) metni ana belgenin sonuna eklenir.
+        val ekText = runCatching { CareerBodyTextCache.get(applicationContext, hit.url + "#ek", hit.title) }.getOrNull().orEmpty()
+        val documentText = if (documentTextMain != null && ekText.isNotBlank()) documentTextMain + "\n\n" + ekText else documentTextMain
         val cleanedTitle = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
         val cleanedSnippet = CareerTextCleaner.cleanSnippet(hit.snippet, cleanedTitle)
         @Suppress("NAME_SHADOWING")
@@ -5384,7 +5387,8 @@ class CareerActivity : Activity() {
             val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
                 CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
             }.ifEmpty {
-                CareerPositionParser.fromTable(documentText.orEmpty())
+                CareerPositionParser.fromNitelikRows(documentText.orEmpty())
+                    .ifEmpty { CareerPositionParser.fromTable(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromUnvanHeaders(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromTitles(documentText.orEmpty()) }
             }.ifEmpty {
@@ -5421,6 +5425,46 @@ class CareerActivity : Activity() {
                 noteCard.addView(button("Kariyer Kapısı'nda aç") {
                     safeOpenUrl("https://kariyerkapisi.gov.tr/isealim", "Kariyer Kapısı açılamadı.")
                 }, params(-1, -2, 0, 8, 0, 0))
+                noteCard.addView(button("Ek PDF adresini yapıştır") {
+                    val clip = runCatching {
+                        (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                            .primaryClip?.getItemAt(0)?.text?.toString().orEmpty().trim()
+                    }.getOrDefault("")
+                    val input = EditText(this).apply {
+                        hint = "https://kariyerkapisi.gov.tr/.../...-nitelik.pdf"
+                        setText(if (clip.startsWith("https://") && clip.contains(".pdf", true)) clip else "")
+                        setSingleLine(true)
+                    }
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Ek PDF adresi")
+                        .setMessage("Kariyer Kapısı'ndaki Özel Nitelik Tablosu bağlantısını yapıştır.")
+                        .setView(input)
+                        .setPositiveButton("Oku") { _, _ ->
+                            val url = input.text.toString().trim()
+                            if (!url.startsWith("https://") || !url.contains(".pdf", true)) {
+                                toast("Adres https ile başlayan bir PDF bağlantısı olmalı.")
+                                return@setPositiveButton
+                            }
+                            toast("Ek PDF okunuyor…")
+                            ioExecutor.execute {
+                                val res = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, url, hit.title)
+                                if (res.text.isNotBlank()) {
+                                    CareerLocalStore.saveListingBodyText(applicationContext, hit.url + "#ek", hit.title, res.text)
+                                }
+                                runOnUiThread {
+                                    if (isFinishing || isDestroyed) return@runOnUiThread
+                                    if (res.text.isBlank()) {
+                                        toast(res.errorNote ?: "Ek PDF'ten yazı çıkarılamadı.")
+                                    } else {
+                                        toast("Ek okundu.")
+                                        reopenWithDocument(documentTextMain.orEmpty())
+                                    }
+                                }
+                            }
+                        }
+                        .setNegativeButton("Vazgeç", null)
+                        .show()
+                }, params(-1, -2, 0, 6, 0, 0))
                 body.addView(noteCard, params(-1, -2, 0, 0, 0, 10))
             }
             val branches = meta?.branches.orEmpty()

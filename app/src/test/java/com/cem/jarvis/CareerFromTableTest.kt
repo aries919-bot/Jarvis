@@ -38,4 +38,17 @@ class CareerFromTableTest {
         assertEquals(true, CareerPositionParser.mentionsSeparateTable("ilanın sonunda bulunan Özel Nitelik Tablosu'nda belirtilen"))
         assertEquals(false, CareerPositionParser.mentionsSeparateTable("Başvurular Kariyer Kapısı üzerinden yapılır."))
     }
+
+    @Test
+    fun nitelikSatirlari() {
+        val one = "Alt İlan No Alt İlan Adı Aday Sayısı Öğrenim Düzeyi\n1 Mühendis (Ziraat Mühendisi) 18 Lisans Ziraat Mühendisliği\n" +
+            "6 Veteriner Hekim 46 Lisans Veteriner Fakültesi\n12 Büro Personeli 14 Ön Lisans Herhangi bir bölüm\n15 Destek Personeli (Temizlik Görevlisi) 3 Ortaöğretim"
+        val a = CareerPositionParser.fromNitelikRows(one)
+        assertEquals(listOf(18, 46, 14, 3), a.map { it.quota })
+        assertEquals("P93", a[2].kpssType)
+        val multi = "1\nMühendis (Ziraat Mühendisi)\n18\nLisans\n8\nAvukat\n8\nLisans\n13\nDestek Personeli (Şoför)\n5\nÖn Lisans"
+        val b = CareerPositionParser.fromNitelikRows(multi)
+        assertEquals(listOf("Mühendis (Ziraat Mühendisi)", "Avukat", "Destek Personeli (Şoför)"), b.map { it.name })
+        assertEquals(emptyList<CareerPosition>(), CareerPositionParser.fromNitelikRows("1 Avukat 8 Lisans"))
+    }
 }
