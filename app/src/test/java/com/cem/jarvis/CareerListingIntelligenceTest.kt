@@ -218,7 +218,8 @@ class CareerListingIntelligenceTest {
         val facts = CareerListingIntelligence.analyze(
             "Ulusal Staj Programı başvuruları",
             "Üniversite ve yüksekokul öğrencilerinin kayıtlarını 14.12.2026 tarihine kadar tamamlaması gerekmektedir.",
-            CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_URL
+            CareerCadreRadar.ADALET_UNIVERSITY_INTERNSHIP_URL,
+            java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("tr", "TR")).parse("13.12.2026 18:00")!!.time
         )
         assertEquals("Öğrenci / staj / gençlik programı", facts.employerGroup)
         assertEquals("Öğrenci / staj / gençlik programı", facts.noticeType)
