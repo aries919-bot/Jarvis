@@ -60,7 +60,8 @@ data class ExtendedCandidateProfile(
     val military: MilitaryOption = MilitaryOption.UNKNOWN,
     val formalEducation: Boolean = true,
     val educationLevel: ExtendedEduLevel = ExtendedEduLevel.ASSOCIATE,
-    val kpssYear: Int? = 2024,
+    // Kullanıcı girmediyse bilinmiyor (null). Eskiden 2024 varsayılıyordu; 2027'de herkese "geçerlilik aşıldı" çıkarırdı.
+    val kpssYear: Int? = null,
     val kpssType: String = "P93",
     val kpssScore: Double? = null,
     val kpssScores: Map<String, Double> = emptyMap(),
@@ -217,7 +218,7 @@ object CareerExpandedEligibility {
             educationLevel = runCatching {
                 ExtendedEduLevel.valueOf(obj.optString("educationLevel"))
             }.getOrDefault(if (assoc) ExtendedEduLevel.ASSOCIATE else ExtendedEduLevel.HIGH_SCHOOL),
-            kpssYear = obj.optInt("kpssYear", 2024).takeIf { it in 2020..2030 },
+            kpssYear = obj.optInt("kpssYear", 0).takeIf { it in 2020..2030 },
             kpssType = obj.optString("kpssType", "P93").ifBlank { "P93" },
             kpssScore = obj.optDouble("kpssScore", -1.0).takeIf { it in 0.0..100.0 },
             kpssScores = obj.optJSONObject("kpssScores")?.let { o ->
