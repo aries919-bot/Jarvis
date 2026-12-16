@@ -91,4 +91,18 @@ class CareerFromTableTest {
         assertEquals("P93", p[1].kpssType)
         assertEquals(55, p[1].kpssMin)
     }
+
+    @Test
+    fun kariyerKapisiListesindenIlanEslesir() {
+        val list = listOf(
+            "https://kariyerkapisi.gov.tr/IlanDetay?i=a" to "Aile ve Sosyal Hizmetler Bakanlığı 3000 Sözleşmeli Personel Alım İlanı",
+            "https://kariyerkapisi.gov.tr/IlanDetay?i=b" to "TARIM VE ORMAN BAKANLIĞI - 128 SÖZLEŞMELİ PERSONEL ALIM İLANI ILN00003083",
+            "https://kariyerkapisi.gov.tr/IlanDetay?i=c" to "Tarım ve Orman Bakanlığı 1874 Sözleşmeli Personel Alım İlanı"
+        )
+        assertEquals(
+            "https://kariyerkapisi.gov.tr/IlanDetay?i=b",
+            CareerPositionParser.matchKariyerKapisiListing("TARIM VE ORMAN BAKANLIĞI 128 SÖZLEŞMELİ PERSONEL ALACAK 14 Aralık - 20 Aralık", list)
+        )
+        assertEquals(null, CareerPositionParser.matchKariyerKapisiListing("Sağlık Bakanlığı 500 personel", list))
+    }
 }

@@ -190,6 +190,25 @@ object CareerPositionParser {
         return out.distinctBy { it.name }
     }
 
+    private val kkStop = setOf("sozlesmeli", "personel", "alim", "ilani", "alacak", "alinacak", "ilan", "aralik", "ocak", "kasim", "ekim", "ve", "ile", "icin", "kamu")
+
+    /** Kariyer Kapısı listesindeki (bağlantı, kart metni) çiftlerinden ilan başlığına en çok uyanın bağlantısı; yoksa null. */
+    fun matchKariyerKapisiListing(title: String, entries: List<Pair<String, String>>): String? {
+        val norm = { v: String -> CareerCategoryMapper.normalizeTurkish(v).replace(Regex("[^a-z0-9 ]"), " ") }
+        val tokens = norm(title).split(' ').filter { it.length >= 3 && it !in kkStop }.distinct()
+        if (tokens.size < 2) return null
+        val numbers = tokens.filter { it.all(Char::isDigit) && it.length in 2..5 }
+        var bestLink: String? = null
+        var bestScore = 0.0
+        for ((link, text) in entries) {
+            val words = norm(text).split(' ').toSet()
+            if (numbers.any { it !in words }) continue
+            val score = tokens.count { it in words }.toDouble() / tokens.size
+            if (score > bestScore) { bestScore = score; bestLink = link }
+        }
+        return if (bestScore >= 0.6) bestLink else null
+    }
+
     /** İlan metni kadro tablosunu ayrı bir ek olarak anıyor mu ("Özel Nitelik Tablosu ilanın sonundadır", "ekte" vb.)? */
     fun mentionsSeparateTable(text: String): Boolean {
         val n = CareerCategoryMapper.normalizeTurkish(text).replace(spaceRegex, " ")
