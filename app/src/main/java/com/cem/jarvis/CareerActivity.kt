@@ -4365,8 +4365,9 @@ class CareerActivity : Activity() {
             runCatching { wv.stopLoading(); wv.destroy() }
             if (msg != null) status(msg)
         }
-        val collectJs = "(function(){var out=[];document.querySelectorAll('a[href*=\"IlanDetay\"]').forEach(function(a){var c=a.closest('li,tr,article,.card,.list-group-item')||a.parentElement||a;out.push({h:a.href,t:(c.innerText||a.innerText||'').slice(0,400)});});return JSON.stringify(out);})()"
-        val nextJs = "(function(){var c=Array.from(document.querySelectorAll('a,button,li')).filter(function(e){var t=(e.innerText||'').trim().toLowerCase();return t==='sonraki'||t==='\u203a'||t==='\u00bb'||t==='>'||t==='next'});if(c.length){c[c.length-1].click();return 'ok'}return 'none'})()"
+        val collectJs = "(function(){function card(a){var c=a;for(var i=0;i<6&&c.parentElement;i++){c=c.parentElement;var t=(c.innerText||'');if(t.length>=60&&t.length<=700)return t;}return (a.innerText||'');}var out=[];document.querySelectorAll('a[href*=\"IlanDetay\"]').forEach(function(a){out.push({h:a.href,t:card(a)});});return JSON.stringify(out);})()"
+        val nextJs = "(function(){window.scrollTo(0,document.body.scrollHeight);var sel=['.pagination .next a','.pagination li.next','li.next a','a.next','button.next','[aria-label*=\"onraki\"]','[aria-label*=\"ext\"]','[title*=\"onraki\"]'];for(var i=0;i<sel.length;i++){var e=document.querySelector(sel[i]);if(e&&!e.closest('.disabled')&&!e.disabled){e.click();return 'ok:'+sel[i];}}var names=['sonraki','ileri','\\u203a','\\u00bb','>','next','daha fazla','daha fazla g\\u00f6ster','devam\\u0131'];var c=Array.from(document.querySelectorAll('a,button,li,span')).filter(function(e){var t=(e.innerText||'').trim().toLowerCase();return names.indexOf(t)>=0&&!e.closest('.disabled')});if(c.length){c[c.length-1].click();return 'ok:text';}var nums=Array.from(document.querySelectorAll('.pagination a,.pagination button,[class*=pager] a')).map(function(e){return (e.innerText||'').trim()}).filter(Boolean).slice(0,8).join('|');return 'none:'+nums;})()"
+        var probe = ""
         lateinit var poll: Runnable
         poll = Runnable {
             if (finished) return@Runnable
@@ -4390,12 +4391,18 @@ class CareerActivity : Activity() {
                             else onPage(page)
                         }
                     }
-                } else if (attempts >= 30) {
-                    finish("Otomatik arama: Kariyer Kapısı listesinde ${seen.size} ilan görüldü, eşleşme yok. Düğmeyi kullan.")
+                } else if (attempts >= 40) {
+                    val sample = seen.values.firstOrNull()?.replace(Regex("\\s+"), " ")?.take(70).orEmpty()
+                    val kurum = CareerCategoryMapper.normalizeTurkish(title).split(' ').firstOrNull { it.length >= 4 }.orEmpty()
+                    val withKurum = seen.values.count { CareerCategoryMapper.normalizeTurkish(it).contains(kurum) }
+                    finish("Otomatik arama bitti: ${seen.size} ilan görüldü ($kurum geçen: $withKurum), eşleşme yok. İlk kart: \"$sample\". Sayfalama: $probe")
                 } else {
-                    status("Kariyer Kapısı'nda aranıyor… (${seen.size} ilan görüldü, sayfa ${pages + 1})")
-                    if (seen.size > 0 && seen.size == before && pages < 12) {
-                        wv.evaluateJavascript(nextJs) { r -> if (r != null && r.contains("ok")) pages++ }
+                    status("Kariyer Kapısı'nda aranıyor… (${seen.size} ilan görüldü, sayfa ${pages + 1}) $probe")
+                    if (seen.size > 0 && seen.size == before && pages < 15) {
+                        wv.evaluateJavascript(nextJs) { r ->
+                            probe = (r ?: "").trim('"')
+                            if (probe.startsWith("ok")) pages++
+                        }
                     }
                     handler.postDelayed(poll, 2200)
                 }

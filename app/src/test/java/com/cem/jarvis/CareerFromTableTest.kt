@@ -105,4 +105,15 @@ class CareerFromTableTest {
         )
         assertEquals(null, CareerPositionParser.matchKariyerKapisiListing("Sağlık Bakanlığı 500 personel", list))
     }
+
+    @Test
+    fun kariyerKapisiKartindaSayiYoksaTarihleEslesir() {
+        val list = listOf(
+            "x1" to "Tarım ve Orman Bakanlığı Sözleşmeli Personel İlanları 20.10.2025 - 24.10.2025",
+            "x2" to "Tarım ve Orman Bakanlığı Sözleşmeli Personel İlanları 14.12.2026 - 20.12.2026"
+        )
+        assertEquals(listOf("14.12", "20.12"), CareerPositionParser.dateHints("TARIM VE ORMAN BAKANLIĞI 128 SÖZLEŞMELİ PERSONEL ALACAK 14 Aralık - 20 Aralık"))
+        assertEquals("x2", CareerPositionParser.matchKariyerKapisiListing("TARIM VE ORMAN BAKANLIĞI 128 SÖZLEŞMELİ PERSONEL ALACAK 14 Aralık - 20 Aralık", list))
+        assertEquals(null, CareerPositionParser.matchKariyerKapisiListing("TARIM VE ORMAN BAKANLIĞI SÖZLEŞMELİ PERSONEL ALIMI", list))
+    }
 }

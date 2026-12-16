@@ -192,21 +192,44 @@ object CareerPositionParser {
 
     private val kkStop = setOf("sozlesmeli", "personel", "alim", "ilani", "alacak", "alinacak", "ilan", "aralik", "ocak", "kasim", "ekim", "ve", "ile", "icin", "kamu")
 
-    /** Kariyer Kapısı listesindeki (bağlantı, kart metni) çiftlerinden ilan başlığına en çok uyanın bağlantısı; yoksa null. */
+    private val trMonths = mapOf(
+        "ocak" to "01", "subat" to "02", "mart" to "03", "nisan" to "04", "mayis" to "05", "haziran" to "06",
+        "temmuz" to "07", "agustos" to "08", "eylul" to "09", "ekim" to "10", "kasim" to "11", "aralik" to "12"
+    )
+
+    /** "14 Aralık - 20 Aralık" gibi başlıktan "14.12" ve "20.12" ipuçları. */
+    fun dateHints(title: String): List<String> {
+        val n = CareerCategoryMapper.normalizeTurkish(title)
+        return Regex("(\\d{1,2}) (ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)").findAll(n)
+            .map { it.groupValues[1].padStart(2, '0') + "." + trMonths.getValue(it.groupValues[2]) }.distinct().toList()
+    }
+
+    /**
+     * Kariyer Kapısı listesindeki (bağlantı, kart metni) çiftlerinden ilan başlığına uyanın bağlantısı.
+     * Kurum sözcükleri ≥%75 uymalı; ayrıca ilandaki 3+ haneli sayı kartta birebir geçmeli YA DA kartta
+     * başlıktaki tarihlerden biri (gg.aa) geçmeli. Aksi halde yanlış ilana gitmemek için null.
+     */
     fun matchKariyerKapisiListing(title: String, entries: List<Pair<String, String>>): String? {
         val norm = { v: String -> CareerCategoryMapper.normalizeTurkish(v).replace(Regex("[^a-z0-9 ]"), " ") }
-        val tokens = norm(title).split(' ').filter { it.length >= 3 && it !in kkStop }.distinct()
-        if (tokens.size < 2) return null
-        val numbers = tokens.filter { it.all(Char::isDigit) && it.length in 2..5 }
+        val words = norm(title).split(' ').filter { it.length >= 3 && it !in kkStop }.distinct()
+        val numbers = words.filter { it.all(Char::isDigit) }
+        val name = words - numbers.toSet()
+        if (name.size < 2) return null
+        val hints = dateHints(title)
         var bestLink: String? = null
         var bestScore = 0.0
         for ((link, text) in entries) {
-            val words = norm(text).split(' ').toSet()
-            if (numbers.any { it !in words }) continue
-            val score = tokens.count { it in words }.toDouble() / tokens.size
+            val set = norm(text).split(' ').toSet()
+            val nameScore = name.count { it in set }.toDouble() / name.size
+            if (nameScore < 0.75) continue
+            val numOk = numbers.isNotEmpty() && numbers.all { it in set }
+            val lower = CareerCategoryMapper.normalizeTurkish(text)
+            val dateOk = hints.any { lower.contains(it) }
+            if (!numOk && !dateOk) continue
+            val score = nameScore + (if (numOk) 1.0 else 0.0) + (if (dateOk) 0.5 else 0.0)
             if (score > bestScore) { bestScore = score; bestLink = link }
         }
-        return if (bestScore >= 0.6) bestLink else null
+        return bestLink
     }
 
     /** İlan metni kadro tablosunu ayrı bir ek olarak anıyor mu ("Özel Nitelik Tablosu ilanın sonundadır", "ekte" vb.)? */
