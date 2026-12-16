@@ -4488,10 +4488,10 @@ class CareerActivity : Activity() {
     }
 
     /** Haberde beklenen alımın resmî ilanı çıktıysa bir kez bildirim gönderir (aynı alım için tekrar etmez). */
-    private fun notifyPublishedExpectedHires(officialTitles: List<String>) {
+    private fun notifyPublishedExpectedHires(officialTitles: List<String>, extra: List<CareerExpectedHires.Item> = emptyList()) {
         val key = "career_expected_notified_v1"
         val done = prefs.getStringSet(key, emptySet()).orEmpty()
-        val fresh = CareerExpectedHires.published(System.currentTimeMillis(), officialTitles).filter { it.first.title !in done }
+        val fresh = CareerExpectedHires.published(System.currentTimeMillis(), officialTitles, extra).filter { it.first.title !in done }
         if (fresh.isEmpty()) return
         fresh.forEach { (item, officialTitle) ->
             CareerLocalSyncScheduler.showSimpleNotification(
@@ -4511,8 +4511,12 @@ class CareerActivity : Activity() {
         val officialTitles = searchHits
             .filter { CareerSourceCatalog.isTrustedUrl(it.url) && !CareerSourceCatalog.isSecondary(it.url) }
             .map { it.title }
-        notifyPublishedExpectedHires(officialTitles)
-        CareerExpectedHires.active(System.currentTimeMillis(), officialTitles).forEach { item ->
+        val nowMs = System.currentTimeMillis()
+        val fromNews = runCatching {
+            CareerExpectedHires.fromNews(NewsEngine.readCached(applicationContext, NewsTab.CAREER).items, nowMs)
+        }.getOrDefault(emptyList())
+        notifyPublishedExpectedHires(officialTitles, fromNews)
+        CareerExpectedHires.active(nowMs, officialTitles, fromNews).forEach { item ->
             val card = CareerUiComponents.glassPanel(this)
             card.addView(label("BEKLENEN ALIM · RESMÎ İLAN HENÜZ YOK", 10f, true, warningColor))
             card.addView(label(item.title, 14f, true, primaryText).apply { setPadding(0, dp(2), 0, dp(2)) })
