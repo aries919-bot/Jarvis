@@ -4344,6 +4344,72 @@ class CareerActivity : Activity() {
         parent.addView(block, params(-1, -2, 0, 9, 0, 2))
     }
 
+    private val kkAutoTried = HashSet<String>()
+
+    /**
+     * Kariyer Kapısı ilan listesini (isealim) görünmez WebView'da açar, ilan bağlantılarını toplar, başlığa
+     * uyanı bulur (sayfaları ileri sararak), sonra o ilanın sayfasını okur. Her adımda durumu bildirir.
+     */
+    private fun autoFindKariyerKapisiPage(title: String, status: (String) -> Unit, onPage: (String) -> Unit) {
+        val wv = android.webkit.WebView(this)
+        wv.settings.javaScriptEnabled = true
+        wv.settings.domStorageEnabled = true
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var finished = false
+        var attempts = 0
+        var pages = 0
+        val seen = LinkedHashMap<String, String>()
+        fun finish(msg: String?) {
+            if (finished) return
+            finished = true
+            runCatching { wv.stopLoading(); wv.destroy() }
+            if (msg != null) status(msg)
+        }
+        val collectJs = "(function(){var out=[];document.querySelectorAll('a[href*=\"IlanDetay\"]').forEach(function(a){var c=a.closest('li,tr,article,.card,.list-group-item')||a.parentElement||a;out.push({h:a.href,t:(c.innerText||a.innerText||'').slice(0,400)});});return JSON.stringify(out);})()"
+        val nextJs = "(function(){var c=Array.from(document.querySelectorAll('a,button,li')).filter(function(e){var t=(e.innerText||'').trim().toLowerCase();return t==='sonraki'||t==='\u203a'||t==='\u00bb'||t==='>'||t==='next'});if(c.length){c[c.length-1].click();return 'ok'}return 'none'})()"
+        lateinit var poll: Runnable
+        poll = Runnable {
+            if (finished) return@Runnable
+            attempts++
+            wv.evaluateJavascript(collectJs) { raw ->
+                val before = seen.size
+                runCatching {
+                    val arr = org.json.JSONArray(org.json.JSONArray("[$raw]").getString(0))
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        seen.putIfAbsent(o.getString("h"), o.getString("t"))
+                    }
+                }
+                val link = CareerPositionParser.matchKariyerKapisiListing(title, seen.map { it.key to it.value })
+                if (link != null) {
+                    finish(null)
+                    runOnUiThread {
+                        status("Kariyer Kapısı'nda ilan bulundu, sayfası okunuyor…")
+                        scrapeKariyerKapisiPage(link) { page ->
+                            if (page.isNullOrBlank()) status("İlan bulundu ama sayfa okunamadı. Düğmeyle sayfa adresini ya da kopyaladığın metni ekle.")
+                            else onPage(page)
+                        }
+                    }
+                } else if (attempts >= 30) {
+                    finish("Otomatik arama: Kariyer Kapısı listesinde ${seen.size} ilan görüldü, eşleşme yok. Düğmeyi kullan.")
+                } else {
+                    status("Kariyer Kapısı'nda aranıyor… (${seen.size} ilan görüldü, sayfa ${pages + 1})")
+                    if (seen.size > 0 && seen.size == before && pages < 12) {
+                        wv.evaluateJavascript(nextJs) { r -> if (r != null && r.contains("ok")) pages++ }
+                    }
+                    handler.postDelayed(poll, 2200)
+                }
+            }
+        }
+        wv.webViewClient = object : android.webkit.WebViewClient() {
+            override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                if (!finished && attempts == 0) handler.postDelayed(poll, 2000)
+            }
+        }
+        wv.loadUrl("https://kariyerkapisi.gov.tr/isealim")
+        handler.postDelayed({ if (!finished && attempts == 0) finish("Kariyer Kapısı açılamadı. Düğmeyi kullan.") }, 25_000)
+    }
+
     /**
      * Kariyer Kapısı ilan sayfası script ile çizilir; görünmez bir WebView'da yüklenir, kapalı başlıklar açılır
      * ve görünen metin okunur. En çok ~22 sn bekler; "Unvan (" ve "Kontenjan (" görülüp metin durulunca biter.
@@ -5426,11 +5492,12 @@ class CareerActivity : Activity() {
 
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
             var usedSingleFallback = false
-            val positions = CareerPositionParser.parse(documentText.orEmpty()).ifEmpty {
+            val positions = CareerPositionParser.fromKariyerKapisiPage(documentText.orEmpty()).ifEmpty {
+                CareerPositionParser.parse(documentText.orEmpty())
+            }.ifEmpty {
                 CareerPositionParser.fromKadros(CareerKadroParser.parse(documentText.orEmpty()))
             }.ifEmpty {
-                CareerPositionParser.fromKariyerKapisiPage(documentText.orEmpty())
-                    .ifEmpty { CareerPositionParser.fromNitelikRows(documentText.orEmpty()) }
+                CareerPositionParser.fromNitelikRows(documentText.orEmpty())
                     .ifEmpty { CareerPositionParser.fromTable(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromUnvanHeaders(documentText.orEmpty()) }
                     .ifEmpty { CareerPositionParser.fromTitles(documentText.orEmpty()) }
@@ -5468,6 +5535,21 @@ class CareerActivity : Activity() {
                 noteCard.addView(button("Kariyer Kapısı'nda aç") {
                     safeOpenUrl("https://kariyerkapisi.gov.tr/isealim", "Kariyer Kapısı açılamadı.")
                 }, params(-1, -2, 0, 8, 0, 0))
+                fun saveAndReopen(text: String) {
+                    CareerLocalStore.saveListingBodyText(applicationContext, hit.url + "#ek", hit.title, text)
+                    toast("Ek okundu.")
+                    reopenWithDocument(documentTextMain.orEmpty())
+                }
+                val autoStatus = label("", 10f, false, muted)
+                noteCard.addView(autoStatus, params(-1, -2, 0, 6, 0, 0))
+                if (kkAutoTried.add(hit.url)) {
+                    autoStatus.text = "Kariyer Kapısı'nda ilan otomatik aranıyor…"
+                    autoFindKariyerKapisiPage(hit.title, { msg -> autoStatus.text = msg }) { page ->
+                        if (!isFinishing && !isDestroyed) saveAndReopen(page)
+                    }
+                } else {
+                    autoStatus.text = "Otomatik arama bu oturumda yapıldı; sonuç bulunamadıysa düğmeyi kullan."
+                }
                 noteCard.addView(button("Ek sayfa / PDF ekle") {
                     val clip = runCatching {
                         (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
@@ -5488,11 +5570,6 @@ class CareerActivity : Activity() {
                         .setView(input)
                         .setPositiveButton("Oku") { _, _ ->
                             val url = input.text.toString().trim()
-                            fun saveAndReopen(text: String) {
-                                CareerLocalStore.saveListingBodyText(applicationContext, hit.url + "#ek", hit.title, text)
-                                toast("Ek okundu.")
-                                reopenWithDocument(documentTextMain.orEmpty())
-                            }
                             when {
                                 url.isEmpty() && clipIsPage -> saveAndReopen(clip)
                                 url.startsWith("https://") && url.contains("kariyerkapisi.gov.tr/IlanDetay", true) -> {
