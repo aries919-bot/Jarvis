@@ -4386,8 +4386,8 @@ class CareerActivity : Activity() {
                     finish(null)
                     runOnUiThread {
                         status("Kariyer Kapısı'nda ilan bulundu, sayfası okunuyor…")
-                        scrapeKariyerKapisiPage(link) { page ->
-                            if (page.isNullOrBlank()) status("İlan bulundu ama sayfa okunamadı. Düğmeyle sayfa adresini ya da kopyaladığın metni ekle.")
+                        scrapeKariyerKapisiPage(link) { page, diag ->
+                            if (page.isNullOrBlank()) status("İlan bulundu ama sayfadan kadro okunamadı ($diag).")
                             else onPage(page)
                         }
                     }
@@ -4421,7 +4421,7 @@ class CareerActivity : Activity() {
      * Kariyer Kapısı ilan sayfası script ile çizilir; görünmez bir WebView'da yüklenir, kapalı başlıklar açılır
      * ve görünen metin okunur. En çok ~22 sn bekler; "Unvan (" ve "Kontenjan (" görülüp metin durulunca biter.
      */
-    private fun scrapeKariyerKapisiPage(url: String, onDone: (String?) -> Unit) {
+    private fun scrapeKariyerKapisiPage(url: String, onDone: (String?, String) -> Unit) {
         val wv = android.webkit.WebView(this)
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
@@ -4434,20 +4434,29 @@ class CareerActivity : Activity() {
             if (finished) return
             finished = true
             runCatching { wv.stopLoading(); wv.destroy() }
-            onDone(best.takeIf { it.contains("Unvan (") && it.contains("Kontenjan (") })
+            val ok = best.contains("Unvan (") && best.contains("Kontenjan (")
+            val diag = "${best.length} karakter; Unvan(: ${if (best.contains("Unvan (")) "var" else "yok"}; " +
+                "Kontenjan(: ${if (best.contains("Kontenjan (")) "var" else "yok"}; başı: \"" +
+                best.replace(Regex("\\s+"), " ").take(80) + "\""
+            onDone(best.takeIf { ok }, diag)
         }
-        val js = "(function(){document.querySelectorAll('[aria-expanded=\"false\"],.accordion-button.collapsed').forEach(function(e){try{e.click()}catch(x){}});return document.body?document.body.innerText:'';})()"
+        // Gizli panelleri görünür yap (accordion/collapse), kapalı başlıkları bir kez tıkla, sonra görünen metni oku.
+        fun js(step: Int) = "(function(step){try{if(!document.getElementById('kkforce')){var st=document.createElement('style');st.id='kkforce';" +
+            "st.textContent='*{max-height:none!important;overflow:visible!important}[hidden],.collapse,.collapsing,.tab-pane,.accordion-collapse,[class*=\"collaps\"],[class*=\"accordion\"],[class*=\"expand\"]{display:block!important;height:auto!important;visibility:visible!important;opacity:1!important}';" +
+            "document.head.appendChild(st);}" +
+            "if(step===1){document.querySelectorAll('[aria-expanded=\"false\"],.accordion-button.collapsed,[data-toggle=\"collapse\"],[data-bs-toggle=\"collapse\"],summary').forEach(function(e){try{e.click()}catch(x){}});}}catch(x){}" +
+            "return document.body?document.body.innerText:'';})($step)"
         lateinit var poll: Runnable
         poll = Runnable {
             if (finished) return@Runnable
             attempts++
-            wv.evaluateJavascript(js) { raw ->
+            wv.evaluateJavascript(js(if (attempts == 3) 1 else 0)) { raw ->
                 val text = runCatching { org.json.JSONArray("[$raw]").getString(0) }.getOrDefault("")
                 if (text.length > best.length) best = text
                 val ready = best.contains("Unvan (") && best.contains("Kontenjan (")
-                val stable = ready && text.length == lastLen
+                val stable = ready && attempts > 4 && text.length == lastLen
                 lastLen = text.length
-                if (stable || attempts >= 14) finish() else handler.postDelayed(poll, 1600)
+                if (stable || attempts >= 22) finish() else handler.postDelayed(poll, 1800)
             }
         }
         wv.webViewClient = object : android.webkit.WebViewClient() {
@@ -4456,7 +4465,7 @@ class CareerActivity : Activity() {
             }
         }
         wv.loadUrl(url)
-        handler.postDelayed({ finish() }, 30_000)
+        handler.postDelayed({ finish() }, 50_000)
     }
 
     /** Haberde beklenen alımın resmî ilanı çıktıysa bir kez bildirim gönderir (aynı alım için tekrar etmez). */
@@ -5581,9 +5590,9 @@ class CareerActivity : Activity() {
                                 url.isEmpty() && clipIsPage -> saveAndReopen(clip)
                                 url.startsWith("https://") && url.contains("kariyerkapisi.gov.tr/IlanDetay", true) -> {
                                     toast("Kariyer Kapısı sayfası okunuyor…")
-                                    scrapeKariyerKapisiPage(url) { page ->
+                                    scrapeKariyerKapisiPage(url) { page, diag ->
                                         if (isFinishing || isDestroyed) return@scrapeKariyerKapisiPage
-                                        if (page.isNullOrBlank()) toast("Sayfa okunamadı. Sayfayı tarayıcıda aç, başlıkları aç, metni kopyalayıp tekrar dene.")
+                                        if (page.isNullOrBlank()) toast("Sayfadan kadro okunamadı ($diag).")
                                         else saveAndReopen(page)
                                     }
                                 }
