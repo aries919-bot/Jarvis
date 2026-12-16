@@ -4386,9 +4386,24 @@ class CareerActivity : Activity() {
                     finish(null)
                     runOnUiThread {
                         status("Kariyer Kapısı'nda ilan bulundu, sayfası okunuyor…")
-                        scrapeKariyerKapisiPage(link) { page, diag ->
-                            if (page.isNullOrBlank()) status("İlan bulundu ama sayfadan kadro okunamadı ($diag).")
-                            else onPage(page)
+                        scrapeKariyerKapisiPage(link) { page, diag, pdfs ->
+                            if (!page.isNullOrBlank()) {
+                                onPage(page)
+                            } else if (pdfs.isNotEmpty()) {
+                                status("Sayfa metni okunamadı; sayfadaki ek PDF okunuyor ($diag)…")
+                                ioExecutor.execute {
+                                    var text = ""
+                                    for (pdf in pdfs.sortedByDescending { it.contains("nitelik", true) }.take(3)) {
+                                        val res = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, pdf, title)
+                                        if (res.text.isNotBlank()) { text = res.text; break }
+                                    }
+                                    runOnUiThread {
+                                        if (text.isBlank()) status("İlan bulundu; sayfa ve ek PDF okunamadı ($diag).") else onPage(text)
+                                    }
+                                }
+                            } else {
+                                status("İlan bulundu ama sayfadan kadro okunamadı ($diag).")
+                            }
                         }
                     }
                 } else if (attempts >= 40) {
@@ -4421,7 +4436,7 @@ class CareerActivity : Activity() {
      * Kariyer Kapısı ilan sayfası script ile çizilir; görünmez bir WebView'da yüklenir, kapalı başlıklar açılır
      * ve görünen metin okunur. En çok ~22 sn bekler; "Unvan (" ve "Kontenjan (" görülüp metin durulunca biter.
      */
-    private fun scrapeKariyerKapisiPage(url: String, onDone: (String?, String) -> Unit) {
+    private fun scrapeKariyerKapisiPage(url: String, onDone: (String?, String, List<String>) -> Unit) {
         val wv = android.webkit.WebView(this)
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
@@ -4430,6 +4445,7 @@ class CareerActivity : Activity() {
         var attempts = 0
         var best = ""
         var lastLen = -1
+        val pdfLinks = LinkedHashSet<String>()
         fun finish() {
             if (finished) return
             finished = true
@@ -4438,20 +4454,23 @@ class CareerActivity : Activity() {
             val diag = "${best.length} karakter; Unvan(: ${if (best.contains("Unvan (")) "var" else "yok"}; " +
                 "Kontenjan(: ${if (best.contains("Kontenjan (")) "var" else "yok"}; başı: \"" +
                 best.replace(Regex("\\s+"), " ").take(80) + "\""
-            onDone(best.takeIf { ok }, diag)
+            onDone(best.takeIf { ok }, diag + "; PDF bağlantısı: ${pdfLinks.size}", pdfLinks.toList())
         }
         // Gizli panelleri görünür yap (accordion/collapse), kapalı başlıkları bir kez tıkla, sonra görünen metni oku.
         fun js(step: Int) = "(function(step){try{if(!document.getElementById('kkforce')){var st=document.createElement('style');st.id='kkforce';" +
             "st.textContent='*{max-height:none!important;overflow:visible!important}[hidden],.collapse,.collapsing,.tab-pane,.accordion-collapse,[class*=\"collaps\"],[class*=\"accordion\"],[class*=\"expand\"]{display:block!important;height:auto!important;visibility:visible!important;opacity:1!important}';" +
             "document.head.appendChild(st);}" +
             "if(step===1){document.querySelectorAll('[aria-expanded=\"false\"],.accordion-button.collapsed,[data-toggle=\"collapse\"],[data-bs-toggle=\"collapse\"],summary').forEach(function(e){try{e.click()}catch(x){}});}}catch(x){}" +
-            "return document.body?document.body.innerText:'';})($step)"
+            "var pl=[];document.querySelectorAll('a[href]').forEach(function(a){var h=a.href||'';if(/\\.pdf/i.test(h)||/Evraklar/i.test(h))pl.push(h);});" +
+            "return JSON.stringify({t:(document.body?document.body.innerText:''),p:pl});})($step)"
         lateinit var poll: Runnable
         poll = Runnable {
             if (finished) return@Runnable
             attempts++
             wv.evaluateJavascript(js(if (attempts == 3) 1 else 0)) { raw ->
-                val text = runCatching { org.json.JSONArray("[$raw]").getString(0) }.getOrDefault("")
+                val obj = runCatching { org.json.JSONObject(org.json.JSONArray("[$raw]").getString(0)) }.getOrNull()
+                val text = obj?.optString("t").orEmpty()
+                obj?.optJSONArray("p")?.let { arr -> for (i in 0 until arr.length()) pdfLinks += arr.getString(i) }
                 if (text.length > best.length) best = text
                 val ready = best.contains("Unvan (") && best.contains("Kontenjan (")
                 val stable = ready && attempts > 4 && text.length == lastLen
@@ -5590,7 +5609,7 @@ class CareerActivity : Activity() {
                                 url.isEmpty() && clipIsPage -> saveAndReopen(clip)
                                 url.startsWith("https://") && url.contains("kariyerkapisi.gov.tr/IlanDetay", true) -> {
                                     toast("Kariyer Kapısı sayfası okunuyor…")
-                                    scrapeKariyerKapisiPage(url) { page, diag ->
+                                    scrapeKariyerKapisiPage(url) { page, diag, _ ->
                                         if (isFinishing || isDestroyed) return@scrapeKariyerKapisiPage
                                         if (page.isNullOrBlank()) toast("Sayfadan kadro okunamadı ($diag).")
                                         else saveAndReopen(page)
