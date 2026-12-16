@@ -1,22 +1,15 @@
-# S112: PR #124-#128, #134-#143, #145-#157 birleşti
+# S112: PR #124-#128, #134-#143, #145-#158 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #157 birleşti, derleme 2 kez yeşil, merge f5953df)
+Kod dalı: is/nitelik-yas-iptal (PR #158 birleşti, derleme 2 kez yeşil, merge 9d5e4c3)
 
-- #124-#154: bkz. önceki notlar (kadro kartı, karşılaştırma, liste düzeltmesi #148, beklenen alım #149/#153, öğrenim çipi #154).
-- #155: ek PDF adresi yapıştırma + `fromNitelikRows`.
-- #156: "Ek sayfa / PDF ekle" düğmesi (pano metni / IlanDetay adresi / PDF adresi) + `fromKariyerKapisiPage`.
-- #157: OTOMATİK. Kadro notu çıkınca uygulama kendiliğinden Kariyer Kapısı listesini (kariyerkapisi.gov.tr/isealim) görünmez WebView'da açar, IlanDetay bağlantılarını toplar, "Sonraki" ile sayfaları ileri sarar, başlığa uyanı bulur (`matchKariyerKapisiListing`: başlık sözcükleri ≥%60 + ilandaki 3+ haneli sayı birebir), sayfasını okur (başlıklar tıklanıp innerText). Durum notta yazar ("N ilan görüldü, eşleşme yok"). ÖNEMLİ DÜZELTME: `fromKariyerKapisiPage` artık `parse()`'tan önce denenir; önceki sürümde eski ayrıştırıcı sayfa metninde yanlış pozitif verip zinciri kesmiş olabilir (Cem "denedim olmadı" dedi, nedeni doğrulanmadı).
+- #124-#154: bkz. önceki notlar.
+- #155: ek PDF adresi + `fromNitelikRows`. #156: "Ek sayfa / PDF ekle" + `fromKariyerKapisiPage`.
+- #157: kadro notu çıkınca uygulama Kariyer Kapısı listesini (kariyerkapisi.gov.tr/isealim) görünmez WebView'da açıp ilanı aramaya başlar; `fromKariyerKapisiPage` artık `parse()`'tan önce.
+- #158: Telefon çıktısı (16 Aralık 03:17): "Kariyer Kapısı'nda aranıyor… (36 ilan görüldü, sayfa 1)" => liste okunuyor (36 IlanDetay bağlantısı) ama eşleşme/sayfalama olmadı. Düzeltmeler: kart metni için bağlantıdan yukarı 60–700 karakterlik üst öğe; eşleşme = kurum sözcükleri ≥%75 + (ilan sayısı kartta VEYA başlıktaki tarih gg.aa kartta, `dateHints`); sayfalama: önce sayfa sonuna kaydırma, sonra geniş sonraki/›/»/daha fazla seçicileri; 40 deneme sonunda teşhis metni: görülen ilan sayısı, kurum adı geçen sayısı, ilk kart metni, sayfalama sonucu (`none:` + sayfalama kutusu metinleri).
 
-## Doğrulanmayanlar (telefonda görülecek)
-- Kariyer Kapısı listesinin DOM yapısı varsayım: `a[href*=IlanDetay]`, kart = en yakın li/tr/article/.card, sayfalama "Sonraki/›/»".
-- Başlıkların tıklanıp içeriğin okunması (aria-expanded=false, .accordion-button.collapsed).
-- Başarısızlıkta nottaki durum satırı ve ekran görüntüsü teşhis için kullanılır.
-
-## Tarım 128 bulgusu
-Tablo ana ilan PDF'inde değil; Kariyer Kapısı IlanDetay sayfasında 15 açılır başlık (alt ilan). Her birinde şartlar + "Unvan (X)" + "… Kontenjan (n)" satırları (Ziraat Mühendisi 18, KPSSP3 asgari 50). Haberde ek PDF'ler: kariyerkapisi.gov.tr/Ups/Evraklar/tob111226-nitelik.pdf ve -kontenjan.pdf.
-
-## Açık / sonraki iş
-- Cem #157'yi dener; nottaki durum satırını/ekran görüntüsünü yollar.
+## Sıradaki
+- Cem #158'i dener; nottaki durum/teşhis satırını yollar. Beklenen: ya otomatik kadro çıkar ya da teşhis metni ile seçici/eşleşme ayarlanır.
+- Kariyer Kapısı listesinin gerçek DOM'u hâlâ görülmedi; teşhis metni bunun için.
 - #129: Özel Sektör çipi + "Başvuru:" satırı ölçütü karşılıyor. Issue yorum/güncelleme 403.
 - #133: daha fazla sadeleştirme Cem'in kararıyla. Eski PR'lar #31/#106/#107'ye dokunulmadı.
 
