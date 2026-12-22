@@ -1,18 +1,19 @@
-# S112: PR #124-#128, #134-#143, #145-#161 birleşti
+# S112: PR #124-#128, #134-#143, #145-#165 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #161 birleşti, derleme 2 kez yeşil, merge aedfa12)
+Kod dalı: is/nitelik-yas-iptal (PR #165 birleşti, her biri 2 kez yeşil derleme, merge 60f5d63)
 
-- #124-#154: bkz. önceki notlar.
-- #155 ek PDF + `fromNitelikRows`; #156 "Ek sayfa / PDF ekle" + `fromKariyerKapisiPage`; #157 Kariyer Kapısı listesinde otomatik arama; #158 liste eşleşmesi (kurum ≥%75 + sayı ya da gg.aa tarihi), kaydırma/sayfalama, teşhis.
-- Telefon (16 Aralık 07:16): "İlan bulundu ama sayfa okunamadı" => liste araması ÇALIŞIYOR, eşleşme doğru; sorun ilan sayfasının içeriğinin okunması.
-- #159: ilan sayfasına CSS enjekte edilir (collapse/accordion/hidden paneller görünür), 3. turda kapalı başlıklar tıklanır, bekleme ~40 sn, başarısızlıkta durum satırına teşhis.
-- #160: sayfa metni okunamazsa sayfadaki PDF bağlantıları (en fazla 3) okunur; teşhis satırına "PDF bağlantısı: N".
-- #161 (#130): `CareerExpectedHires.fromNews` kariyer haberlerinden (alım ifadesi + sayı/KPSS'siz, 30 günden yeni, "başvuru/ilan yayımlandı" yok) en fazla 3 "Beklenen alım" kartı çıkarır; resmî ilan başlığı eşleşince kart kalkar + bildirim. İlan gibi listeye girmez. Sabit Sağlık kartı yedek.
+- #124-#161: bkz. önceki notlar (Tarım kadro okuma #155-#160, beklenen alım kartı #161).
+- 22 Aralık: Cem başka bir uygulamanın (Portakal) ekran görüntülerini gönderdi: "bizimkisi çok karışık, hepsini böyle yap, soru sorma".
+- #162: yalın ilan kartı (`showHitClean`, `CareerCardChips`, `WrapLayout`): kurum küçük, başlık kalın, çipler (Son gün/il/kişi/tür/Sana uygun). Gün başlıkları ve uzun sayaç kalktı, yerine "N ilan · M kadro".
+- #163: sekmeler Sana uygun / Tümü / Takip ettiklerim (`searchTab`, `isSuitableCard`), tek satır küçük çipler (Öğrenim, Son tarihli, Kapananlar, Haber/kura), bölüm seçtirme kartı → profil sayfası.
+- #164: ayrıntı özeti satır adları kısaldı (Kadro, Kadro türü, Başlangıç, Kaynak); "Başvuru linki" ve "Sınıf" satırı kalktı; "Kadrolar ve bölüm şartları" başlığı.
+- #165: listenin sonunda "Başka kaynaklara da bak" kartı (memurlar.net daimi işçi/akademik/4-B, SBB, Kariyer Kapısı). memurlar.net sayfasında içerik kopyalama yasağı yazıyor (kaynak gösterilse bile); içerik alınmaz, yalnız bağlantı. WebFetch memurlar.net'i açamadı.
 
 ## Sıradaki
-- Cem son APK'yı Tarım 128'de dener (~1 dk bekler), durum satırının ekran görüntüsünü gönderir. Kadro çıkmazsa teşhis metnine göre düzeltilir.
-- #129: Özel Sektör çipi + "Başvuru:" satırı ölçütü karşılıyor. Issue yorum/güncelleme 403.
-- #133: daha fazla sadeleştirme Cem'in kararıyla. Eski PR'lar #31/#106/#107'ye dokunulmadı.
+- Cem APK'yı dener: yeni kart, sekmeler, ayrıntı. Dönüt ekran görüntüsüyle.
+- Tarım 128 kadro okuma: 22 Aralık ekran görüntülerinde Portakal'ın kadro kartları var; kendi uygulamamızın Tarım sonucu henüz görülmedi.
+- Olası sonraki: ayrıntıda sabit alt başvur düğmesi, "Bölüm seç" için hazır bölüm listesi, #133 devamı.
+- #129/#130 ölçütleri karşılandı; issue yorum/kapatma 403.
 
 Eski dal is/ilan-siniflandirma gereksiz; silmeyi Cem SHA doğrulayarak Termux'ta yapar.
-Not: merge yetkisi Cem tarafından 13 Aralık 2026 için sözlü verildi (yalnız yeşil derlemede).
+Not: merge yetkisi Cem tarafından 13 Aralık 2026 için sözlü verildi; 22 Aralık'ta "hepsini yap, durma, soru sorma" denmesi devam olarak yorumlandı (yalnız yeşil derlemede, test dalına).
