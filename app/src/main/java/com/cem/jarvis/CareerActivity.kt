@@ -89,6 +89,8 @@ class CareerActivity : Activity() {
     private var searchHits: List<Net.Hit> = emptyList()
     private var searchPage = 0
     private var searchFilter = 0
+    /** İlanlar sekmesi: 0 Sana uygun, 1 Tümü, 2 Takip ettiklerim. */
+    private var searchTab = 1
     private var searchSectorFilter = 0
     private var hasSearchRun = false
     private var searchDiagnostic = ""
@@ -4719,48 +4721,121 @@ class CareerActivity : Activity() {
         }
 
         val activeLocation = currentLocationText()
+        val baseCards = snap.visibleCards
+        val suitableCount = baseCards.count { isSuitableCard(it) }
+        val savedCount = baseCards.count { isUrlSaved(it.hit.url) }
+        fun selectTab(tab: Int) {
+            searchTab = tab
+            searchPage = 0
+            searchVisibleLimit = cardBatchSize
+            renderSearchResults()
+        }
+        val tabScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        }
+        val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(
+            "Sana uygun $suitableCount" to 0,
+            "Tümü ${baseCards.size}" to 1,
+            "Takip ettiklerim $savedCount" to 2
+        ).forEach { (text, tab) ->
+            tabRow.addView(
+                chipButton(text, searchTab == tab) { selectTab(tab) },
+                LinearLayout.LayoutParams(-2, dp(48)).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) }
+            )
+        }
+        tabScroll.addView(tabRow)
+        results.addView(tabScroll, params(-1, dp(52), 0, 4, 0, 2))
         addSectorFilterRow(results, searchSectorFilter) { selected ->
             searchSectorFilter = selected
             searchPage = 0
             searchVisibleLimit = cardBatchSize
             renderSearchResults()
         }
-        addEducationFilterRow(results, selectedEducationFilter) { selected ->
-            selectedEducationFilter = selected
+        val eduFilter = CareerEducationFilter.entries.getOrElse(selectedEducationFilter) { CareerEducationFilter.ALL }
+        val compactScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        }
+        val compactRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipLp = { LinearLayout.LayoutParams(-2, dp(48)).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) } }
+        compactRow.addView(chipButton(
+            if (selectedEducationFilter <= 0) "Öğrenim ▾" else "Öğrenim: ${eduFilter.label} ▾",
+            selectedEducationFilter > 0
+        ) {
+            UiEffects.showBottomSheet(this, "Öğrenim durumu") { body, dlg ->
+                CareerEducationFilter.entries.forEachIndexed { index, edu ->
+                    body.addView(button(edu.label) {
+                        dlg.dismiss()
+                        selectedEducationFilter = index
+                        searchPage = 0
+                        searchVisibleLimit = cardBatchSize
+                        renderSearchResults()
+                    }, params(-1, dp(48), 0, 4, 0, 4))
+                }
+            }
+        }, chipLp())
+        compactRow.addView(chipButton("Son tarihli", searchFilter == 1) {
+            searchFilter = if (searchFilter == 1) 0 else 1
             searchPage = 0
             searchVisibleLimit = cardBatchSize
             renderSearchResults()
-        }
-        val eduFilter = CareerEducationFilter.entries.getOrElse(selectedEducationFilter) { CareerEducationFilter.ALL }
-        results.addView(
-            CareerUiComponents.segmentedControl(
-                this,
-                listOf("Tümü (Aktif)", "Son tarihli olanlar"),
-                searchFilter.coerceIn(0, 1)
-            ) { index ->
-                searchFilter = index
-                searchPage = 0
-                searchVisibleLimit = cardBatchSize
-                renderSearchResults()
-            },
-            params(-1, -2, 0, 2, 0, 6)
-        )
-        results.addView(label(
-            "${selectedTargetMode.label} · ${sectorFilterLabels[searchSectorFilter]} · ${eduFilter.label} · $activeLocation · ${snap.sectorHitsCount} aktif aday (${snap.futureDeadlineCount} gelecek tarih · ${snap.expiredCount} süresi dolan · ${snap.divertedCount} Haber'e ayrıldı).",
-            11f, false, muted
-        ))
-        if (snap.divertedItems.isNotEmpty()) {
-            results.addView(button("${snap.divertedCount} ayrılan kaydı incele (Kura / Duyuru / Haber)") {
-                showDivertedRecordsSheet(snap.divertedItems)
-            }, params(-1, dp(48), 0, 4, 0, 4))
-        }
+        }, chipLp())
         if (snap.expiredCount > 0) {
-            results.addView(button("${snap.expiredCount} süresi dolan ilanı gör") {
+            compactRow.addView(chipButton("Kapananlar ${snap.expiredCount}", false) {
                 renderPage(CareerTabMapper.TAB_EXPIRED)
-            }, params(-1, dp(48), 0, 4, 0, 6))
+            }, chipLp())
         }
+        if (snap.divertedItems.isNotEmpty()) {
+            compactRow.addView(chipButton("Haber / kura ${snap.divertedCount}", false) {
+                showDivertedRecordsSheet(snap.divertedItems)
+            }, chipLp())
+        }
+        compactScroll.addView(compactRow)
+        results.addView(compactScroll, params(-1, dp(52), 0, 0, 0, 4))
 
-        val allCards = snap.visibleCards
+        val allCards = when (searchTab) {
+            0 -> baseCards.filter { isSuitableCard(it) }
+            2 -> baseCards.filter { isUrlSaved(it.hit.url) }
+            else -> baseCards
+        }
+        if (allCards.isEmpty() && baseCards.isNotEmpty() && searchTab != 1) {
+            val suitableTab = searchTab == 0
+            results.addView(
+                CareerUiComponents.stateCard(
+                    this, "career_listings",
+                    if (suitableTab) "Henüz sana uygun ilan yok" else "Takip listen boş",
+                    if (suitableTab) "Bölümünü, öğrenimini ve KPSS puanını profilde gir; uygun ilanlar burada toplanır."
+                    else "İlan kartındaki yer imi simgesine dokun, ilan burada görünür.",
+                    muted,
+                    primaryLabel = if (suitableTab) "Profilimi düzenle" else "Tüm ilanlara dön",
+                    onPrimary = {
+                        if (suitableTab) {
+                            CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                                requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                            }
+                        } else selectTab(1)
+                    }
+                ),
+                params(-1, -2, 0, 4, 0, 8)
+            )
+            return
+        }
+        if (CareerExpandedEligibility.loadProfile(prefs).departmentKeywords.isEmpty() && searchTab != 0) {
+            val promo = CareerUiComponents.glassPanel(this)
+            promo.addView(label("Bölümünü seç, sana uygun ilanları öne alalım", 14f, true, primaryText))
+            promo.addView(label("Hangi ilana başvurabileceğini biz ayıklarız. Birden çok bölüm seçebilirsin.", 12f, false, muted).apply {
+                setPadding(0, dp(2), 0, 0)
+            })
+            promo.isClickable = true
+            promo.setOnClickListener {
+                CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+            }
+            results.addView(promo, params(-1, -2, 0, 2, 0, 8))
+        }
         if (allCards.isEmpty()) {
             val eduActive = eduFilter != CareerEducationFilter.ALL
             val emptyMessage = when {
@@ -4897,6 +4972,13 @@ class CareerActivity : Activity() {
         parent.addView(row)
     }
 
+    /** "Sana uygun": belge ya da profil kuralları uygun diyor, ilan açık ve iptal değil. */
+    private fun isSuitableCard(prepared: PreparedCardItem): Boolean {
+        if (prepared.deadlineSummary.isExpired || CareerCancelNotice.isCancelled(prepared.hit.title)) return false
+        return prepared.documentResult?.verdict == ExpandedVerdict.SUITABLE ||
+            (prepared.documentResult == null && prepared.eligReport.verdict == EligibilityVerdict.ELIGIBLE)
+    }
+
     private fun cardChip(chip: CareerCardChips.Chip): android.widget.TextView {
         val tone = when (chip.tone) {
             CareerCardChips.Tone.DANGER -> dangerColor
@@ -4964,9 +5046,7 @@ class CareerActivity : Activity() {
         CareerCardChips.quota(prepared.displayQuota)?.let { chips.addView(cardChip(it)) }
         val kind = prepared.facts.workTypeText?.takeIf { it.isNotBlank() } ?: prepared.categoryLabel.takeIf { it.isNotBlank() }
         if (kind != null) chips.addView(cardChip(CareerCardChips.Chip(kind, CareerCardChips.Tone.NEUTRAL)))
-        val suitable = prepared.documentResult?.verdict == ExpandedVerdict.SUITABLE ||
-            (prepared.documentResult == null && prepared.eligReport.verdict == EligibilityVerdict.ELIGIBLE)
-        if (suitable && !cancelled && !ds.isExpired) chips.addView(cardChip(CareerCardChips.Chip("Sana uygun", CareerCardChips.Tone.GOOD)))
+        if (isSuitableCard(prepared)) chips.addView(cardChip(CareerCardChips.Chip("Sana uygun", CareerCardChips.Tone.GOOD)))
         card.addView(chips)
 
         card.alpha = if (ds.isExpired || cancelled) 0.62f else 1f
