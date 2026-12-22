@@ -5544,19 +5544,15 @@ class CareerActivity : Activity() {
 
             addSummaryRow("Başvuru durumu", statusSummaryText, statusSummaryColor, isFirst = true)
             addSummaryRow("Kurum", institutionText)
-            addSummaryRow("Toplam kontenjan", CareerAiDocumentCheck.fill(quotaText, CareerAiDocumentCheck.FIELD_QUOTA, aiFindings), accentTextColor)
-            addSummaryRow("Alım türü", CareerAiDocumentCheck.fill(recruitTypeText, CareerAiDocumentCheck.FIELD_TYPE, aiFindings))
+            addSummaryRow("Kadro", CareerAiDocumentCheck.fill(quotaText, CareerAiDocumentCheck.FIELD_QUOTA, aiFindings), accentTextColor)
+            addSummaryRow("Kadro türü", CareerAiDocumentCheck.fill(recruitTypeText, CareerAiDocumentCheck.FIELD_TYPE, aiFindings))
             addSummaryRow("Mezuniyet şartı", CareerAiDocumentCheck.fill(educationText, CareerAiDocumentCheck.FIELD_EDUCATION, aiFindings))
-            addSummaryRow("Başvuru başlangıç", CareerAiDocumentCheck.fill(startText, CareerAiDocumentCheck.FIELD_START, aiFindings))
+            addSummaryRow("Başlangıç", CareerAiDocumentCheck.fill(startText, CareerAiDocumentCheck.FIELD_START, aiFindings))
             addSummaryRow("Son başvuru", CareerAiDocumentCheck.fill(deadlineText, CareerAiDocumentCheck.FIELD_DEADLINE, aiFindings), if (deadlineText != missingDetailFallback && deadlineText != "Belirtilmemiş") statusSummaryColor else muted)
             addSummaryRow("Başvuru şekli", CareerAiDocumentCheck.fill(appMethodText, CareerAiDocumentCheck.FIELD_METHOD, aiFindings))
             addSummaryRow("KPSS", kpssText)
             addSummaryRow("Görev yeri", CareerAiDocumentCheck.fill(workLocText, CareerAiDocumentCheck.FIELD_PLACE, aiFindings))
-            addSummaryRow("Başvuru linki", appLink, accentBlue, linkTarget = appLink)
-            addSummaryRow("Yayın", publishDisplay, muted)
-            val listingClass = CareerListingClass.classify(hit.title, summaryDocText, hit.url)
-            val listingClassText = (listingClass.types + listingClass.levels + listingClass.groups).joinToString(" · ")
-            if (listingClassText.isNotBlank()) addSummaryRow("Sınıf", listingClassText, muted)
+            addSummaryRow("Kaynak", publishDisplay, muted)
             var kpssConditionView: TextView? = null
             val aiStatus = label("", 11f, false, muted)
 
@@ -5571,10 +5567,10 @@ class CareerActivity : Activity() {
                     view.text = value
                 }
                 listOf(
-                    Triple("Toplam kontenjan", quotaText, CareerAiDocumentCheck.FIELD_QUOTA),
-                    Triple("Alım türü", recruitTypeText, CareerAiDocumentCheck.FIELD_TYPE),
+                    Triple("Kadro", quotaText, CareerAiDocumentCheck.FIELD_QUOTA),
+                    Triple("Kadro türü", recruitTypeText, CareerAiDocumentCheck.FIELD_TYPE),
                     Triple("Mezuniyet şartı", educationText, CareerAiDocumentCheck.FIELD_EDUCATION),
-                    Triple("Başvuru başlangıç", startText, CareerAiDocumentCheck.FIELD_START),
+                    Triple("Başlangıç", startText, CareerAiDocumentCheck.FIELD_START),
                     Triple("Son başvuru", deadlineText, CareerAiDocumentCheck.FIELD_DEADLINE),
                     Triple("Başvuru şekli", appMethodText, CareerAiDocumentCheck.FIELD_METHOD),
                     Triple("Görev yeri", workLocText, CareerAiDocumentCheck.FIELD_PLACE)
@@ -5719,7 +5715,7 @@ class CareerActivity : Activity() {
             if (positions.isEmpty() && branches.isNotEmpty()) {
                 val branchCard = CareerUiComponents.glassPanel(this)
                 val bHdr = Ui.row(this).apply { setPadding(0, 0, 0, dp(6)) }
-                bHdr.addView(label("Alım yapılacak kadrolar", 14f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
+                bHdr.addView(label("Kadrolar ve bölüm şartları", 14f, true, primaryText), LinearLayout.LayoutParams(0, -2, 1f))
                 val bTotal = branches.sumOf { it.count }
                 bHdr.addView(label("$bTotal kadro · ${branches.size} branş", 11f, true, accentTextColor))
                 branchCard.addView(bHdr)
