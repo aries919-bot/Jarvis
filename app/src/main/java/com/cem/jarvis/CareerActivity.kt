@@ -4937,6 +4937,26 @@ class CareerActivity : Activity() {
             pager.addView(nextBtn, LinearLayout.LayoutParams(0, dp(48), 1f))
             results.addView(pager, params(-1, -2, 0, 8, 0, 12))
         }
+        addOtherSourcesCard(results)
+    }
+
+    /** Uygulamanın kendi listesinde olmayan ilanlar için dış ilan sayfaları (içerik kopyalanmaz, tarayıcıda açılır). */
+    private fun addOtherSourcesCard(parent: LinearLayout) {
+        val card = CareerUiComponents.glassPanel(this)
+        card.addView(label("Başka kaynaklara da bak", 14f, true, primaryText))
+        card.addView(label("Kapanmış ve eski ilanlar dahil tam listeler dış sayfalarda açılır.", 12f, false, muted).apply {
+            setPadding(0, dp(2), 0, dp(4))
+        })
+        listOf(
+            "memurlar.net · Daimi işçi ilanları" to "https://ilan.memurlar.net/kategori/daimi-isci-ilanlari/",
+            "memurlar.net · Akademik ilanlar" to "https://ilan.memurlar.net/kategori/akademik-ilanlar/",
+            "memurlar.net · 4/B sözleşmeli ilanları" to "https://ilan.memurlar.net/kategori/4-b-ilanlari/",
+            "Kamu İlan Sistemi (SBB)" to "https://kamuilan.sbb.gov.tr/",
+            "Kariyer Kapısı" to "https://kariyerkapisi.gov.tr/isealim"
+        ).forEach { (text, url) ->
+            card.addView(button(text) { safeOpenUrl(url, "Sayfa açılamadı.") }, params(-1, dp(48), 0, 4, 0, 0))
+        }
+        parent.addView(card, params(-1, -2, 0, 8, 0, 12))
     }
 
     private fun isUrlSaved(url: String): Boolean {
