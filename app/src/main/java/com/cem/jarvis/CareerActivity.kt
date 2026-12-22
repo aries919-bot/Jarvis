@@ -4821,33 +4821,15 @@ class CareerActivity : Activity() {
         val pageStart = pageIndex * cardBatchSize
         val pageEnd = minOf(allCards.size, pageStart + cardBatchSize)
         val visibleCount = pageEnd - pageStart
-        results.addView(label(
-            "${allCards.size} kayıt · ${pageStart + 1}–$pageEnd gösteriliyor · Son güncelleme: ${ConditionalHttpCache.formatUpdatedClock(searchUpdatedAtMs)}",
-            12f, true, accentTextColor
-        ))
+        val totalQuota = allCards.sumOf { CareerCardChips.quotaNumber(it.displayQuota) }
+        results.addView(label(CareerCardChips.summary(allCards.size, totalQuota), 12f, true, muted))
         if (searchDiagnostic.isNotBlank()) {
             results.addView(label(searchDiagnostic, 10f, false, muted))
             if (searchDiagnostic.contains("geçici sorun")) {
                 results.addView(button("Kaynak Kontrol Paneli") { showSourceHealthSheet() }, params(-1, dp(48), 0, 4, 0, 4))
             }
         }
-        var previousDayGroup = ""
-        allCards.drop(pageStart).take(visibleCount).forEachIndexed { index, card ->
-            val dayGroup = card.dayGroupLabel
-            if (dayGroup != previousDayGroup) {
-                val block = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(2), dp(7), dp(2), dp(3))
-                }
-                val grpCount = snap.dayGroupCounts[dayGroup] ?: 1
-                block.addView(label(dayGroup.uppercase(Locale("tr", "TR")), 11f, true, accentBlue), LinearLayout.LayoutParams(0, -2, 1f))
-                block.addView(label("$grpCount ilan", 10f, true, muted))
-                results.addView(block, params(-1, -2, 0, 6, 0, 2))
-                previousDayGroup = dayGroup
-            }
-            showHitPrepared(pageStart + index + 1, card, parent = results)
-        }
+        allCards.drop(pageStart).take(visibleCount).forEach { card -> showHitClean(card, results) }
         if (pageCount > 1) {
             fun goToPage(target: Int) {
                 searchVisibleLimit = (target + 1) * cardBatchSize
@@ -4913,6 +4895,101 @@ class CareerActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, -2, 1f))
         parent.addView(row)
+    }
+
+    private fun cardChip(chip: CareerCardChips.Chip): android.widget.TextView {
+        val tone = when (chip.tone) {
+            CareerCardChips.Tone.DANGER -> dangerColor
+            CareerCardChips.Tone.WARN -> warningColor
+            CareerCardChips.Tone.GOOD -> successColor
+            CareerCardChips.Tone.INFO -> accentBlue
+            CareerCardChips.Tone.NEUTRAL -> muted
+        }
+        val neutral = chip.tone == CareerCardChips.Tone.NEUTRAL
+        return CareerUiComponents.statusPill(
+            this, chip.text, tone,
+            if (neutral) surfaceRaised else androidx.core.graphics.ColorUtils.setAlphaComponent(tone, if (tokens.isLight) 28 else 44),
+            if (neutral) borderColor else androidx.core.graphics.ColorUtils.setAlphaComponent(tone, 0)
+        )
+    }
+
+    /** Yalın ilan kartı: kurum (küçük), başlık (kalın), son gün / il / kişi / tür çipleri. Dokununca ayrıntı açılır. */
+    private fun showHitClean(prepared: PreparedCardItem, parent: LinearLayout) {
+        val hit = prepared.hit
+        val ds = prepared.deadlineSummary
+        val cancelled = CareerCancelNotice.isCancelled(hit.title)
+        val card = CareerUiComponents.glassPanel(this)
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+        top.addView(
+            label(CareerInitials.of(prepared.displayInstitution), 14f, true, accentTextColor).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, 0)
+                background = rounded(tokens.accentSoft, borderColor)
+                contentDescription = prepared.displayInstitution
+            },
+            LinearLayout.LayoutParams(dp(52), dp(52)).apply { rightMargin = dp(12) }
+        )
+        val stack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        stack.addView(label(prepared.displayInstitution, 12f, false, muted).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(1))
+        })
+        stack.addView(label(hit.title, 15f, true, primaryText).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, 0)
+        })
+        top.addView(stack, LinearLayout.LayoutParams(0, -2, 1f))
+        var savedNow = isUrlSaved(hit.url)
+        lateinit var bookmarkBtn: FrameLayout
+        bookmarkBtn = Ui.iconBtn(
+            this, "bookmark",
+            if (savedNow) "Kayıtlı ilan" else "Takip listesine kaydet",
+            48, 20,
+            if (savedNow) Pal.ACCENT_TEXT else Pal.MUTED
+        ) {
+            if (isUrlSaved(hit.url)) removeSavedJob(hit.url) else saveJob(hit)
+            savedNow = isUrlSaved(hit.url)
+            Ui.swapIcon(bookmarkBtn, "bookmark", if (savedNow) Pal.ACCENT_TEXT else Pal.MUTED)
+        }
+        top.addView(bookmarkBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
+        card.addView(top)
+
+        val chips = WrapLayout(this, dp(6), dp(6)).apply { setPadding(0, dp(8), 0, 0) }
+        chips.addView(cardChip(CareerCardChips.deadline(ds.formattedDate, ds.remainingDays, ds.isExpired, cancelled)))
+        val city = prepared.parsedMeta?.workLocation?.takeIf { it.isNotBlank() && it.length <= 24 }
+            ?: CareerCityFilter.extractCityOrNull(hit.title, hit.snippet, hit.url)
+        if (!city.isNullOrBlank()) chips.addView(cardChip(CareerCardChips.Chip(city, CareerCardChips.Tone.NEUTRAL)))
+        CareerCardChips.quota(prepared.displayQuota)?.let { chips.addView(cardChip(it)) }
+        val kind = prepared.facts.workTypeText?.takeIf { it.isNotBlank() } ?: prepared.categoryLabel.takeIf { it.isNotBlank() }
+        if (kind != null) chips.addView(cardChip(CareerCardChips.Chip(kind, CareerCardChips.Tone.NEUTRAL)))
+        val suitable = prepared.documentResult?.verdict == ExpandedVerdict.SUITABLE ||
+            (prepared.documentResult == null && prepared.eligReport.verdict == EligibilityVerdict.ELIGIBLE)
+        if (suitable && !cancelled && !ds.isExpired) chips.addView(cardChip(CareerCardChips.Chip("Sana uygun", CareerCardChips.Tone.GOOD)))
+        card.addView(chips)
+
+        card.alpha = if (ds.isExpired || cancelled) 0.62f else 1f
+        card.isClickable = true
+        card.setOnClickListener {
+            ThemeManager.performHaptic(card)
+            showHitDetailSheet(
+                hit = hit,
+                categoryLabel = prepared.categoryLabel,
+                eligibility = prepared.eligibility,
+                matchScore = prepared.matchScore,
+                matchReason = prepared.matchReason,
+                facts = prepared.facts,
+                classification = prepared.classification,
+                listingStatus = prepared.listingStatus,
+                storedDeadline = prepared.storedDeadline,
+                onSaved = {
+                    savedNow = isUrlSaved(hit.url)
+                    Ui.swapIcon(bookmarkBtn, "bookmark", if (savedNow) Pal.ACCENT_TEXT else Pal.MUTED)
+                }
+            )
+        }
+        parent.addView(card, params(-1, -2, 0, 0, 0, 10))
     }
 
     private val expandedCards = HashSet<String>()
