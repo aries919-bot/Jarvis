@@ -213,7 +213,11 @@ object CareerContentClassifier {
                 definitiveResultPhrases.any(text::contains) ||
                 proceduralStagePhrases.any(text::contains))
 
-        if (titleIsProcessNotice || leadIsDefinitiveResult || leadIsProceduralNotice || bodyIsPureProcessNotice) {
+        // Kamu İlan Sistemi ilan sayfalarının gövdesinde "evrak teslim", "sözlü sınav" gibi başvuru
+        // şartı cümleleri normaldir; yalnız başlık veya ilk cümle sonuç/kura diyorsa süreç duyurusudur.
+        val isSbbDetailPage = host == "kamuilan.sbb.gov.tr" && path.contains("ilandetay")
+        if (titleIsProcessNotice || leadIsDefinitiveResult ||
+            (!isSbbDetailPage && (leadIsProceduralNotice || bodyIsPureProcessNotice))) {
             return CareerContentClassification(
                 CareerContentType.PROCESS_NOTICE,
                 "İşe alım süreci / kura / sonuç",

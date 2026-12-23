@@ -4823,6 +4823,16 @@ class CareerActivity : Activity() {
         }
         compactScroll.addView(compactRow)
         results.addView(compactScroll, params(-1, dp(52), 0, 0, 0, 4))
+        // Liste neden kısa? Her süzgeçten sonra kalan sayı tek satırda görünür.
+        results.addView(
+            label(
+                "${snap.jobHitsCount + snap.divertedCount} kayıt okundu → ${snap.jobHitsCount} ilan → " +
+                    "${snap.activeJobsCount} açık → ${snap.cityFilteredCount} konuma uygun → " +
+                    "${snap.sectorHitsCount} hedefe uygun → ${baseCards.size} gösterilen",
+                11f, false, muted
+            ),
+            params(-1, -2, 4, 0, 4, 6)
+        )
 
         val allCards = when (searchTab) {
             0 -> baseCards.filter { isSuitableCard(it) }.sortedByDescending { suitabilityLevel(it) }
