@@ -182,4 +182,26 @@ class CareerContentClassifierTest {
         }
     }
 
+
+    @Test
+    fun sbbDetailPageWithProcedureWordsInBodyStaysAJobListing() {
+        val res = CareerContentClassifier.classify(
+            "Türkiye İş Kurumu Genel Müdürlüğü Sözleşmeli Bilişim Personeli",
+            "Başvurular elektronik ortamda alınacaktır. Sözlü sınav yeri ve sınav tarihi ayrıca duyurulacaktır. Evrak teslim süresi içinde istenen belgeler teslim edilmelidir.",
+            "https://kamuilan.sbb.gov.tr/ilanDetay/123456"
+        )
+        assertEquals(CareerContentType.JOB_LISTING, res.type)
+        assertTrue(res.isJobListing)
+    }
+
+    @Test
+    fun sbbDetailPageWhoseTitleAnnouncesResultsIsAProcessNotice() {
+        val res = CareerContentClassifier.classify(
+            "Sözleşmeli Personel Alımı Kura Sonuçları",
+            "Noter kurası sonuçları yayımlanmıştır. Asıl ve yedek adaylar listede yer almaktadır.",
+            "https://kamuilan.sbb.gov.tr/ilanDetay/123457"
+        )
+        assertEquals(CareerContentType.PROCESS_NOTICE, res.type)
+        assertFalse(res.isJobListing)
+    }
 }
