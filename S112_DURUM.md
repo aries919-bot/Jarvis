@@ -1,6 +1,6 @@
-# S112: PR #124-#128, #134-#143, #145-#170 birleşti
+# S112: PR #124-#128, #134-#143, #145-#171 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #170 birleşti, 2 kez yeşil derleme, merge 195cb91)
+Kod dalı: is/nitelik-yas-iptal (PR #171 birleşti, 2 kez yeşil derleme, merge 7c466af)
 
 - #124-#161: bkz. önceki notlar (Tarım kadro okuma #155-#160, beklenen alım kartı #161).
 - 22 Aralık: Cem başka bir uygulamanın (Portakal) ekran görüntülerini gönderdi: "bizimkisi çok karışık, hepsini böyle yap, soru sorma".
@@ -12,19 +12,26 @@ Kod dalı: is/nitelik-yas-iptal (PR #170 birleşti, 2 kez yeşil derleme, merge 
 - #167: kartta arama kutusu; memurlar.net için Google `site:ilan.memurlar.net` araması (`CareerExternalSearch`). Uygulama memurlar.net'i okumaz (robots + içerik kopyalama yasağı).
 - #168: İlanlar ekranındaki boş liste mesajı kalkan "Tümü (Aktif)" sekmesini gösteriyordu, "Son tarihli" çipine çevrildi.
 - #169: İlanlar sayfası: liste arama çubuğunun hemen altında; hedef, araçlar, özet "Hedef, araçlar ve özet ▾" düğmesinin arkasında katlanır (`toolsPanelOpen`).
-- #170: KÖK NEDEN ADAYI: SBB ilan sayfaları (kamuilan.sbb.gov.tr/ilanDetay) gövdedeki "evrak teslim / sözlü sınav / sınav yeri" cümleleri yüzünden `CareerContentClassifier` tarafından süreç duyurusu sayılıp Haber/kura'ya ayrılıyordu (telefonda 43 okunan, 30 ayrılan, 1 görünen). Artık SBB sayfası yalnız başlık süreç/sonuç diyorsa veya ilk cümle kesin sonuç ifadesi içeriyorsa ayrılır. İki yeni test. Sekme/çip satırı altına süzgeç özeti: okunan → ilan → açık → konuma uygun → hedefe uygun → gösterilen.
+- #170: SBB ilan sayfaları gövdedeki "evrak teslim / sözlü sınav / sınav yeri" cümleleri yüzünden `CareerContentClassifier` tarafından süreç duyurusu sayılıp Haber/kura'ya ayrılıyordu (43 okunan, 30 ayrılan, 1 görünen). Artık SBB sayfası yalnız başlık süreç/sonuç diyorsa veya ilk cümle kesin sonuç ifadesi içeriyorsa ayrılır. İki yeni test. Sekme/çip satırı altına süzgeç özeti: okunan → ilan → açık → konuma uygun → hedefe uygun → gösterilen.
+- #171: Kaynak Kontrol Paneli (24 Aralık 00:54) görüntüsüne göre: ÖSYM Duyurular "Yanıt boyutu 1 MB sınırını aşıyor" hatası (genel okuyucu 512 KB) → 2 MB. SBB tek sayfada 65 ilanda duruyordu (`targetListings`) → 90.
+
+## Kaynak Kontrol Paneli (24 Aralık 00:54)
+- 4/5 kaynak okundu, 113 ilan; hatalı 1 (ÖSYM, #171 ile düzeltildi); devre dışı 2 (ilan.gov.tr: JS SPA, sunucu HTML'inde ilan yok; Kariyer Kapısı: e-Devlet gerekir).
+- SBB: 65 ilan okundu (1 sayfa), güncel.
+- Panelin altındaki "Tarama raporunda olmayan kaynaklar (99)" yalnız "Tarayıcıda aç" bağlantısı.
 
 ## Gözden geçirme
-- Birim testleri CI'da geçti; ekran davranışı telefonda DENENMEDİ. #170'in gerçekten 1 ilanı çoğaltıp çoğaltmadığı telefondaki süzgeç özeti satırından görülecek.
+- Birim testleri CI'da geçti; ekran davranışı telefonda DENENMEDİ. #170'in listeyi gerçekten doldurup doldurmadığı süzgeç özeti satırından görülecek (Cem görüntü atacak; paneldeki görüntü o satırı göstermiyordu).
 
-## Bilinen sınırlar / bulgu
+## Bilinen sınırlar
 - Sana uygun, mevcut sektör/öğrenim süzgecinden geçmiş listeyi ayıklar (`snap.visibleCards`).
 - Profil boşsa çoğu ilan "doğrulanamadı" kalır, sekme boş çıkar; kart profil sayfasını açar.
-- 23 Aralık 23:03 görüntüsü: Tümü 1 / Sana uygun 0; "2/5 kaynak", "39/43 ilan okundu", Haber/kura 30. Nedenin #170 olduğu varsayım, telefonda doğrulanmadı. Arama hâlâ rol alanına bağlı; 5 kaynaktan 3'ü neden cevap vermedi bilinmiyor (Kaynak Kontrol Paneli görüntüsü lazım).
+- ilan.gov.tr (JS SPA) okunamıyor; çözüm için kaynak API'si araştırılabilir.
+- Arama rol alanına bağlı.
 
 ## Sıradaki
-- Cem APK'yı dener; süzgeç özeti satırı ve Kaynak Kontrol Paneli görüntüsüyle dönüt verir.
-- Rol alanından bağımsız tüm ilan akışı (gerekirse).
+- Cem APK'yı dener; İlanlar sayfasındaki süzgeç özeti satırının görüntüsü.
+- Gerekirse rol alanından bağımsız tüm ilan akışı.
 - Tarım 128 kadro okuma sonucu henüz görülmedi.
 - Olası: ayrıntıda sabit alt başvur düğmesi, hazır bölüm listesi, #133 devamı.
 - #129/#130 ölçütleri karşılandı; issue yorum/kapatma 403.
