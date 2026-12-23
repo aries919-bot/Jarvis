@@ -4857,13 +4857,13 @@ class CareerActivity : Activity() {
                 snap.cityFilteredCount == 0 && snap.activeJobsCount > 0 ->
                     "$activeLocation konumu için eşleşen aktif ilan bulunamadı. Konumu Türkiye yapabilir veya tüm aktif ilanlara bakabilirsin."
                 searchFilter == 1 ->
-                    "Doğrudan kaynakta gelecekteki son başvuru tarihi bulunan aday yok. Tarihi ilanda olan tüm aktif adaylar için 'Tümü (Aktif)' sekmesini aç."
+                    "Doğrudan kaynakta gelecekteki son başvuru tarihi bulunan aday yok. Tarihi ilanda olan tüm aktif adaylar için \"Son tarihli\" çipini kapat."
                 else -> "Bu kategoride gösterilecek aktif ilan adayı yok."
             }
             val resetLabel = when {
                 eduActive -> "Tüm öğrenime dön"
                 selectedTargetMode != CareerTargetMode.PROFILE -> "Profilime göre moduna geç"
-                searchFilter == 1 && snap.sectorHitsCount > 0 -> "Tümü (Aktif) sekmesini gör"
+                searchFilter == 1 && snap.sectorHitsCount > 0 -> "Son tarihli süzgecini kapat"
                 else -> null
             }
             val resetAction: (() -> Unit)? = when {
