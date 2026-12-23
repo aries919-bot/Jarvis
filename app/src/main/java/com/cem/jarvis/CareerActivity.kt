@@ -4957,6 +4957,19 @@ class CareerActivity : Activity() {
         card.addView(label("Kapanmış ve eski ilanlar dahil tam listeler dış sayfalarda açılır.", 12f, false, muted).apply {
             setPadding(0, dp(2), 0, dp(4))
         })
+        val externalQuery = field(
+            if (::role.isInitialized) role.text.toString() else prefs.getString("career_role", "").orEmpty(),
+            "Aranacak kelime (örn. elektrik teknisyeni)", false
+        )
+        card.addView(externalQuery, params(-1, -2, 0, 4, 0, 4))
+        card.addView(button("memurlar.net ilanlarında ara") {
+            val q = externalQuery.text.toString().trim()
+            if (q.isBlank()) toast("Önce aranacak kelimeyi yaz.") else safeOpenUrl(CareerExternalSearch.memurlarUrl(q), "Sayfa açılamadı.")
+        }, params(-1, dp(48), 0, 4, 0, 0))
+        card.addView(button("Tüm kamu ilanlarında ara (Google)") {
+            val q = externalQuery.text.toString().trim()
+            if (q.isBlank()) toast("Önce aranacak kelimeyi yaz.") else safeOpenUrl(CareerExternalSearch.publicJobsUrl(q), "Sayfa açılamadı.")
+        }, params(-1, dp(48), 0, 4, 0, 4))
         listOf(
             "memurlar.net · Daimi işçi ilanları" to "https://ilan.memurlar.net/kategori/daimi-isci-ilanlari/",
             "memurlar.net · Akademik ilanlar" to "https://ilan.memurlar.net/kategori/akademik-ilanlar/",
