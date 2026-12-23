@@ -91,6 +91,8 @@ class CareerActivity : Activity() {
     private var searchFilter = 0
     /** İlanlar sekmesi: 0 Sana uygun, 1 Tümü, 2 Takip ettiklerim. */
     private var searchTab = 1
+    /** İlanlar ekranında hedef/araç/özet bölümü açık mı (varsayılan kapalı: liste öne çıkar). */
+    private var toolsPanelOpen = false
     private var searchSectorFilter = 0
     private var hasSearchRun = false
     private var searchDiagnostic = ""
@@ -1417,6 +1419,24 @@ class CareerActivity : Activity() {
         searchBarRow.addView(search, LinearLayout.LayoutParams(-2, dp(48)))
         pageContent.addView(searchBarRow, params(-1, -2, 0, 2, 0, 8))
 
+        // Liste en üstte kalır; hedef, araçlar ve özet tek bir katlanır bölümde durur.
+        val toolsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (toolsPanelOpen) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        val toolsToggleLabel = {
+            val mode = if (selectedTargetMode == CareerTargetMode.PROFILE) "" else "${selectedTargetMode.label} · "
+            mode + if (toolsPanelOpen) "Hedef, araçlar ve özet ▴" else "Hedef, araçlar ve özet ▾"
+        }
+        lateinit var toolsToggle: android.widget.TextView
+        toolsToggle = chipButton(toolsToggleLabel(), toolsPanelOpen) {
+            toolsPanelOpen = !toolsPanelOpen
+            toolsPanel.visibility = if (toolsPanelOpen) android.view.View.VISIBLE else android.view.View.GONE
+            toolsToggle.text = toolsToggleLabel()
+        }
+        pageContent.addView(toolsToggle, params(-1, dp(48), 0, 0, 0, 6))
+        pageContent.addView(toolsPanel, params(-1, -2, 0, 0, 0, 0))
+
         // B5: Hedef seçici (Profilime göre / KPSS / EKPSS / Akademik) + Profil sihirbazı
         val targetScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1444,7 +1464,7 @@ class CareerActivity : Activity() {
             showProfileWizardSheet()
         }, LinearLayout.LayoutParams(-2, dp(48)))
         targetScroll.addView(targetRow)
-        pageContent.addView(targetScroll, params(-1, dp(52), 0, 0, 0, 6))
+        toolsPanel.addView(targetScroll, params(-1, dp(52), 0, 0, 0, 6))
 
         val quickToolsScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1495,12 +1515,11 @@ class CareerActivity : Activity() {
             CareerFeatureSheets.showAcademicPortalSheet(this, prefs, searchHits)
         }, LinearLayout.LayoutParams(-2, dp(48)))
         quickToolsScroll.addView(quickToolsRow)
-        pageContent.addView(quickToolsScroll, params(-1, dp(52), 0, 0, 0, 8))
+        toolsPanel.addView(quickToolsScroll, params(-1, dp(52), 0, 0, 0, 8))
 
         listingsDashboardSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        pageContent.addView(listingsDashboardSlot, params(-1, -2, 0, 0, 0, 0))
+        toolsPanel.addView(listingsDashboardSlot, params(-1, -2, 0, 0, 0, 8))
 
-        pageContent.addView(label("İlan adayları", 17f, true, primaryText))
         results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         pageContent.addView(results, params(-1, -2, 0, 4, 0, 8))
 
