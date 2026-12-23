@@ -3,7 +3,7 @@ package com.cem.jarvis
 /** Arka planda sırayla okunacak resmî belgeleri seçer. Her belge süreç boyunca en çok bir kez denenir. */
 object CareerDocumentPrefetch {
     const val MAX_PER_RUN = 10
-    const val MAX_PER_SESSION = 40
+    const val MAX_PER_SESSION = 120
 
     private val attempted = HashSet<String>()
 
