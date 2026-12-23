@@ -1426,7 +1426,7 @@ object CareerSourceAdapters {
         discoveredPages.take(7).forEach { pageQueue.addLast(it) }
         val visitedPages = HashSet<String>().apply { add(spec.url.substringBefore("#")) }
 
-        val targetListings = 65
+        val targetListings = 90
         val maxPages = 8
         var fetchedPages = 1
 
@@ -1631,7 +1631,7 @@ object CareerSourceAdapters {
                 }
 
                 HostRateLimiter.acquire(host, robots.crawlDelayMs)
-                val html = fetchUrlBody(spec.url, "career_adapter_${spec.id}", context)
+                val html = fetchUrlBody(spec.url, "career_adapter_${spec.id}", context, maxBytes = 2 * 1024 * 1024)
                 if (looksLikeAuthOrCaptchaWall(html)) {
                     val msg = "Güvenlik / oturum duvarı · Resmî sayfada aç"
                     breaker.recordFailure(spec.id, msg, isSecurityChallengeOrRateLimit = true)
