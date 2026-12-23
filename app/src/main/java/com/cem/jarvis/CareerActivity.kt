@@ -1934,7 +1934,7 @@ class CareerActivity : Activity() {
                 documentPrefetchRunning = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 // Liste yalnız bir öğrenim süzgeci açıkken yenilenir; aksi halde ekran yerinden oynamaz.
-                if (saved > 0 && selectedEducationFilter != 0 && currentPage == CareerTabMapper.TAB_LISTINGS) {
+                if (saved > 0 && (selectedEducationFilter != 0 || searchTab == 0) && currentPage == CareerTabMapper.TAB_LISTINGS) {
                     requestListingsSnapshotRefresh(showDashboardSkeleton = false)
                 }
             }
@@ -4728,6 +4728,7 @@ class CareerActivity : Activity() {
             searchTab = tab
             searchPage = 0
             searchVisibleLimit = cardBatchSize
+            if (tab == 0) startDocumentPrefetch()
             renderSearchResults()
         }
         val tabScroll = HorizontalScrollView(this).apply {
@@ -4747,6 +4748,15 @@ class CareerActivity : Activity() {
         }
         tabScroll.addView(tabRow)
         results.addView(tabScroll, params(-1, dp(52), 0, 4, 0, 2))
+        if (searchTab == 0) {
+            val unread = baseCards.count { it.documentResult == null && CareerDocumentPrefetch.isDocumentUrl(it.hit.url) }
+            if (unread > 0) {
+                results.addView(
+                    label("$unread ilanın belgesi okunuyor; okundukça bu liste kendiliğinden güncellenir.", 11f, false, muted),
+                    params(-1, -2, 0, 0, 0, 4)
+                )
+            }
+        }
         addSectorFilterRow(results, searchSectorFilter) { selected ->
             searchSectorFilter = selected
             searchPage = 0
@@ -4796,7 +4806,7 @@ class CareerActivity : Activity() {
         results.addView(compactScroll, params(-1, dp(52), 0, 0, 0, 4))
 
         val allCards = when (searchTab) {
-            0 -> baseCards.filter { isSuitableCard(it) }
+            0 -> baseCards.filter { isSuitableCard(it) }.sortedByDescending { suitabilityLevel(it) }
             2 -> baseCards.filter { isUrlSaved(it.hit.url) }
             else -> baseCards
         }
@@ -4992,12 +5002,26 @@ class CareerActivity : Activity() {
         parent.addView(row)
     }
 
-    /** "Sana uygun": belge ya da profil kuralları uygun diyor, ilan açık ve iptal değil. */
-    private fun isSuitableCard(prepared: PreparedCardItem): Boolean {
-        if (prepared.deadlineSummary.isExpired || CareerCancelNotice.isCancelled(prepared.hit.title)) return false
-        return prepared.documentResult?.verdict == ExpandedVerdict.SUITABLE ||
-            (prepared.documentResult == null && prepared.eligReport.verdict == EligibilityVerdict.ELIGIBLE)
+    /** 2 = uygun, 1 = kısmen uygun / belge kontrolü gerekir, 0 = uygun değil, kapalı ya da belirsiz. */
+    private fun suitabilityLevel(prepared: PreparedCardItem): Int {
+        if (prepared.deadlineSummary.isExpired || CareerCancelNotice.isCancelled(prepared.hit.title)) return 0
+        val doc = prepared.documentResult
+        return if (doc != null) {
+            when (doc.verdict) {
+                ExpandedVerdict.SUITABLE -> 2
+                ExpandedVerdict.PARTIAL, ExpandedVerdict.MISSING_DOC_CHECK -> 1
+                else -> 0
+            }
+        } else {
+            when (prepared.eligReport.verdict) {
+                EligibilityVerdict.ELIGIBLE -> 2
+                EligibilityVerdict.PARTIAL -> 1
+                else -> 0
+            }
+        }
     }
+
+    private fun isSuitableCard(prepared: PreparedCardItem): Boolean = suitabilityLevel(prepared) > 0
 
     private fun cardChip(chip: CareerCardChips.Chip): android.widget.TextView {
         val tone = when (chip.tone) {
@@ -5066,7 +5090,10 @@ class CareerActivity : Activity() {
         CareerCardChips.quota(prepared.displayQuota)?.let { chips.addView(cardChip(it)) }
         val kind = prepared.facts.workTypeText?.takeIf { it.isNotBlank() } ?: prepared.categoryLabel.takeIf { it.isNotBlank() }
         if (kind != null) chips.addView(cardChip(CareerCardChips.Chip(kind, CareerCardChips.Tone.NEUTRAL)))
-        if (isSuitableCard(prepared)) chips.addView(cardChip(CareerCardChips.Chip("Sana uygun", CareerCardChips.Tone.GOOD)))
+        when (suitabilityLevel(prepared)) {
+            2 -> chips.addView(cardChip(CareerCardChips.Chip("Sana uygun", CareerCardChips.Tone.GOOD)))
+            1 -> chips.addView(cardChip(CareerCardChips.Chip("Kısmen uygun", CareerCardChips.Tone.WARN)))
+        }
         card.addView(chips)
 
         card.alpha = if (ds.isExpired || cancelled) 0.62f else 1f
