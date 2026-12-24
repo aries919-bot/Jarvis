@@ -129,7 +129,9 @@ object CareerExpandedEligibility {
     private val kpssP94Regex = Regex("""\bp\s*94\b""")
     private val kpssP93Regex = Regex("""\bp\s*93\b""")
     private val kpssP3Regex = Regex("""\bp\s*3\b""")
-    private val activeStudentCvRegex = Regex("""ogrencisiyim|ogrencisi olarak|devam ediyor|halen ogrenci""")
+    private val activeStudentCvRegex = Regex(
+        """ogrencisiyim|ogrencisi olarak|halen ogrenci|(?:on lisans|lisans|bolumu|programi|myo|yuksekokul)(?:(?!mezun)[\s\S]){0,60}devam ediyor"""
+    )
 
     /** İlanda geçen en düşük öğrenim düzeyi: 0 ilköğretim, 1 lise, 2 ön lisans, 3 lisans; hiçbiri yoksa null. */
     internal fun lowestMentionedEducationRank(norm: String): Int? {
