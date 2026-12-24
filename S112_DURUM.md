@@ -1,29 +1,35 @@
-# S112: PR #124-#128, #134-#143, #145-#174 birleşti
+# S112: PR #124-#128, #134-#143, #145-#175 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #174 birleşti, 2 kez yeşil derleme, merge a3abfd3)
+Kod dalı: is/nitelik-yas-iptal (PR #175 birleşti, 2 kez yeşil derleme, merge 0f36689)
 
 - #124-#161: bkz. önceki notlar (Tarım kadro okuma #155-#160, beklenen alım kartı #161).
 - 22 Aralık: Cem başka bir uygulamanın (Portakal) ekran görüntülerini gönderdi: "bizimkisi çok karışık, hepsini böyle yap, soru sorma".
-- #162-#169: yalın kart, sekmeler (Sana uygun / Tümü / Takip), dış kaynaklar kartı, katlanır araç paneli (ayrıntı için git geçmişi).
+- #162-#169: yalın kart, sekmeler (Sana uygun / Tümü / Takip), dış kaynaklar kartı, katlanır araç paneli.
 - #170: SBB ilanları süreç kelimeleriyle Haber/kura'ya ayrılıyordu; düzeltildi, süzgeç özeti satırı eklendi.
 - #171: ÖSYM okuma sınırı 2 MB; SBB hedefi 90 ilan.
 - #172: "Sana uygun" tüm konuma uyan açık ilanlardan ayıklar (`suitablePoolCards`).
-- #173: belge okuma turları arka arkaya sürer (önceden dokunuş başına 10 belge).
-- #174: 24 Aralık 07:09 görüntüsü: Sana uygun 2 içinde lisans düzeyi ilan (müfettiş yardımcısı) vardı. `CareerExpandedEligibility`: ilanda geçen en düşük öğrenim düzeyi (ilköğretim 0 / lise 1 / ön lisans 2 / lisans 3) profil düzeyini aşarsa Eğitim NOT_MET ve ilan uygun değil; çok kadrolu belgede lise/ilkokul kadrosu varsa açık kalır. "Aktif örgün eğitim öğrencisi olmamak" şartı + CV'de öğrencilik sürüyorsa (öğrencisiyim / devam ediyor) engel. Test: `CareerEducationGateTest` (5).
+- #173: belge okuma turları arka arkaya sürer.
+- #174: `CareerExpandedEligibility`: ilandaki en düşük öğrenim düzeyi profili aşarsa / aktif öğrenci engeli varsa belge okununca uygun değil. `CareerEducationGateTest`.
+- #175: 24 Aralık 07:40 görüntüsü: Sana uygun 1 = Din İşleri Yüksek Kurulu uzman yardımcısı (Mezuniyet Lisans, KPSS P3 en az 70) "Kısmen uygun" çıkıyordu; "72 ilanın belgesi okunuyor" sabit kalıyordu.
+  - Belge okunmamış kartlar için `listingBlockReason` (başlık, özet, `parsedMeta.education`, `kpssRequirement`): düzey + P94/P93/P3 türü + aktif öğrenci. Karta `summaryBlockReason` konur, `suitabilityLevel` 0 döner.
+  - `startDocumentPrefetch` önce `suitablePoolCards` hitlerini okur (kapanmış/haber kayıtları oturum hakkını yemesin), oturum hakkı 120 → 250, `CareerDocumentPrefetch.isAttempted`.
+  - Sayaç: "N ilanın belgesi okunuyor" (denenmemiş) / "M ilanın belgesi okunamadı" (denenmiş ama metin yok).
 
-## Telefon doğrulaması (24 Aralık 07:09, #173 sonrası)
-- Sana uygun 2 (Devlet Arşivleri 30 sözleşmeli İzmir "Kısmen uygun"; Sağlık Bakanlığı 35 müfettiş yardımcısı); 61 ilanın belgesi hâlâ okunuyordu. Cem: "tam çalışmıyor; örgün öğretim şartına da baksın; temizlik/güvenlik gibi puanım tutan ilanlar da var".
-- #174 telefonda DENENMEDİ.
+## Telefon doğrulaması (24 Aralık 07:40, #174 sonrası APK)
+- 120 kayıt → 82 ilan → 81 açık → 81 konuma uygun → 69 hedefe uygun → 69 gösterilen. Sana uygun 1 (lisans ilanı, hatalı), 72 belge "okunuyor" (sabit).
+- Ayrıntıda "Kadro: Belgede bulunamadı", Görev yeri "Merkez Teşkilatı (AI)".
+- #175 telefonda DENENMEDİ.
 
 ## Bilinen sınırlar / dikkat
-- Profil düzeyi CV/tercihlerden gelir (`career_profile_education`, `career_associate_graduated`); Cem'in CV'sinde ön lisans devam ediyor, mezun değil. Tercihte "ön lisans mezunu" işaretliyse ön lisans ilanları açık kalır (kontrol edilmedi).
-- CV'de KPSS puanı yok; puan profilde (KPSS sekmesi) girili değilse puan şartlı ilanlar "Kısmen uygun" kalır.
-- Belge okuma oturumda en çok 120 belge; her belge süreçte bir kez denenir. Belge okunmadan ilan Sana uygun'a girmez.
-- Temizlik/güvenlik gibi düşük düzey ilanların neden görünmediği doğrulanmadı (belge okunmamış olabilir, ya da hedef/sınıflandırma).
+- Düzey profilden gelir (`career_profile_education`, `career_associate_graduated`, CV). Cem'in CV'sinde ön lisans devam ediyor; tercihte "ön lisans mezunu" işaretliyse ön lisans ilanları açık kalır (kontrol edilmedi).
+- CV'de KPSS puanı yok; KPSS sekmesine girilmediyse puanlı ilanlar "Kısmen uygun".
+- Belge okunmamış ilan, özet değerlendirmesi ELIGIBLE/PARTIAL ise ve #175 engeli yoksa Sana uygun'a girebilir (önceki notta "girmez" yazılması yanlıştı).
+- Belge okuma neden çoğunda başarısız (72 okunamayan olabilir): `prefetchDocument` → `CareerPdfOcrEngine.extractFromHttpsUrl` boş metin dönüyor olabilir; incelenmedi. Yeni sayaç bunu görünür kılar.
 
 ## Sıradaki
-- Cem APK'yı dener; Sana uygun'u açık bırakıp görüntü atar.
-- Temizlik/güvenlik ilanlarının Tümü'nde olup olmadığına bak; yoksa kaynak/sınıflandırma incele.
+- Cem APK'yı dener; "okunamadı" sayısını bildirir.
+- Belge okuma başarısızlığı nedeni (SBB ilanDetay → metin) incele.
+- Temizlik/güvenlik ilanlarının Tümü'nde olup olmadığı.
 - Olası: ayrıntıda sabit alt başvur düğmesi, hazır bölüm listesi, #133 devamı, rol alanından bağımsız akış.
 - Tarım 128 kadro okuma sonucu henüz görülmedi.
 - #129/#130 ölçütleri karşılandı; issue yorum/kapatma 403.
