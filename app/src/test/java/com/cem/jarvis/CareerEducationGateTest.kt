@@ -80,4 +80,13 @@ class CareerEducationGateTest {
         )
         assertNull(CareerExpandedEligibility.listingBlockReason(text, "Meslek lisesi mezunuyum", ExtendedEduLevel.HIGH_SCHOOL))
     }
+
+    @Test
+    fun workExperienceInProgressIsNotAStudentSignal() {
+        val text = "Aktif örgün eğitim öğrencisi olmamak. Ortaöğretim mezunu."
+        val cv = "Elektrik Programı (Ön Lisans) 2019 – 2021 mezun.\nElektrik teknisyeni · Firma A · 2022 – devam ediyor"
+        assertNull(CareerExpandedEligibility.listingBlockReason(text, cv, ExtendedEduLevel.HIGH_SCHOOL))
+        val studentCv = "Malatya Turgut Özal Üniversitesi, Arapgır MYO\nElektrik Programı (Ön Lisans) · 2023 – devam ediyor · GNO: 3,23"
+        assertNotNull(CareerExpandedEligibility.listingBlockReason(text, studentCv, ExtendedEduLevel.HIGH_SCHOOL))
+    }
 }

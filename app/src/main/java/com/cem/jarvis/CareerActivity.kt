@@ -4300,8 +4300,13 @@ class CareerActivity : Activity() {
             val diagText = if (batch == null) {
                 "Arama sonucu alınamadı." + (exceptionMessage?.let { " $it" } ?: "")
             } else {
-                "Tamamlanan sorgu: ${batch.successfulQueries}/${batch.totalQueries} · Tamamlanamayan: ${batch.failedQueries}" +
-                    (friendlyErrors?.let { "\n$it" } ?: "")
+                // Her şey tamamlandıysa sayaç satırı gösterilmez; yalnız varsa kullanıcı dostu uyarı kalır.
+                if (batch.failedQueries == 0) {
+                    friendlyErrors.orEmpty()
+                } else {
+                    "Tamamlanan sorgu: ${batch.successfulQueries}/${batch.totalQueries} · Tamamlanamayan: ${batch.failedQueries}" +
+                        (friendlyErrors?.let { "\n$it" } ?: "")
+                }
             }
 
             runOnUiThread {
@@ -4871,16 +4876,29 @@ class CareerActivity : Activity() {
         }
         if (allCards.isEmpty() && (baseCards.isNotEmpty() || suitablePool.isNotEmpty()) && searchTab != 1) {
             val suitableTab = searchTab == 0
+            val profileFilled = CareerExpandedEligibility.loadProfile(prefs).let {
+                it.departmentKeywords.isNotEmpty() || it.cvText.isNotBlank()
+            }
             results.addView(
                 CareerUiComponents.stateCard(
                     this, "career_listings",
                     if (suitableTab) "Henüz sana uygun ilan yok" else "Takip listen boş",
-                    if (suitableTab) "Bölümünü, öğrenimini ve KPSS puanını profilde gir; uygun ilanlar burada toplanır."
-                    else "İlan kartındaki yer imi simgesine dokun, ilan burada görünür.",
+                    when {
+                        suitableTab && profileFilled ->
+                            "CV'nle ve öğrenim durumunla eşleşen açık ilan şu an yok. Belgesi okunamayan ilanlar burada görünmez; Tümü'nde kendin kontrol edebilirsin."
+                        suitableTab -> "Bölümünü, öğrenimini ve KPSS puanını profilde gir; uygun ilanlar burada toplanır."
+                        else -> "İlan kartındaki yer imi simgesine dokun, ilan burada görünür."
+                    },
                     muted,
-                    primaryLabel = if (suitableTab) "Profilimi düzenle" else "Tüm ilanlara dön",
+                    primaryLabel = when {
+                        suitableTab && profileFilled -> "Tüm ilanlara bak"
+                        suitableTab -> "Profilimi düzenle"
+                        else -> "Tüm ilanlara dön"
+                    },
                     onPrimary = {
-                        if (suitableTab) {
+                        if (suitableTab && profileFilled) {
+                            selectTab(1)
+                        } else if (suitableTab) {
                             CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
                                 requestListingsSnapshotRefresh(showDashboardSkeleton = false)
                             }
@@ -4970,7 +4988,10 @@ class CareerActivity : Activity() {
         if (searchDiagnostic.isNotBlank()) {
             results.addView(label(searchDiagnostic, 10f, false, muted))
             if (searchDiagnostic.contains("geçici sorun")) {
-                results.addView(button("Kaynak Kontrol Paneli") { showSourceHealthSheet() }, params(-1, dp(48), 0, 4, 0, 4))
+                results.addView(
+                    chipButton("Kaynak Kontrol Paneli", false) { showSourceHealthSheet() },
+                    params(-2, dp(40), 0, 2, 0, 6)
+                )
             }
         }
         allCards.drop(pageStart).take(visibleCount).forEach { card -> showHitClean(card, results) }
