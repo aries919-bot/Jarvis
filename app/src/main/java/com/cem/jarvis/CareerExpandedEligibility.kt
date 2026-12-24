@@ -122,6 +122,35 @@ object CareerExpandedEligibility {
     private val notStudentRegex = Regex("""aktif orgun egitim ogrencisi""")
     private const val STUDENT_WARNING =
         "Aktif örgün yükseköğretim öğrencisi olmama şartı var; örgün öğrenciysen başvuramazsın."
+    private val primaryEduRegex = Regex("""\b(?:ilkokul|ilkogretim|ortaokul|okur yazar)""")
+    private val secondaryEduRegex = Regex("""\b(?:ortaogretim|orta ogretim|lise(?:si|ler|nin)?|lise ve dengi)\b""")
+    private val associateEduRegex = Regex("""\b(?:on lisans|onlisans|myo|iki yillik|2 yillik|meslek yuksekokul\w*)\b""")
+    private val bachelorEduRegex = Regex("""\b(?:lisans|fakulte\w*|dort yillik|4 yillik)\b""")
+    private val activeStudentCvRegex = Regex("""ogrencisiyim|ogrencisi olarak|devam ediyor|halen ogrenci""")
+
+    /** İlanda geçen en düşük öğrenim düzeyi: 0 ilköğretim, 1 lise, 2 ön lisans, 3 lisans; hiçbiri yoksa null. */
+    internal fun lowestMentionedEducationRank(norm: String): Int? {
+        val ranks = ArrayList<Int>(4)
+        if (primaryEduRegex.containsMatchIn(norm)) ranks += 0
+        if (secondaryEduRegex.containsMatchIn(norm)) ranks += 1
+        if (associateEduRegex.containsMatchIn(norm)) ranks += 2
+        val noAssoc = norm.replace("yuksek lisans", " ").replace("on lisans", " ").replace("onlisans", " ")
+        if (bachelorEduRegex.containsMatchIn(noAssoc)) ranks += 3
+        return ranks.minOrNull()
+    }
+
+    private fun educationRankLabel(rank: Int): String = when (rank) {
+        0 -> "ilköğretim"
+        1 -> "lise"
+        2 -> "ön lisans"
+        else -> "lisans"
+    }
+
+    internal fun educationRank(level: ExtendedEduLevel): Int = when (level) {
+        ExtendedEduLevel.HIGH_SCHOOL, ExtendedEduLevel.UNKNOWN -> 1
+        ExtendedEduLevel.ASSOCIATE -> 2
+        ExtendedEduLevel.BACHELOR -> 3
+    }
     private val qualCodeRegex = Regex("""\b([1-7]\d{3})\b""")
     private val codeContextBeforeRegex = Regex("""(?:\bnitelik(?:\s+kod)?|\bkod(?:u|lar|lari|larindan|larina|unu|una)?)\s*[:(\-]?\s*(?:\d{4}\s*(?:,|/|-|ve|veya)?\s*)*$""")
     private val codeContextAfterRegex = Regex("""^\)?(?:\s*(?:,|ve|veya|ile)\s*\d{4})*\s*\)?\s*(?:(?:nolu|numarali)\s+)?(?:nitelik\s+)?kod(?:lu|u\b)""")
@@ -346,8 +375,15 @@ object CareerExpandedEligibility {
         val baseEdu = baseReport.criteria.firstOrNull { it.label.contains("Öğrenim") || it.label.contains("Mezuniyet") }
         val requiresFormal = norm.contains("orgun ogretim")
         val requiresTitle = requiresAcademicOrServingStaff(norm)
+        val cvNormEarly = CareerCategoryMapper.normalizeTurkish(profile.cvText)
+        val activeStudent = activeStudentCvRegex.containsMatchIn(cvNormEarly)
+        val studentBlocked = activeStudent && notStudentRegex.containsMatchIn(norm)
+        val lowestRank = lowestMentionedEducationRank(norm)
+        val levelBlocked = lowestRank != null && lowestRank > educationRank(profile.educationLevel)
         val eduState = when {
             requiresTitle -> { hasHardBlock = true; CriterionState.NOT_MET }
+            studentBlocked -> { hasHardBlock = true; CriterionState.NOT_MET }
+            levelBlocked -> { hasHardBlock = true; CriterionState.NOT_MET }
             requiresFormal && !profile.formalEducation -> { hasHardBlock = true; CriterionState.NOT_MET }
             baseEdu != null -> {
                 if (baseEdu.state == CriterionState.NOT_MET) hasHardBlock = true
@@ -358,7 +394,7 @@ object CareerExpandedEligibility {
         }
         // Cok kadrolu belgede lise mezununun basvurabilecegi kadro varsa egitim karsilanmis sayilir.
         val readSecondary = eduState == CriterionState.UNKNOWN && profile.educationLevel == ExtendedEduLevel.HIGH_SCHOOL
-        val cvNorm = CareerCategoryMapper.normalizeTurkish(profile.cvText)
+        val cvNorm = cvNormEarly
         val namedBranch = if (!readSecondary) null else namedBranchSecondaryRegex.findAll(norm)
             .map { it.groupValues[1] }.firstOrNull { it != "herhangi bir" && it in cvNorm }
         val anyBranch = readSecondary && anyBranchSecondaryRegex.containsMatchIn(norm)
@@ -366,6 +402,8 @@ object CareerExpandedEligibility {
         val matchedBranch = if (secondaryInDocument) matchingBranch(combinedRaw, profile.cvText) else null
         val eduDetailBase = when {
             requiresTitle -> "İlan akademik unvan, doktora veya kurumda görevli olma şartı arıyor; profilinizde bu yok."
+            studentBlocked -> "İlan aktif örgün öğrencilerin başvurmasını kabul etmiyor; CV'nizde öğrenciliğiniz sürüyor."
+            levelBlocked -> "İlanda geçen en düşük öğrenim düzeyi (${educationRankLabel(lowestRank ?: 1)}), profilinizdeki düzeyin (${profile.educationLevel.label}) üstünde."
             requiresFormal && !profile.formalEducation -> "İlanda örgün öğretim şartı geçiyor; profiliniz örgün olarak işaretli değil."
             namedBranch != null -> "Belgede alanınız ($namedBranch) için lise kadrosu geçiyor; o kadronun diğer şartlarını kontrol edin."
             anyBranch -> "Belgede lisenin herhangi bir alanından mezun alınan kadro var; o kadronun diğer şartlarını kontrol edin."
