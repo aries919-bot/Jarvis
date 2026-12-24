@@ -210,6 +210,7 @@ class CareerActivity : Activity() {
         val futureDeadlineCount: Int,
         val sectorHitsCount: Int,
         val visibleCards: List<PreparedCardItem>,
+        val suitablePoolCards: List<PreparedCardItem> = emptyList(),
         val dayGroupCounts: Map<String, Int>
     )
 
@@ -1871,7 +1872,7 @@ class CareerActivity : Activity() {
         // Karta giren diğer veriler değişirse eski kart kullanılmaz.
         val dataStamp = "${selectedTargetMode.name}|${eligProfile.hashCode()}"
         if (preparedCardMemo.size > 3000) preparedCardMemo.clear()
-        val rawPreparedCards = visibleHits.map { hit ->
+        fun prepareOne(hit: Net.Hit): PreparedCardItem {
             val dupCount = dupMap[CareerSearchEngine.fingerprint(hit.title, hit.url)] ?: 1
             // S57: filtre değişince aynı ilanın kartı yeniden hazırlanmaz. Kayıtlı durumu her seferinde yeniden işaretlenir.
             val memoKey = "${hit.url}|${hit.title}|${hit.snippet.hashCode()}|$dupCount|${roleText.hashCode()}|" +
@@ -1887,8 +1888,9 @@ class CareerActivity : Activity() {
                 duplicateSourceCount = dupCount,
                 nowMillis = nowMs
             ).also { preparedCardMemo[memoKey] = it }
-            base.copy(isSaved = savedUrls.contains(hit.url.trim().lowercase(Locale.ROOT)))
+            return base.copy(isSaved = savedUrls.contains(hit.url.trim().lowercase(Locale.ROOT)))
         }
+        val rawPreparedCards = visibleHits.map { prepareOne(it) }
         val rankedCards = CareerExpandedEligibility.orderLowMatchLast(rawPreparedCards) { item ->
             (item.documentResult ?: CareerExpandedEligibility.evaluate(
                 title = item.hit.title,
@@ -1900,6 +1902,9 @@ class CareerActivity : Activity() {
         }
         // Gün başlıkları bölünmesin: önce yayın günü, gün içinde yukarıdaki sıra.
         val preparedCards = CareerDashboardEngine.orderNewestDayFirst(rankedCards) { it.publishDayMillis }
+        // "Sana uygun" hedef/sektör/öğrenim süzgecinden bağımsız, konuma uyan tüm açık ilanlara bakar.
+        val shownUrls = visibleHits.mapTo(HashSet()) { it.url }
+        val poolCards = preparedCards + cityFilteredJobs.filter { it.url !in shownUrls }.take(300).map { prepareOne(it) }
         val dayGroupCounts = HashMap<String, Int>()
         preparedCards.forEach { card ->
             dayGroupCounts[card.dayGroupLabel] = (dayGroupCounts[card.dayGroupLabel] ?: 0) + 1
@@ -1926,6 +1931,7 @@ class CareerActivity : Activity() {
             futureDeadlineCount = futureDeadlineCount,
             sectorHitsCount = sectorHits.size,
             visibleCards = preparedCards,
+            suitablePoolCards = poolCards,
             dayGroupCounts = dayGroupCounts
         )
     }
@@ -4741,7 +4747,8 @@ class CareerActivity : Activity() {
 
         val activeLocation = currentLocationText()
         val baseCards = snap.visibleCards
-        val suitableCount = baseCards.count { isSuitableCard(it) }
+        val suitablePool = snap.suitablePoolCards.ifEmpty { baseCards }
+        val suitableCount = suitablePool.count { isSuitableCard(it) }
         val savedCount = baseCards.count { isUrlSaved(it.hit.url) }
         fun selectTab(tab: Int) {
             searchTab = tab
@@ -4835,11 +4842,11 @@ class CareerActivity : Activity() {
         )
 
         val allCards = when (searchTab) {
-            0 -> baseCards.filter { isSuitableCard(it) }.sortedByDescending { suitabilityLevel(it) }
+            0 -> suitablePool.filter { isSuitableCard(it) }.sortedByDescending { suitabilityLevel(it) }
             2 -> baseCards.filter { isUrlSaved(it.hit.url) }
             else -> baseCards
         }
-        if (allCards.isEmpty() && baseCards.isNotEmpty() && searchTab != 1) {
+        if (allCards.isEmpty() && (baseCards.isNotEmpty() || suitablePool.isNotEmpty()) && searchTab != 1) {
             val suitableTab = searchTab == 0
             results.addView(
                 CareerUiComponents.stateCard(
