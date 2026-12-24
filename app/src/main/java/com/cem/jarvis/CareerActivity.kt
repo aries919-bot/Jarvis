@@ -183,7 +183,9 @@ class CareerActivity : Activity() {
         val duplicateSourceCount: Int,
         val isSaved: Boolean,
         val listingStatus: String? = null,
-        val storedDeadline: String? = null
+        val storedDeadline: String? = null,
+        /** Belge okunmadan özet/çıkarılmış alanlardan anlaşılan engel (öğrenim düzeyi, aktif öğrenci). */
+        val summaryBlockReason: String? = null
     )
 
     private data class DivertedRecordItem(
@@ -1714,6 +1716,14 @@ class CareerActivity : Activity() {
             fullBodyText = documentText,
             profile = CareerExpandedEligibility.loadProfile(prefs)
         )
+        val summaryBlockReason = if (documentResult != null) null else {
+            val extProfile = CareerExpandedEligibility.loadProfile(prefs)
+            CareerExpandedEligibility.listingBlockReason(
+                "${cleanHit.title} ${cleanHit.snippet} ${parsedMeta?.education.orEmpty()} ${parsedMeta?.kpssRequirement.orEmpty()}",
+                extProfile.cvText,
+                extProfile.educationLevel
+            )
+        }
         val displayInstitution = parsedMeta?.institution?.takeIf { it.isNotBlank() }
             ?: when (structured) {
                 is CareerCardStructuredFields.PublicFields -> structured.institution
@@ -1750,7 +1760,8 @@ class CareerActivity : Activity() {
             duplicateSourceCount = duplicateSourceCount,
             isSaved = isSaved,
             listingStatus = listingStatus,
-            storedDeadline = storedDeadline
+            storedDeadline = storedDeadline,
+            summaryBlockReason = summaryBlockReason
         )
     }
 
@@ -1942,7 +1953,9 @@ class CareerActivity : Activity() {
     /** Okunmamış resmî belgeleri tek tek okur; robots.txt izni olmayan adres atlanır. */
     private fun startDocumentPrefetch() {
         if (documentPrefetchRunning || documentExecutor.isShutdown) return
-        val hits = searchHits
+        // Önce "Sana uygun" havuzundaki (açık, ilan olarak ayrılmış) ilanlar; kapanmış/haber kayıtları belge hakkını yemesin.
+        val poolHits = preparedListingsSnapshot?.suitablePoolCards?.map { it.hit }.orEmpty()
+        val hits = if (poolHits.isNotEmpty()) poolHits else searchHits
         documentPrefetchRunning = true
         documentExecutor.execute {
             var saved = 0
@@ -4781,12 +4794,16 @@ class CareerActivity : Activity() {
         tabScroll.addView(tabRow)
         results.addView(tabScroll, params(-1, dp(52), 0, 4, 0, 2))
         if (searchTab == 0) {
-            val unread = suitablePool.count { it.documentResult == null && CareerDocumentPrefetch.isDocumentUrl(it.hit.url) }
-            if (unread > 0) {
-                results.addView(
-                    label("$unread ilanın belgesi okunuyor; okundukça bu liste kendiliğinden güncellenir.", 11f, false, muted),
-                    params(-1, -2, 0, 0, 0, 4)
-                )
+            val unreadCards = suitablePool.filter { it.documentResult == null && CareerDocumentPrefetch.isDocumentUrl(it.hit.url) }
+            val pending = unreadCards.count { !CareerDocumentPrefetch.isAttempted(it.hit.url) }
+            val failed = unreadCards.size - pending
+            val note = when {
+                pending > 0 -> "$pending ilanın belgesi okunuyor; okundukça bu liste kendiliğinden güncellenir."
+                failed > 0 -> "$failed ilanın belgesi okunamadı; bunlar belge doğrulanmadan 'Sana uygun'a girmez, ilanı açıp kontrol et."
+                else -> null
+            }
+            if (note != null) {
+                results.addView(label(note, 11f, false, muted), params(-1, -2, 0, 0, 0, 4))
             }
         }
         addSectorFilterRow(results, searchSectorFilter) { selected ->
@@ -5067,6 +5084,8 @@ class CareerActivity : Activity() {
                 ExpandedVerdict.PARTIAL, ExpandedVerdict.MISSING_DOC_CHECK -> 1
                 else -> 0
             }
+        } else if (prepared.summaryBlockReason != null) {
+            0
         } else {
             when (prepared.eligReport.verdict) {
                 EligibilityVerdict.ELIGIBLE -> 2

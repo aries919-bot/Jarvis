@@ -126,6 +126,9 @@ object CareerExpandedEligibility {
     private val secondaryEduRegex = Regex("""\b(?:ortaogretim|orta ogretim|lise(?:si|ler|nin)?|lise ve dengi)\b""")
     private val associateEduRegex = Regex("""\b(?:on lisans|onlisans|myo|iki yillik|2 yillik|meslek yuksekokul\w*)\b""")
     private val bachelorEduRegex = Regex("""\b(?:lisans|fakulte\w*|dort yillik|4 yillik)\b""")
+    private val kpssP94Regex = Regex("""\bp\s*94\b""")
+    private val kpssP93Regex = Regex("""\bp\s*93\b""")
+    private val kpssP3Regex = Regex("""\bp\s*3\b""")
     private val activeStudentCvRegex = Regex("""ogrencisiyim|ogrencisi olarak|devam ediyor|halen ogrenci""")
 
     /** İlanda geçen en düşük öğrenim düzeyi: 0 ilköğretim, 1 lise, 2 ön lisans, 3 lisans; hiçbiri yoksa null. */
@@ -136,7 +139,25 @@ object CareerExpandedEligibility {
         if (associateEduRegex.containsMatchIn(norm)) ranks += 2
         val noAssoc = norm.replace("yuksek lisans", " ").replace("on lisans", " ").replace("onlisans", " ")
         if (bachelorEduRegex.containsMatchIn(noAssoc)) ranks += 3
+        if (kpssP94Regex.containsMatchIn(norm)) ranks += 1
+        if (kpssP93Regex.containsMatchIn(norm)) ranks += 2
+        if (kpssP3Regex.containsMatchIn(norm)) ranks += 3
         return ranks.minOrNull()
+    }
+
+    /**
+     * Belge okunmadan, yalnız başlık/özet/çıkarılmış alanlarla ilanı eleyen kural.
+     * Öğrenim düzeyi profili aşıyorsa veya aktif öğrenci engeli varsa nedeni döner, aksi halde null.
+     */
+    fun listingBlockReason(text: String, cvText: String, level: ExtendedEduLevel): String? {
+        val norm = CareerCategoryMapper.normalizeTurkish(text)
+        if (notStudentRegex.containsMatchIn(norm) &&
+            activeStudentCvRegex.containsMatchIn(CareerCategoryMapper.normalizeTurkish(cvText))
+        ) return "Aktif örgün öğrenci olmama şartı var; CV'nizde öğrenciliğiniz sürüyor."
+        val lowest = lowestMentionedEducationRank(norm) ?: return null
+        return if (lowest > educationRank(level)) {
+            "İlan en az ${educationRankLabel(lowest)} düzeyi istiyor; profilinizde ${level.label}."
+        } else null
     }
 
     private fun educationRankLabel(rank: Int): String = when (rank) {
