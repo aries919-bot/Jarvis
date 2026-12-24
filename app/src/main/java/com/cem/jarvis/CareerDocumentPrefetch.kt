@@ -3,7 +3,7 @@ package com.cem.jarvis
 /** Arka planda sırayla okunacak resmî belgeleri seçer. Her belge süreç boyunca en çok bir kez denenir. */
 object CareerDocumentPrefetch {
     const val MAX_PER_RUN = 10
-    const val MAX_PER_SESSION = 120
+    const val MAX_PER_SESSION = 250
 
     private val attempted = HashSet<String>()
 
@@ -24,6 +24,9 @@ object CareerDocumentPrefetch {
         }
         return picked
     }
+
+    @Synchronized
+    fun isAttempted(url: String): Boolean = url in attempted
 
     @Synchronized
     fun resetForTests() = attempted.clear()

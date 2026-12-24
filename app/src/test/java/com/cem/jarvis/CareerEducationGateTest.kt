@@ -2,6 +2,8 @@ package com.cem.jarvis
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CareerEducationGateTest {
@@ -54,5 +56,28 @@ class CareerEducationGateTest {
 
         val graduate = eval(body, cv = "Meslek lisesi mezunuyum.")
         assertNotEquals(CriterionState.NOT_MET, education(graduate).state)
+    }
+
+    @Test
+    fun summaryOnlyBlockUsesEducationAndKpssType() {
+        val lise = ExtendedEduLevel.HIGH_SCHOOL
+        assertNotNull(
+            CareerExpandedEligibility.listingBlockReason(
+                "Din İşleri Yüksek Kurulu Uzman Yardımcısı Lisans P3: en az 70", "", lise
+            )
+        )
+        assertNotNull(CareerExpandedEligibility.listingBlockReason("Teknisyen alımı KPSS P93 ön lisans", "", lise))
+        assertNull(CareerExpandedEligibility.listingBlockReason("Temizlik görevlisi ilkokul mezunu KPSS P94", "", lise))
+        assertNull(CareerExpandedEligibility.listingBlockReason("Personel alımı KPSS P94 P93 P3", "", lise))
+        assertNull(CareerExpandedEligibility.listingBlockReason("Uzman yardımcısı Lisans P3", "", ExtendedEduLevel.BACHELOR))
+    }
+
+    @Test
+    fun summaryOnlyBlockCatchesActiveStudentRule() {
+        val text = "Aktif örgün eğitim öğrencisi olmamak. Ortaöğretim mezunu."
+        assertNotNull(
+            CareerExpandedEligibility.listingBlockReason(text, "2. sınıf öğrencisiyim", ExtendedEduLevel.HIGH_SCHOOL)
+        )
+        assertNull(CareerExpandedEligibility.listingBlockReason(text, "Meslek lisesi mezunuyum", ExtendedEduLevel.HIGH_SCHOOL))
     }
 }

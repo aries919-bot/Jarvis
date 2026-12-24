@@ -27,8 +27,8 @@ class CareerDocumentPrefetchTest {
 
     @Test
     fun respectsRunAndSessionLimits() {
-        val urls = (1..200).map { "https://a.gov.tr/$it.pdf" }
-        val sizes = (1..14).map { claim(urls).size }
-        assertEquals(List(12) { 10 } + listOf(0, 0), sizes)
+        val urls = (1..300).map { "https://a.gov.tr/$it.pdf" }
+        val sizes = (1..27).map { claim(urls).size }
+        assertEquals(List(25) { 10 } + listOf(0, 0), sizes)
     }
 }
