@@ -1946,10 +1946,12 @@ class CareerActivity : Activity() {
         documentPrefetchRunning = true
         documentExecutor.execute {
             var saved = 0
+            var pickedCount = 0
             runCatching {
                 val picked = CareerDocumentPrefetch.claim(hits, { it.url }) { hit ->
                     !CareerBodyTextCache.get(applicationContext, hit.url, prefetchTitle(hit)).isNullOrBlank()
                 }
+                pickedCount = picked.size
                 for (hit in picked) {
                     if (Thread.currentThread().isInterrupted) break
                     runCatching { if (prefetchDocument(hit)) saved++ }
@@ -1961,6 +1963,10 @@ class CareerActivity : Activity() {
                 // Liste yalnız bir öğrenim süzgeci açıkken yenilenir; aksi halde ekran yerinden oynamaz.
                 if (saved > 0 && (selectedEducationFilter != 0 || searchTab == 0) && currentPage == CareerTabMapper.TAB_LISTINGS) {
                     requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+                // Her turda en çok 10 belge seçilir; "Sana uygun" açıkken oturum sınırına kadar arka arkaya sürer.
+                if (pickedCount > 0 && searchTab == 0 && currentPage == CareerTabMapper.TAB_LISTINGS) {
+                    startDocumentPrefetch()
                 }
             }
         }
@@ -4775,7 +4781,7 @@ class CareerActivity : Activity() {
         tabScroll.addView(tabRow)
         results.addView(tabScroll, params(-1, dp(52), 0, 4, 0, 2))
         if (searchTab == 0) {
-            val unread = baseCards.count { it.documentResult == null && CareerDocumentPrefetch.isDocumentUrl(it.hit.url) }
+            val unread = suitablePool.count { it.documentResult == null && CareerDocumentPrefetch.isDocumentUrl(it.hit.url) }
             if (unread > 0) {
                 results.addView(
                     label("$unread ilanın belgesi okunuyor; okundukça bu liste kendiliğinden güncellenir.", 11f, false, muted),
