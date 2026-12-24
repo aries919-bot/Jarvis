@@ -1,37 +1,32 @@
-# S112: PR #124-#128, #134-#143, #145-#173 birleşti
+# S112: PR #124-#128, #134-#143, #145-#174 birleşti
 
-Kod dalı: is/nitelik-yas-iptal (PR #173 birleşti, 2 kez yeşil derleme, merge 751b33e)
+Kod dalı: is/nitelik-yas-iptal (PR #174 birleşti, 2 kez yeşil derleme, merge a3abfd3)
 
 - #124-#161: bkz. önceki notlar (Tarım kadro okuma #155-#160, beklenen alım kartı #161).
 - 22 Aralık: Cem başka bir uygulamanın (Portakal) ekran görüntülerini gönderdi: "bizimkisi çok karışık, hepsini böyle yap, soru sorma".
-- #162: yalın ilan kartı (`showHitClean`, `CareerCardChips`, `WrapLayout`).
-- #163: sekmeler Sana uygun / Tümü / Takip ettiklerim (`searchTab`), tek satır küçük çipler, bölüm seçtirme kartı → profil sayfası.
-- #164: ayrıntı özeti satır adları kısaldı; "Kadrolar ve bölüm şartları".
-- #165: "Başka kaynaklara da bak" kartı.
-- #166: "Sana uygun" = `suitabilityLevel` (2 uygun / 1 kısmen uygun); sekme açılınca belgeler sırayla okunur (oturumda 120), liste okundukça yenilenir.
-- #167: kartta arama kutusu; memurlar.net için Google `site:ilan.memurlar.net` araması (`CareerExternalSearch`). Uygulama memurlar.net'i okumaz.
-- #168: boş liste mesajı "Son tarihli" çipine çevrildi.
-- #169: İlanlar sayfası: liste arama çubuğunun altında; hedef, araçlar, özet katlanır (`toolsPanelOpen`).
-- #170: SBB ilan sayfaları gövdedeki süreç kelimeleriyle Haber/kura'ya ayrılıyordu; düzeltildi. Süzgeç özeti satırı eklendi.
+- #162-#169: yalın kart, sekmeler (Sana uygun / Tümü / Takip), dış kaynaklar kartı, katlanır araç paneli (ayrıntı için git geçmişi).
+- #170: SBB ilanları süreç kelimeleriyle Haber/kura'ya ayrılıyordu; düzeltildi, süzgeç özeti satırı eklendi.
 - #171: ÖSYM okuma sınırı 2 MB; SBB hedefi 90 ilan.
 - #172: "Sana uygun" tüm konuma uyan açık ilanlardan ayıklar (`suitablePoolCards`).
-- #173: KÖK NEDEN: `startDocumentPrefetch` sekmeye her dokunuşta yalnız bir tur (10 belge) çalışıyordu; 24 Aralık 03:49 görüntüsünde 68 belge bekliyor, Sana uygun 0. Artık "Sana uygun" açıkken turlar arka arkaya sürer (oturum sınırı 120). Okunmamış sayacı havuzdan sayılır.
+- #173: belge okuma turları arka arkaya sürer (önceden dokunuş başına 10 belge).
+- #174: 24 Aralık 07:09 görüntüsü: Sana uygun 2 içinde lisans düzeyi ilan (müfettiş yardımcısı) vardı. `CareerExpandedEligibility`: ilanda geçen en düşük öğrenim düzeyi (ilköğretim 0 / lise 1 / ön lisans 2 / lisans 3) profil düzeyini aşarsa Eğitim NOT_MET ve ilan uygun değil; çok kadrolu belgede lise/ilkokul kadrosu varsa açık kalır. "Aktif örgün eğitim öğrencisi olmamak" şartı + CV'de öğrencilik sürüyorsa (öğrencisiyim / devam ediyor) engel. Test: `CareerEducationGateTest` (5).
 
-## Telefon doğrulaması (24 Aralık 03:49)
-- 120 kayıt → 82 ilan → 81 açık → 81 konuma uygun → 69 hedefe uygun → 69 gösterilen; 54511 kadro.
-- CV dolu (Malatya Turgut Özal Ü. Elektrik Programı önlisans, Elektrik Tesisatları ve Pano Montörlüğü meslek lisesi). Profil CV'den okunur (`CareerExpandedEligibility.loadProfile`).
-- #173 telefonda DENENMEDİ; Sana uygun'un dolup dolmadığı bir sonraki görüntüden anlaşılacak.
+## Telefon doğrulaması (24 Aralık 07:09, #173 sonrası)
+- Sana uygun 2 (Devlet Arşivleri 30 sözleşmeli İzmir "Kısmen uygun"; Sağlık Bakanlığı 35 müfettiş yardımcısı); 61 ilanın belgesi hâlâ okunuyordu. Cem: "tam çalışmıyor; örgün öğretim şartına da baksın; temizlik/güvenlik gibi puanım tutan ilanlar da var".
+- #174 telefonda DENENMEDİ.
 
-## Bilinen sınırlar
-- Belge okuma oturumda en çok 120 belge; her belge süreçte bir kez denenir.
-- ilan.gov.tr (JS SPA) okunamıyor; Kariyer Kapısı e-Devlet ister.
-- Arama rol alanına bağlı.
+## Bilinen sınırlar / dikkat
+- Profil düzeyi CV/tercihlerden gelir (`career_profile_education`, `career_associate_graduated`); Cem'in CV'sinde ön lisans devam ediyor, mezun değil. Tercihte "ön lisans mezunu" işaretliyse ön lisans ilanları açık kalır (kontrol edilmedi).
+- CV'de KPSS puanı yok; puan profilde (KPSS sekmesi) girili değilse puan şartlı ilanlar "Kısmen uygun" kalır.
+- Belge okuma oturumda en çok 120 belge; her belge süreçte bir kez denenir. Belge okunmadan ilan Sana uygun'a girmez.
+- Temizlik/güvenlik gibi düşük düzey ilanların neden görünmediği doğrulanmadı (belge okunmamış olabilir, ya da hedef/sınıflandırma).
 
 ## Sıradaki
-- Cem APK'yı dener; Sana uygun sekmesini birkaç dakika açık bırakır, görüntü atar.
+- Cem APK'yı dener; Sana uygun'u açık bırakıp görüntü atar.
+- Temizlik/güvenlik ilanlarının Tümü'nde olup olmadığına bak; yoksa kaynak/sınıflandırma incele.
 - Olası: ayrıntıda sabit alt başvur düğmesi, hazır bölüm listesi, #133 devamı, rol alanından bağımsız akış.
 - Tarım 128 kadro okuma sonucu henüz görülmedi.
 - #129/#130 ölçütleri karşılandı; issue yorum/kapatma 403.
 
 Eski dal is/ilan-siniflandirma gereksiz; silmeyi Cem SHA doğrulayarak Termux'ta yapar.
-Not: merge yetkisi Cem tarafından 13 Aralık için verildi; 22-23 Aralık'ta "hepsini yap, merge yetkisi sende" denerek yenilendi (yalnız yeşil derlemede, test dalına).
+Not: merge yetkisi Cem tarafından 13 Aralık için verildi; 22-24 Aralık'ta "hepsini yap, merge yetkisi sende" denerek yenilendi (yalnız yeşil derlemede, test dalına).
