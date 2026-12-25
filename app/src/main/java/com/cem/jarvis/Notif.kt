@@ -105,8 +105,11 @@ class AriesNotifService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
         val e = sbn.notification.extras
-        val title = e.getCharSequence("android.title")?.toString()?.take(120) ?: ""
-        val text = e.getCharSequence("android.text")?.toString()?.take(300) ?: ""
+        val hamBaslik = e.getCharSequence("android.title")?.toString() ?: ""
+        val hamMetin = e.getCharSequence("android.text")?.toString() ?: ""
+        val baglam = "$hamBaslik $hamMetin"
+        val title = NotifMask.mask(hamBaslik, baglam).take(120)
+        val text = NotifMask.mask(hamMetin, baglam).take(300)
         if (title.isBlank() && text.isBlank()) return
         val anahtar = sbn.packageName + "|" + text
         val simdi = System.currentTimeMillis()
