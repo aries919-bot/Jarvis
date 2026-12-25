@@ -4773,6 +4773,9 @@ class CareerActivity : Activity() {
         val baseCards = snap.visibleCards
         val suitablePool = snap.suitablePoolCards.ifEmpty { baseCards }
         val suitableCount = suitablePool.count { isSuitableCard(it) }
+        // Tümü, Sana uygun'u kapsar: hedef modu gizlese bile uygun ilanlar Tümü'nde de görünür.
+        val baseUrls = baseCards.mapTo(HashSet()) { it.hit.url }
+        val tumuCards = baseCards + suitablePool.filter { it.hit.url !in baseUrls && isSuitableCard(it) }
         val savedCount = baseCards.count { isUrlSaved(it.hit.url) }
         fun selectTab(tab: Int) {
             searchTab = tab
@@ -4788,7 +4791,7 @@ class CareerActivity : Activity() {
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(
             "Sana uygun $suitableCount" to 0,
-            "Tümü ${baseCards.size}" to 1,
+            "Tümü ${tumuCards.size}" to 1,
             "Takip ettiklerim $savedCount" to 2
         ).forEach { (text, tab) ->
             tabRow.addView(
@@ -4859,7 +4862,7 @@ class CareerActivity : Activity() {
         compactScroll.addView(compactRow)
         results.addView(compactScroll, params(-1, dp(52), 0, 0, 0, 4))
         // Liste neden kısa? Her süzgeçten sonra kalan sayı tek satırda görünür.
-        results.addView(
+        if (tumuCards.size < 10) results.addView(
             label(
                 "${snap.jobHitsCount + snap.divertedCount} kayıt okundu → ${snap.jobHitsCount} ilan → " +
                     "${snap.activeJobsCount} açık → ${snap.cityFilteredCount} konuma uygun → " +
@@ -4872,7 +4875,7 @@ class CareerActivity : Activity() {
         val allCards = when (searchTab) {
             0 -> suitablePool.filter { isSuitableCard(it) }.sortedByDescending { suitabilityLevel(it) }
             2 -> baseCards.filter { isUrlSaved(it.hit.url) }
-            else -> baseCards
+            else -> tumuCards
         }
         if (allCards.isEmpty() && (baseCards.isNotEmpty() || suitablePool.isNotEmpty()) && searchTab != 1) {
             val suitableTab = searchTab == 0
