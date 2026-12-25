@@ -668,6 +668,92 @@ internal object CareerFeatureSheets {
         }
     }
 
+    /** Halk Eğitim: seçili ildeki açılan kurslar ve yeni kurs bildirimi. */
+    fun showCoursesSheet(
+        activity: Activity,
+        prefs: SharedPreferences,
+        ioExecutor: ExecutorService,
+        onOpenUrl: (String) -> Unit
+    ) {
+        val t = ThemeManager.current
+        UiEffects.showBottomSheet(activity, "Halk Eğitim kursları") { body, dlg ->
+            var provinces: List<String> = emptyList()
+            val status = lbl(activity, "", 11f, false, t.muted)
+            val controls = Ui.row(activity)
+            val listBox = Ui.column(activity)
+            body.addView(controls, lp(activity))
+            body.addView(status, lp(activity))
+            body.addView(listBox, lp(activity))
+
+            fun load() {
+                val city = CareerCourses.city(prefs)
+                listBox.removeAllViews()
+                status.text = if (city.isBlank()) "İl listesi alınıyor…" else "$city kursları alınıyor…"
+                if (ioExecutor.isShutdown) return
+                ioExecutor.execute {
+                    val result = CareerCourses.fetch(city)
+                    val seen = CareerCourses.seen(prefs, city)
+                    val fresh = CareerCourses.newOnes(seen, result.courses).map { it.key }.toSet()
+                    if (result.error == null && city.isNotBlank()) CareerCourses.markSeen(prefs, city, result.courses)
+                    activity.runOnUiThread {
+                        if (activity.isFinishing || activity.isDestroyed || !dlg.isShowing) return@runOnUiThread
+                        if (result.provinces.isNotEmpty()) provinces = result.provinces
+                        status.text = result.error ?: when {
+                            city.isBlank() -> "Kursları görmek için ilini seç."
+                            result.courses.isEmpty() -> "$city için listelenen açık kurs yok."
+                            else -> "$city: ${result.courses.size} kurs (sitenin ilk sayfası) · ${fresh.size} yeni"
+                        }
+                        result.courses.sortedByDescending { it.key in fresh }.forEach { c ->
+                            val card = Ui.column(activity).apply {
+                                setPadding(Ui.dp(activity, 10), Ui.dp(activity, 8), Ui.dp(activity, 10), Ui.dp(activity, 8))
+                                background = boxBg(t.card2, t.line, 12, activity)
+                            }
+                            card.addView(lbl(activity, (if (c.key in fresh) "YENİ · " else "") + c.name, 13f, true, t.text))
+                            listOf(
+                                listOf(c.district, c.institution).filter { it.isNotBlank() }.joinToString(" · "),
+                                c.place,
+                                listOf(c.startDate, c.endDate).filter { it.isNotBlank() }.joinToString(" – "),
+                                listOf(
+                                    c.hours.takeIf { it.isNotBlank() }?.let { "Süre: $it" },
+                                    c.quota.takeIf { it.isNotBlank() }?.let { "Kontenjan: $it" },
+                                    c.terms.takeIf { it.isNotBlank() }?.let { "Şartlar: $it" }
+                                ).filterNotNull().joinToString(" · ")
+                            ).filter { it.isNotBlank() }.forEach { card.addView(lbl(activity, it, 11f, false, t.muted)) }
+                            listBox.addView(card, lp(activity))
+                        }
+                    }
+                }
+            }
+
+            fun notifyLabel() = if (prefs.getBoolean(CareerCourses.PREF_NOTIFY, false)) "Bildirim açık" else "Bildirim aç"
+            controls.addView(actionBtn(activity, "İl seç", false) {
+                if (provinces.isEmpty()) {
+                    load()
+                } else {
+                    android.app.AlertDialog.Builder(activity)
+                        .setTitle("Kurs ili")
+                        .setItems(provinces.toTypedArray()) { _, index ->
+                            prefs.edit().putString(CareerCourses.PREF_CITY, provinces[index]).apply()
+                            load()
+                        }
+                        .show()
+                }
+            }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
+            lateinit var notifyBtn: Button
+            notifyBtn = actionBtn(activity, notifyLabel(), false) {
+                val on = !prefs.getBoolean(CareerCourses.PREF_NOTIFY, false)
+                prefs.edit().putBoolean(CareerCourses.PREF_NOTIFY, on).apply()
+                notifyBtn.text = notifyLabel()
+            }
+            controls.addView(notifyBtn, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
+            controls.addView(actionBtn(activity, "Başvur (site)", true) {
+                dlg.dismiss()
+                onOpenUrl(IskurLiveClient.MEB_COURSES_URL)
+            }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f))
+            load()
+        }
+    }
+
     fun showIskurLivePortalSheet(
         activity: Activity,
         prefs: SharedPreferences,
@@ -747,7 +833,7 @@ internal object CareerFeatureSheets {
             }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
             topLinks.addView(actionBtn(activity, "MEB Kurslar", false) {
                 dlg.dismiss()
-                onOpenUrl(IskurLiveClient.MEB_COURSES_URL)
+                showCoursesSheet(activity, prefs, ioExecutor, onOpenUrl)
             }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
             topLinks.addView(actionBtn(activity, "İŞKUR e-Şube", false) {
                 dlg.dismiss()
