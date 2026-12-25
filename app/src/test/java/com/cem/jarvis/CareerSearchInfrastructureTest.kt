@@ -279,4 +279,14 @@ class CareerSearchInfrastructureTest {
         val merged = CareerSearchEngine.deduplicateHits(listOf(h2, h1))
         assertEquals(1, merged.size)
     }
+
+    @Test
+    fun degradedSourceHealthIsNotCached() {
+        fun h(ok: Boolean, disabled: Boolean = false, browserOnly: Boolean = false) = CareerSourceHealth(
+            id = "x", name = "x", url = "https://example.gov.tr", ok = ok, itemCount = if (ok) 3 else 0,
+            statusText = "", checkedAtMs = 1L, requiresOfficialBrowserOnly = browserOnly, disabled = disabled
+        )
+        assertTrue(CareerSearchEngine.isCleanHealth(listOf(h(true), h(false, disabled = true), h(false, browserOnly = true))))
+        assertFalse(CareerSearchEngine.isCleanHealth(listOf(h(true), h(false))))
+    }
 }

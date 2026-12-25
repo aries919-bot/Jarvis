@@ -76,7 +76,7 @@ class ProviderCircuitBreaker(
     private val clock: () -> Long = System::currentTimeMillis,
     private val transientFailureThreshold: Int = 3,
     private val transientCooldownMs: Long = 3L * 60_000L,
-    private val challengeCooldownMs: Long = 15L * 60_000L
+    private val challengeCooldownMs: Long = 5L * 60_000L
 ) {
     enum class State { CLOSED, OPEN, HALF_OPEN }
 
