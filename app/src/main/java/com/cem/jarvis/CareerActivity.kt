@@ -1466,59 +1466,45 @@ class CareerActivity : Activity() {
         targetRow.addView(chipButton(wizardBadge, false) {
             showProfileWizardSheet()
         }, LinearLayout.LayoutParams(-2, dp(48)))
-        targetScroll.addView(targetRow)
-        toolsPanel.addView(targetScroll, params(-1, dp(52), 0, 0, 0, 6))
-
-        val quickToolsScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = android.view.View.OVER_SCROLL_NEVER
-        }
-        val quickToolsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val advLabel = if (advancedFilter.hasActiveFilters()) {
-            "Gelişmiş Filtre (${advancedFilter.activeCount()})"
-        } else {
-            "Gelişmiş Filtre"
-        }
-        // S19: Gelismis Filtre, Haritada Ara ve Kaynak Kontrol tek menude.
+        // Bütün araçlar tek menüde: panelde yinelenen düğme ızgarası tutulmaz.
+        val toolItems = listOf<Pair<String, () -> Unit>>(
+            (if (advancedFilter.hasActiveFilters()) "Gelişmiş Filtre (${advancedFilter.activeCount()})" else "Gelişmiş Filtre") to
+                { showAdvancedFilterSheet(isDaily = false) },
+            "Haritada Ara (OSM)" to { showOsmJobMapSheet() },
+            "Kaynak Kontrol Paneli" to { showSourceHealthSheet() },
+            "Uygunluk profilim" to {
+                CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
+                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+            },
+            "CV oluştur" to { renderPage(CareerTabMapper.TAB_CV) },
+            "İŞKUR / İUP" to {
+                CareerFeatureSheets.showIskurLivePortalSheet(this, prefs, ioExecutor) { u ->
+                    openCareerListingUrl(u, "İŞKUR bağlantısı açılamadı.")
+                }
+            },
+            "EKPSS Portalı" to { CareerFeatureSheets.showEkpssPortalSheet(this, prefs) },
+            "Akademik Portalı" to { CareerFeatureSheets.showAcademicPortalSheet(this, prefs, searchHits) },
+            "Halk Eğitim kursları" to { safeOpenUrl(IskurLiveClient.MEB_COURSES_URL, "Kurs sayfası açılamadı.") },
+            "Akış bilgisi" to { showCareerInfoSheet() }
+        )
         var toolsChipRef: android.view.View? = null
         val toolsLabel = if (advancedFilter.hasActiveFilters()) "Araçlar (${advancedFilter.activeCount()}) ▾" else "Araçlar ▾"
         val toolsChip = chipButton(toolsLabel, advancedFilter.hasActiveFilters()) {
             toolsChipRef?.let { anchor ->
                 val pm = android.widget.PopupMenu(this, anchor)
-                pm.menu.add(0, 1, 0, advLabel)
-                pm.menu.add(0, 2, 1, "Haritada Ara (OSM)")
-                pm.menu.add(0, 3, 2, "Kaynak Kontrol Paneli")
+                toolItems.forEachIndexed { index, item -> pm.menu.add(0, index, index, item.first) }
                 pm.setOnMenuItemClickListener { item ->
-                    when (item.itemId) {
-                        1 -> showAdvancedFilterSheet(isDaily = false)
-                        2 -> showOsmJobMapSheet()
-                        3 -> showSourceHealthSheet()
-                    }
+                    toolItems.getOrNull(item.itemId)?.second?.invoke()
                     true
                 }
                 pm.show()
             }
         }
         toolsChipRef = toolsChip
-        quickToolsRow.addView(toolsChip, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("Detaylı Profil (9)", false) {
-            CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
-                requestListingsSnapshotRefresh(showDashboardSkeleton = false)
-            }
-        }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("İŞKUR / İUP", false) {
-            CareerFeatureSheets.showIskurLivePortalSheet(this, prefs, ioExecutor) { u ->
-                openCareerListingUrl(u, "İŞKUR bağlantısı açılamadı.")
-            }
-        }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("EKPSS Portalı", false) {
-            CareerFeatureSheets.showEkpssPortalSheet(this, prefs)
-        }, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6) })
-        quickToolsRow.addView(chipButton("Akademik Portalı", false) {
-            CareerFeatureSheets.showAcademicPortalSheet(this, prefs, searchHits)
-        }, LinearLayout.LayoutParams(-2, dp(48)))
-        quickToolsScroll.addView(quickToolsRow)
-        toolsPanel.addView(quickToolsScroll, params(-1, dp(52), 0, 0, 0, 8))
+        targetRow.addView(toolsChip, LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(6) })
+        targetScroll.addView(targetRow)
+        toolsPanel.addView(targetScroll, params(-1, dp(52), 0, 0, 0, 6))
 
         listingsDashboardSlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         toolsPanel.addView(listingsDashboardSlot, params(-1, -2, 0, 0, 0, 8))
@@ -2336,82 +2322,10 @@ class CareerActivity : Activity() {
             showCadreRadar()
         }
         slot.addView(quickGrid, params(-1, -2, 0, 0, 0, 10))
-        addToolsGrid(slot)
         CareerMissingInfo.card(this, prefs) { requestListingsSnapshotRefresh(showDashboardSkeleton = false) }?.let { slot.addView(it, params(-1, -2, 0, 0, 0, 10)) }
 
         buildSevenDayStripCard(dayBuckets, parent = slot)
         buildTodaySummaryAndCharts(snap.todayOverview, parent = slot)
-
-        val hasP94Guide = snap.hasP94Guide
-        val hasP93Guide = snap.hasP93Guide
-        val cardWidth = (resources.displayMetrics.widthPixels * 0.80f).toInt().coerceAtLeast(dp(250))
-
-        val radarScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = android.view.View.OVER_SCROLL_NEVER
-        }
-        val radarRow = Ui.row(this)
-
-        val (radarCard, radarBody) = CareerUiComponents.accentStripCard(
-            this, if (hasP94Guide || hasP93Guide) successColor else accentColor, 18
-        )
-        radarBody.addView(label("ÖSYM · KPSS Merkezi Yerleştirme", 11f, true, accentTextColor).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        })
-        cadreGuideStatus = label(
-            CareerCadreRadar.kpss2026_2CadreStatus(hasP94Guide, hasP93Guide),
-            12f, true, if (hasP94Guide || hasP93Guide) successColor else warningColor
-        ).apply { maxLines = 2 }
-        radarBody.addView(cadreGuideStatus)
-        val radarActions = Ui.row(this).apply { setPadding(0, dp(4), 0, 0) }
-        radarActions.addView(button("Kadro radarı") { showCadreRadar() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-            rightMargin = dp(6)
-        })
-        radarActions.addView(button("ÖSYM takvimi") {
-            openOsymCalendar()
-        }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        radarBody.addView(radarActions)
-        radarRow.addView(radarCard, LinearLayout.LayoutParams(cardWidth, -2).apply { rightMargin = dp(10) })
-
-        val (ruleCard, ruleBody) = CareerUiComponents.accentStripCard(this, warningColor, 18)
-        ruleBody.addView(label("DOĞRULAMA NOTU", 11f, true, warningColor))
-        ruleBody.addView(label(
-            "Geçmiş unvanlar gelecek alım garantisi değildir. Tarihi bulunamayan ilanlar açık varsayılmaz.",
-            12f, false, primaryText
-        ).apply { maxLines = 2 })
-        ruleBody.addView(button("Ayrıntılı akış bilgisi") { showCareerInfoSheet() },
-            LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(4) })
-        radarRow.addView(ruleCard, LinearLayout.LayoutParams(cardWidth, -2))
-
-        radarScroll.addView(radarRow)
-        slot.addView(radarScroll, params(-1, -2, 0, 0, 0, 12))
-    }
-
-    /** Ana ekrandaki "Araçlar": yalnız gerçekten çalışan işler listelenir. */
-    private fun addToolsGrid(slot: LinearLayout) {
-        slot.addView(label("Araçlar", 15f, true, primaryText), params(-1, -2, 0, 0, 0, 6))
-        val tools = listOf<Pair<String, () -> Unit>>(
-            "Başvurularım" to { renderPage(CareerTabMapper.TAB_APPLICATIONS) },
-            "CV oluştur" to { renderPage(CareerTabMapper.TAB_CV) },
-            "Uygunluk profilim" to {
-                CareerFeatureSheets.showExtendedProfileSheet(this, prefs) {
-                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
-                }
-            },
-            "Halk Eğitim kursları" to {
-                safeOpenUrl(IskurLiveClient.MEB_COURSES_URL, "Kurs sayfası açılamadı.")
-            }
-        )
-        tools.chunked(2).forEach { pair ->
-            val row = Ui.row(this)
-            pair.forEachIndexed { index, (title, open) ->
-                row.addView(button(title) { open() }, LinearLayout.LayoutParams(0, dp(56), 1f).apply {
-                    if (index == 0) rightMargin = dp(6)
-                })
-            }
-            slot.addView(row, params(-1, -2, 0, 0, 0, 6))
-        }
     }
 
     private fun maybeShowFirstLaunchProfileWizard() {
