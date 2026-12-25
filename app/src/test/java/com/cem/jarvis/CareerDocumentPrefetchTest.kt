@@ -1,6 +1,9 @@
 package com.cem.jarvis
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -30,5 +33,34 @@ class CareerDocumentPrefetchTest {
         val urls = (1..300).map { "https://a.gov.tr/$it.pdf" }
         val sizes = (1..27).map { claim(urls).size }
         assertEquals(List(25) { 10 } + listOf(0, 0), sizes)
+    }
+
+    @Test
+    fun prioritizeSkipsNullRankAndKeepsOrderWithinRank() {
+        val ranks = mapOf("kapali" to null, "elenen" to 2, "a" to 1, "uygun" to 0, "b" to 1)
+        assertEquals(
+            listOf("uygun", "a", "b", "elenen"),
+            CareerDocumentPrefetch.prioritize(ranks.keys.toList()) { ranks[it] }
+        )
+    }
+
+    @Test
+    fun documentStaysWaitingUntilFinished() {
+        val url = "https://a.gov.tr/1.pdf"
+        claim(listOf(url))
+        assertTrue(CareerDocumentPrefetch.isWaiting(url))
+        assertNull(CareerDocumentPrefetch.failureOf(url))
+        CareerDocumentPrefetch.finish(url, "PDF indirilemedi (HTTP 404).")
+        assertFalse(CareerDocumentPrefetch.isWaiting(url))
+        assertEquals("PDF indirilemedi (HTTP 404).", CareerDocumentPrefetch.failureOf(url))
+    }
+
+    @Test
+    fun unfinishedClaimsAreRetried() {
+        val urls = listOf("https://a.gov.tr/1.pdf", "https://a.gov.tr/2.pdf")
+        claim(urls)
+        CareerDocumentPrefetch.finish(urls[0], null)
+        CareerDocumentPrefetch.releaseUnfinished(urls)
+        assertEquals(listOf(urls[1]), claim(urls))
     }
 }

@@ -1950,61 +1950,101 @@ class CareerActivity : Activity() {
     private val documentExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var documentPrefetchRunning = false
 
-    /** Okunmamış resmî belgeleri tek tek okur; robots.txt izni olmayan adres atlanır. */
+    private val lastDocumentRefreshMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Okunmamış resmî belgeleri okur; robots.txt izni olmayan adres atlanır. */
     private fun startDocumentPrefetch() {
         if (documentPrefetchRunning || documentExecutor.isShutdown) return
-        // Önce "Sana uygun" havuzundaki (açık, ilan olarak ayrılmış) ilanlar; kapanmış/haber kayıtları belge hakkını yemesin.
-        val poolHits = preparedListingsSnapshot?.suitablePoolCards?.map { it.hit }.orEmpty()
-        val hits = if (poolHits.isNotEmpty()) poolHits else searchHits
+        // Önce "Sana uygun" havuzu: kapanmış/iptal ilan okunmaz, özetten elenenler en sona kalır.
+        val pool = preparedListingsSnapshot?.suitablePoolCards.orEmpty()
+        val hits = if (pool.isNotEmpty()) {
+            CareerDocumentPrefetch.prioritize(pool) { documentReadRank(it) }.map { it.hit }
+        } else searchHits
         documentPrefetchRunning = true
         documentExecutor.execute {
-            var saved = 0
             var pickedCount = 0
             runCatching {
                 val picked = CareerDocumentPrefetch.claim(hits, { it.url }) { hit ->
                     !CareerBodyTextCache.get(applicationContext, hit.url, prefetchTitle(hit)).isNullOrBlank()
                 }
                 pickedCount = picked.size
-                for (hit in picked) {
-                    if (Thread.currentThread().isInterrupted) break
-                    runCatching { if (prefetchDocument(hit)) saved++ }
+                val workers = java.util.concurrent.Executors.newFixedThreadPool(CareerDocumentPrefetch.PARALLEL)
+                try {
+                    workers.invokeAll(picked.map { hit ->
+                        java.util.concurrent.Callable {
+                            val failure = runCatching { prefetchDocument(hit) }.getOrElse { "Belge okunurken hata oluştu." }
+                            if (!documentExecutor.isShutdown) {
+                                CareerDocumentPrefetch.finish(hit.url, failure)
+                                refreshAfterDocument()
+                            }
+                            Unit
+                        }
+                    })
+                } finally {
+                    workers.shutdownNow()
+                    CareerDocumentPrefetch.releaseUnfinished(picked.map { it.url })
                 }
             }
             runOnUiThread {
                 documentPrefetchRunning = false
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                // Liste yalnız bir öğrenim süzgeci açıkken yenilenir; aksi halde ekran yerinden oynamaz.
-                if (saved > 0 && (selectedEducationFilter != 0 || searchTab == 0) && currentPage == CareerTabMapper.TAB_LISTINGS) {
-                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
-                }
+                if (isFinishing || isDestroyed || pickedCount == 0) return@runOnUiThread
+                refreshListingsForDocuments()
                 // Her turda en çok 10 belge seçilir; "Sana uygun" açıkken oturum sınırına kadar arka arkaya sürer.
-                if (pickedCount > 0 && searchTab == 0 && currentPage == CareerTabMapper.TAB_LISTINGS) {
+                if (searchTab == 0 && currentPage == CareerTabMapper.TAB_LISTINGS) {
                     startDocumentPrefetch()
                 }
             }
         }
     }
 
+    /** Liste tur bitmeden de güncellenir; sık yeniden çizmemek için en az 8 saniye arayla. */
+    private fun refreshAfterDocument() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = lastDocumentRefreshMs.get()
+        if (now - last < 8_000L || !lastDocumentRefreshMs.compareAndSet(last, now)) return
+        runOnUiThread { if (!isFinishing && !isDestroyed) refreshListingsForDocuments() }
+    }
+
+    /** Liste yalnız "Sana uygun" ya da bir öğrenim süzgeci açıkken yenilenir; aksi halde ekran yerinden oynamaz. */
+    private fun refreshListingsForDocuments() {
+        if ((selectedEducationFilter != 0 || searchTab == 0) && currentPage == CareerTabMapper.TAB_LISTINGS) {
+            requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+        }
+    }
+
+    private fun isClosedCard(card: PreparedCardItem): Boolean =
+        card.deadlineSummary.isExpired || CareerCancelNotice.isCancelled(card.hit.title)
+
+    private fun documentReadRank(card: PreparedCardItem): Int? = when {
+        isClosedCard(card) -> null
+        card.summaryBlockReason != null -> 2
+        card.eligReport.verdict == EligibilityVerdict.ELIGIBLE ||
+            card.eligReport.verdict == EligibilityVerdict.PARTIAL -> 0
+        else -> 1
+    }
+
     private fun prefetchTitle(hit: Net.Hit): String = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
 
-    private fun prefetchDocument(hit: Net.Hit): Boolean {
-        if (!CareerSourceCatalog.isTrustedUrl(hit.url)) return false
+    /** Okunduysa null, okunamadıysa kısa neden döner. */
+    private fun prefetchDocument(hit: Net.Hit): String? {
+        if (!CareerSourceCatalog.isTrustedUrl(hit.url)) return "Kaynak adresi güvenilir listede değil."
         val uri = java.net.URI(hit.url.substringBefore("#"))
-        val host = uri.host ?: return false
+        val host = uri.host ?: return "Belge adresi geçersiz."
         val rules = RobotsTxtPolicy.rulesForHost(host)
         val path = uri.rawPath.orEmpty().ifBlank { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
-        if (!RobotsTxtPolicy.isPathAllowed(rules, path)) return false
+        if (!RobotsTxtPolicy.isPathAllowed(rules, path)) return "Site otomatik okumaya izin vermiyor."
         HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 1500L))
         val title = prefetchTitle(hit)
-        val text = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, title).text
-        if (text.isBlank()) return false
+        val result = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, title)
+        val text = result.text
+        if (text.isBlank()) return result.errorNote ?: result.warningNote ?: "Belgeden yazı çıkmadı."
         val old = CareerListingDetailStore.get(prefs, hit.url)
         // Tam metin veritabanında durur; ayar dosyasına yalnız çıkarılan alanlar yazılır.
         CareerListingDetailStore.put(
             prefs,
             CareerDocumentFacts.apply(old, hit.url, title, text).copy(fullCleanText = old?.fullCleanText.orEmpty())
         )
-        return true
+        return null
     }
 
     private fun requestListingsSnapshotRefresh(showDashboardSkeleton: Boolean) {
@@ -4802,14 +4842,17 @@ class CareerActivity : Activity() {
         tabScroll.addView(tabRow)
         results.addView(tabScroll, params(-1, dp(52), 0, 4, 0, 2))
         if (searchTab == 0) {
-            val unreadCards = suitablePool.filter { it.documentResult == null && CareerDocumentPrefetch.isDocumentUrl(it.hit.url) }
-            val pending = unreadCards.count { !CareerDocumentPrefetch.isAttempted(it.hit.url) }
-            val failed = unreadCards.size - pending
-            val note = when {
-                pending > 0 -> "$pending ilanın belgesi okunuyor; okundukça bu liste kendiliğinden güncellenir."
-                failed > 0 -> "$failed ilanın belgesi okunamadı; bunlar belge doğrulanmadan 'Sana uygun'a girmez, ilanı açıp kontrol et."
-                else -> null
+            val unreadCards = suitablePool.filter {
+                it.documentResult == null && !isClosedCard(it) && CareerDocumentPrefetch.isDocumentUrl(it.hit.url)
             }
+            val pending = unreadCards.count { CareerDocumentPrefetch.isWaiting(it.hit.url) }
+            val reasons = unreadCards.mapNotNull { CareerDocumentPrefetch.failureOf(it.hit.url) }
+            val failed = reasons.size
+            val topReason = reasons.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+            val note = listOfNotNull(
+                "$pending ilanın belgesi okunuyor; okundukça bu liste kendiliğinden güncellenir.".takeIf { pending > 0 },
+                "$failed ilanın belgesi okunamadı (en sık: $topReason) İlanı açıp kontrol et.".takeIf { failed > 0 }
+            ).joinToString("\n").ifBlank { null }
             if (note != null) {
                 results.addView(label(note, 11f, false, muted), params(-1, -2, 0, 0, 0, 4))
             }
