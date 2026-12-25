@@ -1747,9 +1747,14 @@ object CareerSearchEngine {
     private fun fetchAdaptersCached(context: Context? = null): CareerSourceAdapters.AdapterOutcome {
         adapterCache.get("official")?.let { return it }
         val outcome = CareerSourceAdapters.collectPublicSources(circuitBreaker, context = context)
-        adapterCache.put("official", outcome)
+        // Hatalı/eksik tarama önbelleğe alınmaz: kullanıcı yeniden denediğinde gerçekten yeniden taransın.
+        if (isCleanHealth(outcome.health)) adapterCache.put("official", outcome)
         return outcome
     }
+
+    /** Geçici hata veren (kalıcı olarak kapalı/oturum gerektiren olmayan) kaynak yoksa true. */
+    internal fun isCleanHealth(health: Collection<CareerSourceHealth>): Boolean =
+        health.none { !it.ok && !it.disabled && !it.requiresOfficialBrowserOnly }
 
     private fun collect(
         queries: List<String>,
@@ -1929,7 +1934,7 @@ object CareerSearchEngine {
                 errorMessages = extraErrors.distinct().take(12),
                 sourceHealth = adapterOutcome.health
             )
-            queryCache.put(cacheKey, batch)
+            if (isCleanHealth(batch.sourceHealth)) queryCache.put(cacheKey, batch)
             return batch
         }
 
@@ -1944,7 +1949,7 @@ object CareerSearchEngine {
             initialTotal,
             adapterOutcome.health
         )
-        if (result.hasAnySuccessfulQuery) {
+        if (result.hasAnySuccessfulQuery && isCleanHealth(result.sourceHealth)) {
             queryCache.put(cacheKey, result)
         }
         return result
