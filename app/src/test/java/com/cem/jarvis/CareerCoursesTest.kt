@@ -43,6 +43,19 @@ class CareerCoursesTest {
     }
 
     @Test
+    fun numberedProvincesAndUpperCaseButtonAreRecognised() {
+        val html = formHtml.replace(">ANKARA<", ">06 - ANKARA<").replace(">MALATYA<", ">44 - MALATYA<")
+            .replace("Kursları Listele", "KURSLARI LİSTELE")
+        assertEquals("KURSLARI LİSTELE", CareerCourses.parseForm(html)!!.fields["btn"])
+    }
+
+    @Test
+    fun diagnosisNamesWhatWasSeen() {
+        val text = CareerCourses.diagnose("<title>Hata</title><p>x</p>")
+        assertEquals(true, "Hata" in text && "seçim kutusu: yok" in text && "düğme: yok" in text)
+    }
+
+    @Test
     fun coursesAreReadByHeaderName() {
         val courses = CareerCourses.parseCourses(tableHtml)!!
         assertEquals(1, courses.size)

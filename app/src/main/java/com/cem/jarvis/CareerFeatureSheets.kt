@@ -698,6 +698,11 @@ internal object CareerFeatureSheets {
                     activity.runOnUiThread {
                         if (activity.isFinishing || activity.isDestroyed || !dlg.isShowing) return@runOnUiThread
                         if (result.provinces.isNotEmpty()) provinces = result.provinces
+                        if (result.error != null) {
+                            listBox.addView(actionBtn(activity, "Sayfayı uygulamada aç", true) {
+                                showCoursePage(activity, prefs)
+                            }, lp(activity))
+                        }
                         status.text = result.error ?: when {
                             city.isBlank() -> "Kursları görmek için ilini seç."
                             result.courses.isEmpty() -> "$city için listelenen açık kurs yok."
@@ -752,6 +757,78 @@ internal object CareerFeatureSheets {
             }, LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f))
             load()
         }
+    }
+
+    /**
+     * Resmî kurs sayfasını uygulama içinde açar; il kayıtlıysa seçip "Listele"ye basar.
+     * Sayfanın yapısı ne olursa olsun kullanıcı listeyi elle de getirebilir.
+     */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun showCoursePage(activity: Activity, prefs: SharedPreferences) {
+        val t = ThemeManager.current
+        val city = CareerCourses.city(prefs)
+        val dialog = android.app.Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar)
+        val root = Ui.column(activity).apply { setBackgroundColor(t.card) }
+        val info = lbl(activity, "Sayfa açılıyor…", 11f, false, t.text).apply { maxLines = 5 }
+        val web = android.webkit.WebView(activity)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.builtInZoomControls = true
+        web.settings.displayZoomControls = false
+        web.settings.useWideViewPort = true
+        web.settings.loadWithOverviewMode = true
+        var autoSteps = 0
+        val autoJs = "(function(c){function n(s){return (s||'').toLocaleUpperCase('tr-TR')}" +
+            "var sel=null,opt=null;document.querySelectorAll('select').forEach(function(s){Array.from(s.options).forEach(function(o){" +
+            "if(!opt&&n(o.text).indexOf(n(c))>=0){sel=s;opt=o}})});if(!opt)return 'il-yok';" +
+            "if(sel.value!==opt.value){sel.value=opt.value;sel.dispatchEvent(new Event('change',{bubbles:true}))}" +
+            "var b=Array.from(document.querySelectorAll('input[type=submit],input[type=button],button,a')).find(function(e){" +
+            "return n(e.value||e.innerText).indexOf('LİSTELE')>=0});if(!b)return 'dugme-yok';" +
+            "setTimeout(function(){b.click()},600);return 'tamam'})(" + org.json.JSONObject.quote(city) + ")"
+        fun readPage() {
+            if (!dialog.isShowing) return
+            web.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+                if (!dialog.isShowing) return@evaluateJavascript
+                val html = runCatching { org.json.JSONArray("[$raw]").getString(0) }.getOrNull().orEmpty()
+                val courses = CareerCourses.parseCourses(html)
+                info.text = when {
+                    !courses.isNullOrEmpty() -> {
+                        if (city.isNotBlank()) CareerCourses.markSeen(prefs, city, courses)
+                        "${courses.size} kurs listelendi."
+                    }
+                    CareerCourses.parseForm(html) == null -> CareerCourses.diagnose(html)
+                    city.isBlank() -> "Sayfada ilini seçip Kursları Listele'ye bas."
+                    else -> "$city seçiliyor. Liste gelmezse sayfada ilini seçip Kursları Listele'ye bas."
+                }
+            }
+        }
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: android.webkit.WebView,
+                request: android.webkit.WebResourceRequest
+            ): Boolean = request.url.scheme != "https" || request.url.host?.endsWith(".meb.gov.tr") != true
+
+            override fun onPageFinished(view: android.webkit.WebView, url: String?) {
+                // İl seçimi sayfayı yenileyebilir; en çok iki kez denenir, sonrası kullanıcıda.
+                if (city.isNotBlank() && autoSteps < 2) {
+                    autoSteps++
+                    view.evaluateJavascript(autoJs, null)
+                }
+                view.postDelayed({ readPage() }, 3000)
+            }
+        }
+        val bar = Ui.row(activity)
+        bar.addView(actionBtn(activity, "Kapat", false) { dialog.dismiss() },
+            LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f).apply { rightMargin = Ui.dp(activity, 4) })
+        bar.addView(actionBtn(activity, "Yeniden oku", false) { readPage() },
+            LinearLayout.LayoutParams(0, Ui.dp(activity, 48), 1f))
+        root.addView(bar, lp(activity))
+        root.addView(info, lp(activity))
+        root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        dialog.setContentView(root)
+        dialog.setOnDismissListener { runCatching { root.removeView(web); web.stopLoading(); web.destroy() } }
+        dialog.show()
+        web.loadUrl(IskurLiveClient.MEB_COURSES_URL)
     }
 
     fun showIskurLivePortalSheet(

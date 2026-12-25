@@ -54,7 +54,7 @@ object CareerCourses {
         val form = doc.selectFirst("form") ?: return null
         val province = form.select("select[name]").firstOrNull { select ->
             val names = select.select("option").map { CareerCityFilter.normalizeCityToken(it.text()) }
-            "ankara" in names && "malatya" in names
+            names.any { "ankara" in it } && names.any { "malatya" in it }
         } ?: return null
         val fields = LinkedHashMap<String, String>()
         form.select("input[name]").forEach { input ->
@@ -77,13 +77,13 @@ object CareerCourses {
 
     private fun addSubmit(form: Element, fields: LinkedHashMap<String, String>): Boolean {
         val button = form.select("input[type=submit], input[type=button], input[type=image]")
-            .firstOrNull { it.attr("value").contains("Listele", true) || it.attr("title").contains("Listele", true) }
+            .firstOrNull { isListText(it.attr("value") + " " + it.attr("title")) }
         if (button != null && button.attr("name").isNotBlank()) {
             fields[button.attr("name")] = button.attr("value")
             return true
         }
         val link = form.select("a, button, input").firstOrNull {
-            (it.text() + it.attr("value")).contains("Listele", true)
+            isListText(it.text() + " " + it.attr("value"))
         } ?: return false
         val target = Regex("""(?:__doPostBack\(|WebForm_PostBackOptions\()\s*['"]([^'"]+)['"]""")
             .find(link.attr("href") + link.attr("onclick"))?.groupValues?.get(1)
@@ -92,6 +92,22 @@ object CareerCourses {
             link.attr("name").isNotBlank() -> { fields[link.attr("name")] = link.attr("value"); true }
             else -> false
         }
+    }
+
+    /** "LİSTELE" gibi büyük harfli yazımlar da eşleşir. */
+    private fun isListText(text: String): Boolean = "listele" in CareerCategoryMapper.normalizeTurkish(text)
+
+    /** Sayfa tanınmadığında neyin görüldüğünü kısaca yazar; ekran görüntüsünden düzeltilebilsin. */
+    fun diagnose(html: String): String {
+        val doc = Jsoup.parse(html)
+        val selects = doc.select("select").take(4).joinToString("; ") { s ->
+            val options = s.select("option")
+            "${s.attr("name").takeLast(30)}(${options.size}: ${options.take(3).joinToString(",") { it.text().take(14) }})"
+        }
+        val buttons = doc.select("input[type=submit], input[type=button], button, a[href*=__doPostBack]")
+            .map { it.attr("value").ifBlank { it.text() }.trim().take(20) }.filter { it.isNotEmpty() }.take(6)
+        return "Teşhis: \"${doc.title().take(40)}\" · ${html.length} karakter · form ${doc.select("form").size} · " +
+            "seçim kutusu: ${selects.ifBlank { "yok" }} · düğme: ${buttons.joinToString(",").ifBlank { "yok" }}"
     }
 
     /** null: sonuç tablosu yok. Boş liste: tablo var ama kurs yok. */
@@ -157,7 +173,7 @@ object CareerCourses {
             val cookies = cookiesOf(first)
             val html = read(first)
             val form = parseForm(html)
-                ?: return CourseResult(emptyList(), emptyList(), "Kurs sayfasının yapısı tanınmadı.")
+                ?: return CourseResult(emptyList(), emptyList(), "Kurs sayfasının yapısı tanınmadı.\n" + diagnose(html))
             val names = form.provinces.keys.toList()
             if (city.isBlank()) return CourseResult(emptyList(), names)
             val province = findProvince(names, city)
