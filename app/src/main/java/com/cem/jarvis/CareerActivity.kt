@@ -1485,7 +1485,13 @@ class CareerActivity : Activity() {
             },
             "EKPSS Portalı" to { CareerFeatureSheets.showEkpssPortalSheet(this, prefs) },
             "Akademik Portalı" to { CareerFeatureSheets.showAcademicPortalSheet(this, prefs, searchHits) },
-            "Halk Eğitim kursları" to { safeOpenUrl(IskurLiveClient.MEB_COURSES_URL, "Kurs sayfası açılamadı.") },
+            "Halk Eğitim kursları" to {
+                CareerFeatureSheets.showCoursesSheet(this, prefs, ioExecutor) { u -> safeOpenUrl(u, "Kurs sayfası açılamadı.") }
+            },
+            "memurlar.net'te ara" to {
+                val q = role.text.toString().substringBefore(',').trim().ifBlank { "personel alımı" }
+                safeOpenUrl(CareerExternalSearch.memurlarUrl(q), "Sayfa açılamadı.")
+            },
             "Akış bilgisi" to { showCareerInfoSheet() }
         )
         var toolsChipRef: android.view.View? = null

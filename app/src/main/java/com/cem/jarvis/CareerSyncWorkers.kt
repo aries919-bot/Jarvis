@@ -627,6 +627,7 @@ class IskurDailySyncWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val prefs = applicationContext.getSharedPreferences("j", Context.MODE_PRIVATE)
+        runCatching { CareerCourses.notifyNew(applicationContext, prefs) }
         val prevCount = IskurLiveClient.readSnapshot(prefs)?.jobs?.size ?: 0
         val snap = runCatching { IskurLiveClient.fetchLive(applicationContext) }.getOrNull()
             ?: return@withContext Result.retry()
