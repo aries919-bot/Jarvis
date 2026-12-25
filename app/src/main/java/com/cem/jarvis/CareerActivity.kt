@@ -4888,7 +4888,8 @@ class CareerActivity : Activity() {
                     if (suitableTab) "Henüz sana uygun ilan yok" else "Takip listen boş",
                     when {
                         suitableTab && profileFilled ->
-                            "CV'nle ve öğrenim durumunla eşleşen açık ilan şu an yok. Belgesi okunamayan ilanlar burada görünmez; Tümü'nde kendin kontrol edebilirsin."
+                            "CV'nle ve öğrenim durumunla eşleşen açık ilan şu an yok. Belgesi okunamayan ilanlar burada görünmez; Tümü'nde kendin kontrol edebilirsin." +
+                                suitableEliminationSummary(suitablePool)
                         suitableTab -> "Bölümünü, öğrenimini ve KPSS puanını profilde gir; uygun ilanlar burada toplanır."
                         else -> "İlan kartındaki yer imi simgesine dokun, ilan burada görünür."
                     },
@@ -5120,6 +5121,29 @@ class CareerActivity : Activity() {
     }
 
     private fun isSuitableCard(prepared: PreparedCardItem): Boolean = suitabilityLevel(prepared) > 0
+
+    /** "Neden 0?" açıklaması: havuzdaki ilanların neden elendiğini kısaca sayar. */
+    private fun suitableEliminationSummary(pool: List<PreparedCardItem>): String {
+        if (pool.isEmpty()) return ""
+        var closed = 0
+        var byDoc = 0
+        var byEligibility = 0
+        val blockReasons = HashMap<String, Int>()
+        pool.forEach { c ->
+            when {
+                c.deadlineSummary.isExpired || CareerCancelNotice.isCancelled(c.hit.title) -> closed++
+                c.documentResult != null -> byDoc++
+                c.summaryBlockReason != null -> blockReasons.merge(c.summaryBlockReason!!, 1, Int::plus)
+                else -> byEligibility++
+            }
+        }
+        val parts = ArrayList<String>()
+        if (byDoc > 0) parts += "$byDoc ilan belgeye göre uygun değil"
+        blockReasons.entries.sortedByDescending { it.value }.take(3).forEach { parts += "${it.value} ilan: ${it.key}" }
+        if (byEligibility > 0) parts += "$byEligibility ilan profil/bölüm/şart uyumsuz"
+        if (closed > 0) parts += "$closed ilan kapalı/iptal"
+        return if (parts.isEmpty()) "" else "\n\n${pool.size} ilan elendi: " + parts.joinToString(" · ") + "."
+    }
 
     private fun cardChip(chip: CareerCardChips.Chip): android.widget.TextView {
         val tone = when (chip.tone) {
