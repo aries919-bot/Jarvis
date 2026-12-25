@@ -5090,11 +5090,13 @@ class CareerActivity : Activity() {
         if (pool.isEmpty()) return ""
         var closed = 0
         var byDoc = 0
+        var unreadable = 0
         var byEligibility = 0
         val blockReasons = HashMap<String, Int>()
         pool.forEach { c ->
             when {
                 c.deadlineSummary.isExpired || CareerCancelNotice.isCancelled(c.hit.title) -> closed++
+                c.documentResult?.verdict == ExpandedVerdict.UNREADABLE -> unreadable++
                 c.documentResult != null -> byDoc++
                 c.summaryBlockReason != null -> blockReasons.merge(c.summaryBlockReason!!, 1, Int::plus)
                 else -> byEligibility++
@@ -5102,6 +5104,7 @@ class CareerActivity : Activity() {
         }
         val parts = ArrayList<String>()
         if (byDoc > 0) parts += "$byDoc ilan belgeye göre uygun değil"
+        if (unreadable > 0) parts += "$unreadable ilanın belgesinde öğrenim şartı okunamadı"
         blockReasons.entries.sortedByDescending { it.value }.take(3).forEach { parts += "${it.value} ilan: ${it.key}" }
         if (byEligibility > 0) parts += "$byEligibility ilan profil/bölüm/şart uyumsuz"
         if (closed > 0) parts += "$closed ilan kapalı/iptal"
