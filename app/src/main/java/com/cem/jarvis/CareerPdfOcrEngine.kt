@@ -51,7 +51,7 @@ object CareerPdfOcrEngine {
         listingTitle: String? = null,
         persist: Boolean = true
     ): PdfOcrResult {
-        val tempFile = File(context.cacheDir, "aries_pick_${System.currentTimeMillis()}.pdf")
+        val tempFile = File.createTempFile("aries_pick_", ".pdf", context.cacheDir)
         return try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tempFile).use { output ->
@@ -95,7 +95,7 @@ object CareerPdfOcrEngine {
                 errorNote = "Yalnızca HTTPS PDF adresleri indirilir."
             )
         }
-        val tempFile = File(context.cacheDir, "aries_dl_${System.currentTimeMillis()}.pdf")
+        val tempFile = File.createTempFile("aries_dl_", ".pdf", context.cacheDir)
         var conn: java.net.HttpURLConnection? = null
         return try {
             conn = Net.openSafeHttpsConnection(

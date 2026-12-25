@@ -31,4 +31,26 @@ class CareerDocumentPrefetchTest {
         val sizes = (1..27).map { claim(urls).size }
         assertEquals(List(25) { 10 } + listOf(0, 0), sizes)
     }
+
+    @Test
+    fun releasedDocumentCanBeClaimedAgainButFailedCannot() {
+        val urls = listOf("https://a.gov.tr/1.pdf", "https://a.gov.tr/2.pdf")
+        claim(urls)
+        CareerDocumentPrefetch.markFailed(urls[1], "HTTP 500")
+        CareerDocumentPrefetch.release(urls)
+        assertEquals(listOf(urls[0]), claim(urls))
+    }
+
+    @Test
+    fun claimedButUnfinishedDocumentIsNotFailed() {
+        val urls = listOf("https://a.gov.tr/1.pdf", "https://a.gov.tr/2.pdf", "https://a.gov.tr/3.pdf")
+        claim(urls)
+        assertEquals(false, CareerDocumentPrefetch.isFailed(urls[0]))
+        CareerDocumentPrefetch.markFailed(urls[0], "HTTP 500")
+        CareerDocumentPrefetch.markFailed(urls[1], "HTTP 500")
+        CareerDocumentPrefetch.markFailed(urls[2], "")
+        assertEquals(true, CareerDocumentPrefetch.isFailed(urls[0]))
+        assertEquals("HTTP 500", CareerDocumentPrefetch.commonFailure(urls))
+        assertEquals(null, CareerDocumentPrefetch.commonFailure(emptyList()))
+    }
 }

@@ -1965,18 +1965,35 @@ class CareerActivity : Activity() {
                     !CareerBodyTextCache.get(applicationContext, hit.url, prefetchTitle(hit)).isNullOrBlank()
                 }
                 pickedCount = picked.size
-                for (hit in picked) {
-                    if (Thread.currentThread().isInterrupted) break
-                    runCatching { if (prefetchDocument(hit)) saved++ }
+                val workers = java.util.concurrent.Executors.newFixedThreadPool(CareerDocumentPrefetch.PARALLEL)
+                val finished = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+                try {
+                    val done = java.util.concurrent.ExecutorCompletionService<Boolean>(workers)
+                    picked.forEach { hit ->
+                        done.submit(java.util.concurrent.Callable {
+                            val ok = runCatching { prefetchDocument(hit) }.getOrElse {
+                                CareerDocumentPrefetch.markFailed(hit.url, "Belge okunurken hata oluştu.")
+                                false
+                            }
+                            finished.add(hit.url)
+                            ok
+                        })
+                    }
+                    repeat(picked.size) {
+                        if (done.take().get()) {
+                            saved++
+                            runOnUiThread { refreshAfterDocumentRead() }
+                        }
+                    }
+                } finally {
+                    workers.shutdownNow()
+                    CareerDocumentPrefetch.release(picked.map { it.url }.filter { it !in finished })
                 }
             }
             runOnUiThread {
                 documentPrefetchRunning = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                // Liste yalnız bir öğrenim süzgeci açıkken yenilenir; aksi halde ekran yerinden oynamaz.
-                if (saved > 0 && (selectedEducationFilter != 0 || searchTab == 0) && currentPage == CareerTabMapper.TAB_LISTINGS) {
-                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
-                }
+                if (pickedCount > 0) refreshAfterDocumentRead(force = true)
                 // Her turda en çok 10 belge seçilir; "Sana uygun" açıkken oturum sınırına kadar arka arkaya sürer.
                 if (pickedCount > 0 && searchTab == 0 && currentPage == CareerTabMapper.TAB_LISTINGS) {
                     startDocumentPrefetch()
@@ -1985,19 +2002,41 @@ class CareerActivity : Activity() {
         }
     }
 
+    private var lastDocumentRefreshAt = 0L
+
+    /** Belge okundukça listeyi yeniler; ekran sürekli oynamasın diye en sık 8 saniyede bir. */
+    private fun refreshAfterDocumentRead(force: Boolean = false) {
+        if (isFinishing || isDestroyed || currentPage != CareerTabMapper.TAB_LISTINGS) return
+        if (selectedEducationFilter == 0 && searchTab != 0) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastDocumentRefreshAt < 8_000L) return
+        lastDocumentRefreshAt = now
+        requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+    }
+
     private fun prefetchTitle(hit: Net.Hit): String = CareerTextCleaner.cleanTitle(hit.title).ifBlank { hit.title }
 
     private fun prefetchDocument(hit: Net.Hit): Boolean {
-        if (!CareerSourceCatalog.isTrustedUrl(hit.url)) return false
         val uri = java.net.URI(hit.url.substringBefore("#"))
-        val host = uri.host ?: return false
+        val host = uri.host
+        if (host == null || !CareerSourceCatalog.isTrustedUrl(hit.url)) {
+            CareerDocumentPrefetch.markFailed(hit.url, "Güvenilir kaynak adresi değil.")
+            return false
+        }
         val rules = RobotsTxtPolicy.rulesForHost(host)
         val path = uri.rawPath.orEmpty().ifBlank { "/" } + (uri.rawQuery?.let { "?$it" } ?: "")
-        if (!RobotsTxtPolicy.isPathAllowed(rules, path)) return false
+        if (!RobotsTxtPolicy.isPathAllowed(rules, path)) {
+            CareerDocumentPrefetch.markFailed(hit.url, "Kaynak site otomatik okumaya izin vermiyor.")
+            return false
+        }
         HostRateLimiter.acquire(host, maxOf(rules.crawlDelayMs, 1500L))
         val title = prefetchTitle(hit)
-        val text = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, title).text
-        if (text.isBlank()) return false
+        val result = CareerPdfOcrEngine.extractFromHttpsUrl(applicationContext, hit.url, title)
+        val text = result.text
+        if (text.isBlank()) {
+            CareerDocumentPrefetch.markFailed(hit.url, result.errorNote ?: result.warningNote.orEmpty())
+            return false
+        }
         val old = CareerListingDetailStore.get(prefs, hit.url)
         // Tam metin veritabanında durur; ayar dosyasına yalnız çıkarılan alanlar yazılır.
         CareerListingDetailStore.put(
@@ -4803,11 +4842,12 @@ class CareerActivity : Activity() {
         results.addView(tabScroll, params(-1, dp(52), 0, 4, 0, 2))
         if (searchTab == 0) {
             val unreadCards = suitablePool.filter { it.documentResult == null && CareerDocumentPrefetch.isDocumentUrl(it.hit.url) }
-            val pending = unreadCards.count { !CareerDocumentPrefetch.isAttempted(it.hit.url) }
-            val failed = unreadCards.size - pending
+            val failed = unreadCards.count { CareerDocumentPrefetch.isFailed(it.hit.url) }
+            val pending = unreadCards.size - failed
             val note = when {
                 pending > 0 -> "$pending ilanın belgesi okunuyor; okundukça bu liste kendiliğinden güncellenir."
-                failed > 0 -> "$failed ilanın belgesi okunamadı; bunlar belge doğrulanmadan 'Sana uygun'a girmez, ilanı açıp kontrol et."
+                failed > 0 -> "$failed ilanın belgesi okunamadı; bunlar belge doğrulanmadan 'Sana uygun'a girmez, ilanı açıp kontrol et." +
+                    CareerDocumentPrefetch.commonFailure(unreadCards.map { it.hit.url })?.let { "\nEn sık neden: $it" }.orEmpty()
                 else -> null
             }
             if (note != null) {
