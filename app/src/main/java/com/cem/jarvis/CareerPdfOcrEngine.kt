@@ -95,7 +95,7 @@ object CareerPdfOcrEngine {
                 errorNote = "Yalnızca HTTPS PDF adresleri indirilir."
             )
         }
-        val tempFile = File(context.cacheDir, "aries_dl_${System.currentTimeMillis()}.pdf")
+        val tempFile = File.createTempFile("aries_dl_", ".pdf", context.cacheDir)
         var conn: java.net.HttpURLConnection? = null
         return try {
             conn = Net.openSafeHttpsConnection(
