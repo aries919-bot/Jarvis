@@ -48,6 +48,25 @@ class CareerEducationGateTest {
     }
 
     @Test
+    fun primaryOrHighSchoolWordingIsNotUnreadable() {
+        listOf(
+            "Temizlik görevlisi alınacaktır. İlkokul veya ortaokul mezunu olmak.",
+            "Güvenlik görevlisi alınacaktır. Lise veya dengi okul mezunu olmak."
+        ).forEach { body ->
+            val result = eval(body)
+            assertEquals(body, CriterionState.PARTIAL, education(result).state)
+            assertNotEquals(body, ExpandedVerdict.UNREADABLE, result.verdict)
+            assertNotEquals(body, ExpandedVerdict.NOT_ELIGIBLE, result.verdict)
+        }
+    }
+
+    @Test
+    fun departmentNameWithPrimaryWordIsNotALowerRequirement() {
+        val result = eval("İlköğretim matematik öğretmenliği programından mezun olmak.")
+        assertNotEquals(CriterionState.PARTIAL, education(result).state)
+    }
+
+    @Test
     fun activeStudentIsBlockedByNoActiveStudentRule() {
         val body = "Ortaöğretim (lise) mezunu olmak. Aktif örgün eğitim öğrencisi olmamak."
         val student = eval(body, cv = "Malatya Turgut Özal Üniversitesi Elektrik Programı 2. sınıf öğrencisiyim.")
