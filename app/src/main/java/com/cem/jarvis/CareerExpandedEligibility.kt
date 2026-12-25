@@ -118,6 +118,11 @@ object CareerExpandedEligibility {
     private val namedBranchSecondaryRegex = Regex(
         """ortaogretim(?:\s*\([^)]{0,30}\))? kurumlarinin ([a-z][a-z -]{5,80}?) alan(?:i|indan)\b"""
     )
+    // "İlkokul mezunu olmak", "lise veya dengi okul mezunu": profil (en az lise) bu düzeyi karşılar.
+    // "İlköğretim matematik öğretmenliği" gibi bölüm adları öğrenim şartı sayılmaz.
+    private val statedLowerLevelRegex = Regex(
+        """\b(?:ilkokul|ortaokul|ilkogretim|ortaogretim|lise(?:si|lerin|lerinin)?)\b(?:(?!ogretmen)[^.]){0,80}?\bmezun"""
+    )
     // Belgede "aktif örgün öğrenci olmamak" şartı geçiyorsa Eğitim satırına uyarı eklenir.
     private val notStudentRegex = Regex("""aktif orgun egitim ogrencisi""")
     private const val STUDENT_WARNING =
@@ -423,6 +428,7 @@ object CareerExpandedEligibility {
         val anyBranch = readSecondary && anyBranchSecondaryRegex.containsMatchIn(norm)
         val secondaryInDocument = eduState == CriterionState.UNKNOWN && secondaryLevelRegex.containsMatchIn(norm)
         val matchedBranch = if (secondaryInDocument) matchingBranch(combinedRaw, profile.cvText) else null
+        val lowerLevelStated = eduState == CriterionState.UNKNOWN && statedLowerLevelRegex.containsMatchIn(norm)
         val eduDetailBase = when {
             requiresTitle -> "İlan akademik unvan, doktora veya kurumda görevli olma şartı arıyor; profilinizde bu yok."
             studentBlocked -> "İlan aktif örgün öğrencilerin başvurmasını kabul etmiyor; CV'nizde öğrenciliğiniz sürüyor."
@@ -432,12 +438,13 @@ object CareerExpandedEligibility {
             anyBranch -> "Belgede lisenin herhangi bir alanından mezun alınan kadro var; o kadronun diğer şartlarını kontrol edin."
             matchedBranch != null -> "Dalınız ($matchedBranch) belgedeki listede geçiyor; hangi kadroya ait olduğunu tablodan teyit edin."
             secondaryInDocument -> "Belgede ortaöğretim (lise) düzeyi geçiyor; bölüm/dal şartını belgedeki tabloyla karşılaştırın."
+            lowerLevelStated -> "Belgede ${educationRankLabel(lowestRank ?: 1)} mezunlarının başvurabildiği kadro geçiyor; alan ve üst öğrenim kısıtını ilandan kontrol edin."
             else -> baseEdu?.detail ?: "Eğitim düzeyi (${profile.educationLevel.label}) ile karşılaştırıldı."
         }
         val eduDetail = if (notStudentRegex.containsMatchIn(norm)) "$eduDetailBase $STUDENT_WARNING" else eduDetailBase
         val shownEduState = when {
             namedBranch != null || anyBranch || matchedBranch != null -> CriterionState.MET
-            secondaryInDocument -> CriterionState.PARTIAL
+            secondaryInDocument || lowerLevelStated -> CriterionState.PARTIAL
             else -> eduState
         }
         checks += ExpandedCriterionCheck("Eğitim", shownEduState, eduDetail)
