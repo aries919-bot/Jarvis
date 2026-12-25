@@ -98,7 +98,7 @@ object CareerCourses {
     fun parseCourses(html: String): List<HalkCourse>? {
         val doc: Document = Jsoup.parse(html)
         val rows = doc.select("tr")
-        fun cells(row: Element) = row.children().filter { it.tagName() == "td" || it.tagName() == "th" }
+        fun cells(row: Element) = row.children().toList().filter { it.tagName() == "td" || it.tagName() == "th" }
         fun norm(text: String) = CareerCategoryMapper.normalizeTurkish(text).replace(Regex("[^a-z0-9]"), "")
         val headerIndex = rows.indexOfFirst { row ->
             val names = cells(row).map { norm(it.text()) }
