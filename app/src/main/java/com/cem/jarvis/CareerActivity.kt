@@ -5533,7 +5533,9 @@ class CareerActivity : Activity() {
         val quotaText = meta?.quota?.takeIf { it.isNotBlank() }?.let { raw ->
             val digits = raw.filter { it.isDigit() || it == '.' }
             if (digits.isNotBlank() && !raw.contains("kişi", true)) "$digits kişi" else raw
-        } ?: facts.quotaText?.takeIf { it.isNotBlank() } ?: missingDetailFallback
+        } ?: facts.quotaText?.takeIf { it.isNotBlank() }
+            ?: CareerTitleQuota.fromTitle(hit.title)?.let { "$it kişi" }
+            ?: missingDetailFallback
 
         val recruitTypeText = meta?.recruitmentType?.takeIf { it.isNotBlank() }
             ?: categoryLabel.takeIf { it.isNotBlank() }
