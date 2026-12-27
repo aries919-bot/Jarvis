@@ -414,6 +414,8 @@ object CareerCardFieldExtractor {
                 .any { it.value in nonInstitutionLeadWords }
             if (prefix.length in 2..85 &&
                 !containsNonInstitutionLeadWord &&
+                // "Zonguldak İçin 57 işçi" bir kurum adı değil, görev yeri ifadesidir.
+                !lower.endsWith(" için") &&
                 !lower.startsWith("kpss") &&
                 !lower.startsWith("ekpss") &&
                 !lower.startsWith("ales") &&

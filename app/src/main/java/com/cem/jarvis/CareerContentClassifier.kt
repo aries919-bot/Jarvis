@@ -39,6 +39,7 @@ object CareerContentClassifier {
 
     private val definitiveResultPhrases = listOf(
         "noter kurasi sonuc", "kura sonucu", "kura sonuclari", "kurada asil",
+        "kura cekim sonuc", "kura cekimi sonuc", "kura cekilis sonuc", "kura cekilisi sonuc",
         "asil ve yedek", "asil aday", "yedek aday",
         "sinav sonucu", "sinav sonuclari", "mulakat sonucu", "mulakat sonuclari",
         "sozlu sinav sonucu", "sozlu sinav sonuclari",
