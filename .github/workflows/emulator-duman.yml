@@ -2,8 +2,6 @@ name: Emülatör duman testi
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ 'is/web-aktarim' ]
 
 permissions:
   contents: read
