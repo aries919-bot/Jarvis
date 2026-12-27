@@ -910,6 +910,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         if (!::homeMic.isInitialized) return
         val hasText = ::composer.isInitialized && composer.text.toString().isNotBlank()
         Ui.swapIcon(homeMic, if (hasText) "jsend" else if (continuous) "jstop" else "jmic", Pal.ON_ACCENT)
+        // Ekran okuyucu düğmenin o anki işini söylesin.
+        homeMic.contentDescription = if (hasText) "Gönder" else if (continuous) "Dinlemeyi durdur" else "Mikrofon"
     }
 
     private fun pulseOrb(x: Float) {

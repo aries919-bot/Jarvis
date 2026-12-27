@@ -636,7 +636,7 @@ class ToolsActivity : Activity() {
         if (cached != null) {
             val (f, at) = cached
             add(Ui.card(this, "${f.now.temp.toInt()}°  ${WeatherData.describe(f.now.code)}\n" +
-                "Hissedilen ${f.now.feels.toInt()}° · Nem %${f.now.humidity} · Rüzgar ${f.now.wind.toInt()} km/sa\n" +
+                "Hissedilen ${f.now.feels.toInt()}° · Nem %${f.now.humidity}\nRüzgar ${f.now.wind.toInt()} km/sa\n" +
                 "Güncelleme ${clock(at)}").apply { textSize = ThemeManager.current.scaledSp(18f) })
             section("7 gün")
             f.days.forEach {
@@ -724,9 +724,13 @@ class ToolsActivity : Activity() {
             letterTone = LetterTone.values()[picked]
             render()
         }
-        add(Ui.primary(this, "Metni oluştur") {
+        add(Ui.primary(this, "Metni oluştur") primary@{
             inputs.forEach { letterFields[it.first] = it.second.text.toString() }
             fun v(k: String) = letterFields[k].orEmpty()
+            if (v("institution").isBlank() || v("role").isBlank()) {
+                toast("Önce kurum ve pozisyonu yaz.")
+                return@primary
+            }
             val text = CoverLetter.generate(
                 LetterInput(
                     v("name"), v("city"), v("phone"), v("email"), v("education"), v("kpss"),

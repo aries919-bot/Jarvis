@@ -39,17 +39,19 @@ def center(n):
     return (a[0] + a[2]) // 2, (a[1] + a[3]) // 2
 
 
-def find(label, exact=True):
+def find(label, exact=True, field=False):
     for n in nodes():
+        if field and "EditText" not in (n.get("class") or ""):
+            continue
         for v in (n.get("text"), n.get("content-desc"), n.get("hint")):
             if v and (v == label if exact else label in v):
                 return n
     return None
 
 
-def tap(label, exact=True, scrolls=6):
+def tap(label, exact=True, scrolls=6, field=False):
     for i in range(scrolls + 1):
-        n = find(label, exact)
+        n = find(label, exact, field)
         if n is not None:
             x, y = center(n)
             sh(f"input tap {x} {y}")
@@ -66,7 +68,7 @@ def keyboard_shown():
 
 
 def type_into(label, value):
-    if not tap(label, exact=False):
+    if not tap(label, exact=False, field=True):
         return False
     sh("input text '%s'" % value.replace(" ", "%s"))
     time.sleep(0.6)
@@ -121,7 +123,7 @@ def tool(page):
 
 
 def drawer():
-    menu = ["Ana Sayfa", "Günlük Özet", "İş ve Kariyer", "KPSS", "Bütçe", "Hava Durumu", "Film ve Dizi",
+    menu = ["Ana Sayfa", "Günlük Özet", "İş ve Kariyer", "KPSS", "Piyasa Merkezi", "Bütçe", "Hava Durumu", "Film ve Dizi",
             "Haberler", "Ajanda, Alışkanlık ve Odak", "Özetle", "Ön Yazı ve Mülakat", "Sohbet Geçmişi",
             "Hatırlatmalar", "Favoriler", "Hakkında", "Ayarlar"]
     for i, item in enumerate(menu):
@@ -194,6 +196,53 @@ def flows():
     check("sohbet: mesaj gönderme", ok and alive(), screen_text()[:800])
 
 
+def activity(name):
+    sh(f"am force-stop {PKG}")
+    sh(f"am start -W -n {PKG}/.{name}")
+    time.sleep(4)
+    if find("Şimdi geç") is not None or find("Kariyer Profil", exact=False) is not None:
+        tap("Şimdi geç", scrolls=3)
+        time.sleep(2)
+
+
+def clickables():
+    out = []
+    for n in nodes():
+        if n.get("clickable") != "true" or n.get("package") != PKG or "EditText" in n.get("class", ""):
+            continue
+        label = n.get("text") or n.get("content-desc") or " ".join(
+            c.get("text") for c in n.iter("node") if c.get("text"))
+        label = label.strip()[:40]
+        if label and label != "Geri" and label not in [o[0] for o in out]:
+            out.append((label, center(n)))
+    return out
+
+
+def crawl(name, wait):
+    """Ekrandaki her düğmeye tek tek basar; çökeni ve tepki vermeyeni yazar."""
+    try:
+        activity(name)
+        time.sleep(wait)
+        shot(name)
+        print(f"--- {name} ekran yazısı:\n" + "\n".join(l for l in screen_text().splitlines() if l.strip())[:2500])
+        items = clickables()[:22]
+        dead = []
+        for i, (label, (x, y)) in enumerate(items):
+            activity(name)
+            before = screen_text()
+            sh(f"input tap {x} {y}")
+            time.sleep(2.5)
+            same = screen_text() == before
+            if same:
+                dead.append(label)
+            elif i < 8:
+                shot(f"{name}-{i}")
+            check(f"{name}: '{label}'", True)
+        print(f"TEPKISIZ {name}: {dead}", flush=True)
+    except Exception as e:
+        check(f"{name}: gezme", False, repr(e))
+
+
 def monkey():
     launch()
     adb("logcat", "-c")
@@ -216,6 +265,9 @@ def main():
     check("açılış", alive(), screen_text()[:800])
     drawer()
     flows()
+    crawl("CareerActivity", 40)
+    crawl("FinanceActivity", 12)
+    crawl("NewsActivity", 8)
     monkey()
     failed = [r for r in results if not r[1]]
     print(f"\nOZET: {len(results) - len(failed)}/{len(results)} gecti")

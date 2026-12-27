@@ -12,9 +12,22 @@ object ToolCommands {
     )
     private val tr = java.util.Locale("tr", "TR")
 
+    /** "butce" ile "bütçe" aynı sayılır. */
+    private fun fold(text: String): String = text.lowercase(tr).map {
+        when (it) {
+            'ç' -> 'c'
+            'ğ' -> 'g'
+            'ı' -> 'i'
+            'ö' -> 'o'
+            'ş' -> 's'
+            'ü' -> 'u'
+            else -> it
+        }
+    }.joinToString("").replace(Regex("\\s+"), " ")
+
     fun pageFor(text: String): String? {
-        var s = text.trim().trimEnd('.', '!', '?').lowercase(tr).replace(Regex("\\s+"), " ")
-        s = s.removeSuffix(" aç").removeSuffix(" göster")
-        return phrases.entries.firstOrNull { s in it.value }?.key
+        var s = fold(text.trim().trimEnd('.', '!', '?'))
+        s = s.removeSuffix(" ac").removeSuffix(" goster")
+        return phrases.entries.firstOrNull { entry -> entry.value.any { fold(it) == s } }?.key
     }
 }

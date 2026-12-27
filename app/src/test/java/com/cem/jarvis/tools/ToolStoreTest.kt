@@ -42,6 +42,7 @@ class ToolCommandsTest {
     @Test
     fun onlyExactPhrasesOpenScreens() {
         assertEquals("weather", ToolCommands.pageFor("Hava durumu"))
+        assertEquals("budget", ToolCommands.pageFor("butce"))
         assertEquals("budget", ToolCommands.pageFor("bütçe aç"))
         assertNull(ToolCommands.pageFor("Ankara'da yarın hava durumu nasıl olacak"))
         assertNull(ToolCommands.pageFor("devlet bütçesi açıklandı mı"))
