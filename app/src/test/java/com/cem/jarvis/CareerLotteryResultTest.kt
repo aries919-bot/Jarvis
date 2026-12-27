@@ -19,6 +19,6 @@ class CareerLotteryResultTest {
 
     @Test
     fun placePhraseIsNotAnInstitution() {
-        assertNull(CareerUiDomain.extractInstitutionFromTitle("Zonguldak İçin 57 İşçi Alımı"))
+        assertNull(CareerCardFieldExtractor.extractInstitutionFromTitle("Zonguldak İçin 57 İşçi Alımı"))
     }
 }
