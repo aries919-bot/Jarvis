@@ -243,6 +243,34 @@ def crawl(name, wait):
         check(f"{name}: gezme", False, repr(e))
 
 
+def search():
+    """İlan araması uçtan uca: sonuç geliyor mu, ilk ilanın ayrıntısı açılıyor mu."""
+    activity("CareerActivity")
+    ok = tap("İlanları şimdi ara", scrolls=2) or tap("Ara", scrolls=0)
+    start = time.time()
+    while time.time() - start < 240:
+        time.sleep(15)
+        if find("Aranıyor", exact=False) is None and find("taranıyor", exact=False) is None:
+            break
+    print(f"arama süresi: {int(time.time() - start)} sn")
+    for i in range(3):
+        shot(f"ilan{i}")
+        print(f"--- ilan listesi {i}:\n" + "\n".join(l for l in screen_text().splitlines() if l.strip())[:2000])
+        sh("input swipe 500 1800 500 700 400")
+        time.sleep(1.5)
+    check("ilan araması", ok and alive(), screen_text()[:1500])
+    for label in ("Ayrıntı", "Detay", "İncele", "Şartlar"):
+        if tap(label, exact=False, scrolls=2):
+            time.sleep(25)
+            for i in range(2):
+                shot(f"ayrinti{i}")
+                print(f"--- ayrıntı {i}:\n" + "\n".join(l for l in screen_text().splitlines() if l.strip())[:2500])
+                sh("input swipe 500 1800 500 700 400")
+                time.sleep(1.5)
+            check("ilan ayrıntısı", alive())
+            break
+
+
 def monkey():
     launch()
     adb("logcat", "-c")
@@ -263,12 +291,16 @@ def main():
     launch()
     shot("acilis")
     check("açılış", alive(), screen_text()[:800])
-    drawer()
-    flows()
-    crawl("CareerActivity", 40)
-    crawl("FinanceActivity", 12)
-    crawl("NewsActivity", 8)
-    monkey()
+    if sys.argv[1:] == ["ilan"]:
+        search()
+    else:
+        drawer()
+        flows()
+        search()
+        crawl("CareerActivity", 40)
+        crawl("FinanceActivity", 12)
+        crawl("NewsActivity", 8)
+        monkey()
     failed = [r for r in results if not r[1]]
     print(f"\nOZET: {len(results) - len(failed)}/{len(results)} gecti")
     for name, _, _ in failed:

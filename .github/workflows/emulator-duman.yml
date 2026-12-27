@@ -45,4 +45,4 @@ jobs:
           disable-animations: true
           script: |
             adb install -r "$(ls app/build/outputs/apk/debug/*.apk | head -1)"
-            python3 scripts/qa/duman.py
+            python3 scripts/qa/duman.py ilan
