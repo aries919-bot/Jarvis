@@ -132,6 +132,11 @@ object Commands {
     }
 
     private fun tryOne(ctx: Context, s: String, say: (String) -> Unit): Boolean {
+        com.cem.jarvis.tools.ToolCommands.pageFor(s)?.let { page ->
+            val i = Intent(ctx, com.cem.jarvis.tools.ToolsActivity::class.java)
+                .putExtra(com.cem.jarvis.tools.ToolsActivity.EXTRA_PAGE, page)
+            return go(ctx, i, say, "Açıyorum.")
+        }
         if (s.contains("alarm") && Regex("kur|ayarla|koy|ekle|yap").containsMatchIn(s)) {
             val t = parseTime(s) ?: return false
             val yarin = s.contains("yarın") || s.contains("yarin")

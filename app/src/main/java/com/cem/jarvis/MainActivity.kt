@@ -1614,6 +1614,14 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         sideList.addView(drawerItem("home", "Ana Sayfa", currentPageIdx == 0) {
             closeSide(); closeChat(); showPage(0)
         })
+        fun toolItem(icon: String, label: String, target: String) = drawerItem(icon, label) {
+            closeSide()
+            startActivity(
+                Intent(this, com.cem.jarvis.tools.ToolsActivity::class.java)
+                    .putExtra(com.cem.jarvis.tools.ToolsActivity.EXTRA_PAGE, target)
+            )
+        }
+        sideList.addView(toolItem("dot", "Günlük Özet", com.cem.jarvis.tools.ToolsActivity.PAGE_TODAY))
         sideList.addView(drawerItem("career", "İş ve Kariyer") {
             closeSide(); startActivity(Intent(this, CareerActivity::class.java))
         })
@@ -1624,6 +1632,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         sideList.addView(drawerItem("market", "Piyasa Merkezi") {
             closeSide(); startActivity(Intent(this, FinanceActivity::class.java))
         })
+        sideList.addView(toolItem("market", "Bütçe", com.cem.jarvis.tools.ToolsActivity.PAGE_BUDGET))
+        sideList.addView(toolItem("globe", "Hava Durumu", com.cem.jarvis.tools.ToolsActivity.PAGE_WEATHER))
         sideList.addView(drawerItem("media", "Film ve Dizi") {
             closeSide(); startActivity(Intent(this, com.cem.jarvis.media.FilmDiziActivity::class.java))
         })
@@ -1631,30 +1641,15 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             closeSide(); startActivity(Intent(this, NewsActivity::class.java))
         })
 
-        sideList.addView(Ui.section(this, "Araçlar"))
-        for ((icon, label, target) in listOf(
-            Triple("dot", "Günlük Özet", com.cem.jarvis.tools.ToolsActivity.PAGE_TODAY),
-            Triple("check", "Ajanda, Alışkanlık ve Odak", com.cem.jarvis.tools.ToolsActivity.PAGE_AGENDA),
-            Triple("market", "Bütçe", com.cem.jarvis.tools.ToolsActivity.PAGE_BUDGET),
-            Triple("globe", "Hava Durumu", com.cem.jarvis.tools.ToolsActivity.PAGE_WEATHER),
-            Triple("career_cv", "Ön Yazı ve Mülakat", com.cem.jarvis.tools.ToolsActivity.PAGE_LETTER),
-            Triple("file", "Özetle", com.cem.jarvis.tools.ToolsActivity.PAGE_SUMMARY)
-        )) {
-            sideList.addView(drawerItem(icon, label) {
-                closeSide()
-                startActivity(
-                    Intent(this, com.cem.jarvis.tools.ToolsActivity::class.java)
-                        .putExtra(com.cem.jarvis.tools.ToolsActivity.EXTRA_PAGE, target)
-                )
-            })
-        }
-
         val divider = View(this).apply { setBackgroundColor(t.line) }
         sideList.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply {
             topMargin = dp(8)
             bottomMargin = dp(10)
         })
 
+        sideList.addView(toolItem("check", "Ajanda, Alışkanlık ve Odak", com.cem.jarvis.tools.ToolsActivity.PAGE_AGENDA))
+        sideList.addView(toolItem("file", "Özetle", com.cem.jarvis.tools.ToolsActivity.PAGE_SUMMARY))
+        sideList.addView(toolItem("career_cv", "Ön Yazı ve Mülakat", com.cem.jarvis.tools.ToolsActivity.PAGE_LETTER))
         sideList.addView(drawerItem("history", "Sohbet Geçmişi") {
             closeSide()
             MainUiSheets.showChatHistorySheet(

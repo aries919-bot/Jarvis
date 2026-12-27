@@ -91,7 +91,9 @@ class ToolsActivity : Activity() {
             recreate()
             return
         }
-        render()
+        // Form ekranları yeniden çizilmez; başka uygulamaya gidip dönünce yazılanlar kaybolmasın.
+        val live = page == PAGE_TODAY || page == PAGE_WEATHER || (page == PAGE_AGENDA && tab == 2)
+        if (live || content.childCount == 0) render()
     }
 
     override fun onPause() {
@@ -149,7 +151,11 @@ class ToolsActivity : Activity() {
     private fun render() {
         if (!::content.isInitialized) return
         timer?.cancel()
+        // Bir satıra dokununca liste başa atlamasın.
+        val scroll = content.parent as? ScrollView
+        val y = scroll?.scrollY ?: 0
         content.removeAllViews()
+        scroll?.post { scroll.scrollTo(0, y) }
         when (page) {
             PAGE_BUDGET -> budgetPage()
             PAGE_AGENDA -> agendaPage()
@@ -358,7 +364,7 @@ class ToolsActivity : Activity() {
     }
 
     private fun askLimit(category: String, current: Long?) {
-        val input = field("Aylık limit (boş: kaldır)", current?.let { (it / 100).toString() }.orEmpty(), number = true)
+        val input = field("Aylık limit (boş: kaldır)", current?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString().replace('.', ',') }.orEmpty(), number = true)
         AlertDialog.Builder(this).setTitle(category).setView(input)
             .setPositiveButton("Kaydet") { _, _ ->
                 val raw = input.text.toString().trim()
