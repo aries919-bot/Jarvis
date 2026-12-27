@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Emülatörde duman testi: her ekranı açar, temel işlemleri yapar, çökmeleri yazar.
+Sonuç ve küçültülmüş ekran görüntüleri iş günlüğüne basılır."""
+import base64, os, re, subprocess, sys, time
+import xml.etree.ElementTree as ET
+
+PKG = "com.cem.jarvis"
+results, shots = [], []
+
+
+def adb(*args, timeout=60):
+    try:
+        return subprocess.run(["adb", *args], capture_output=True, timeout=timeout).stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return ""
+
+
+def sh(cmd, timeout=60):
+    return adb("shell", cmd, timeout=timeout)
+
+
+def nodes():
+    for _ in range(3):
+        sh("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml")
+        xml = adb("exec-out", "cat", "/sdcard/u.xml")
+        try:
+            return list(ET.fromstring(xml).iter("node"))
+        except ET.ParseError:
+            time.sleep(1.5)
+    return []
+
+
+def screen_text():
+    return "\n".join((n.get("text") or "") + " " + (n.get("content-desc") or "") for n in nodes())
+
+
+def center(n):
+    a = list(map(int, re.findall(r"\d+", n.get("bounds"))))
+    return (a[0] + a[2]) // 2, (a[1] + a[3]) // 2
+
+
+def find(label, exact=True):
+    for n in nodes():
+        for v in (n.get("text"), n.get("content-desc"), n.get("hint")):
+            if v and (v == label if exact else label in v):
+                return n
+    return None
+
+
+def tap(label, exact=True, scrolls=6):
+    for i in range(scrolls + 1):
+        n = find(label, exact)
+        if n is not None:
+            x, y = center(n)
+            sh(f"input tap {x} {y}")
+            time.sleep(1.2)
+            return True
+        if i < scrolls:
+            sh("input swipe 300 1300 300 700 300")
+            time.sleep(0.6)
+    return False
+
+
+def keyboard_shown():
+    return "mInputShown=true" in sh("dumpsys input_method")
+
+
+def type_into(label, value):
+    if not tap(label, exact=False):
+        return False
+    sh("input text '%s'" % value.replace(" ", "%s"))
+    time.sleep(0.6)
+    if keyboard_shown():
+        sh("input keyevent 4")
+        time.sleep(0.8)
+    return True
+
+
+def crashes():
+    log = adb("logcat", "-d", "-v", "brief", "AndroidRuntime:E", "ActivityManager:E", "*:S")
+    if "FATAL EXCEPTION" in log or f"ANR in {PKG}" in log:
+        return "\n".join(log.splitlines()[:60])
+    return ""
+
+
+def alive():
+    return PKG in sh("dumpsys activity activities | grep -E 'ResumedActivity|mResumedActivity'")
+
+
+def shot(name):
+    adb("shell", "screencap -p /sdcard/s.png")
+    local = f"/tmp/{len(shots):02d}-{name}.png"
+    adb("pull", "/sdcard/s.png", local)
+    if os.path.exists(local):
+        jpg = local[:-4] + ".jpg"
+        subprocess.run(["convert", local, "-resize", "300x", "-quality", "55", jpg])
+        shots.append(jpg)
+
+
+def check(name, ok, detail=""):
+    boom = crashes()
+    if boom:
+        ok, detail = False, boom
+        adb("logcat", "-c")
+    results.append((name, ok, detail))
+    print(("GECTI " if ok else "KALDI ") + name, flush=True)
+    if detail and not ok:
+        print(detail, flush=True)
+
+
+def launch():
+    sh(f"am force-stop {PKG}")
+    sh(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+
+
+def tool(page):
+    sh(f"am force-stop {PKG}")
+    sh(f"am start -W -n {PKG}/.tools.ToolsActivity --es page {page}")
+    time.sleep(2.5)
+
+
+def drawer():
+    menu = ["Ana Sayfa", "Günlük Özet", "İş ve Kariyer", "KPSS", "Bütçe", "Hava Durumu", "Film ve Dizi",
+            "Haberler", "Ajanda, Alışkanlık ve Odak", "Özetle", "Ön Yazı ve Mülakat", "Sohbet Geçmişi",
+            "Hatırlatmalar", "Favoriler", "Hakkında", "Ayarlar"]
+    for i, item in enumerate(menu):
+        try:
+            launch()
+            ok = tap("Menü") and (tap(item, scrolls=3) or tap(item, exact=False, scrolls=2))
+            time.sleep(2)
+            shot(f"menu{i}")
+            check(f"menü: {item}", ok and alive(), "" if ok else "menüde bulunamadı. Ekran:\n" + screen_text()[:1500])
+        except Exception as e:
+            check(f"menü: {item}", False, repr(e))
+
+
+def flows():
+    tool("budget")
+    ok = type_into("Tutar", "1250") and tap("Kaydet")
+    shot("butce")
+    text = screen_text()
+    check("bütçe: gider kaydı", ok and "1.250,00" in text, text[:1500])
+
+    tool("agenda")
+    ok = type_into("Görev", "deneme gorevi") and tap("Ekle")
+    shot("ajanda")
+    text = screen_text()
+    check("ajanda: görev ekleme", ok and "deneme gorevi" in text, text[:1500])
+
+    ok = tap("Alışkanlık", scrolls=0) or (tool("agenda") or tap("Alışkanlık"))
+    ok = ok and type_into("Yeni alışkanlık", "su ic") and tap("Ekle")
+    text = screen_text()
+    check("alışkanlık ekleme", ok and "su ic" in text, text[:1500])
+
+    tool("agenda")
+    ok = tap("Odak") and tap("25 dakika başlat")
+    time.sleep(2)
+    shot("odak")
+    text = screen_text()
+    check("odak: başlat", ok and "Durdur" in text and re.search(r"2[45]:\d\d", text) is not None, text[:1500])
+    check("odak: durdur", tap("Durdur") and "25 dakika başlat" in screen_text())
+
+    tool("weather")
+    time.sleep(10)
+    shot("hava")
+    text = screen_text()
+    check("hava: veri geliyor", "Güncelleme" in text, text[:1500])
+
+    tool("letter")
+    ok = type_into("Kurum", "DSI") and type_into("Pozisyon", "Tekniker") and tap("Metni oluştur")
+    sh("input swipe 300 1400 300 500 300")
+    time.sleep(1)
+    shot("onyazi")
+    check("ön yazı: metin", ok and find("Kopyala") is not None or tap("Kopyala"))
+
+    tool("summary")
+    ok = type_into("Metin", "Basvurular 15.01.2027 tarihinde sona erer. Adaylarin KPSS puani en az 70 olmalidir. Ilan DSI tarafindan yayimlandi.") and tap("Özetle", scrolls=2)
+    # Başlık da "Özetle" olduğu için düğmeyi sonuncu eşleşmeden seç.
+    buttons = [n for n in nodes() if n.get("text") == "Özetle"]
+    if buttons:
+        x, y = center(buttons[-1])
+        sh(f"input tap {x} {y}")
+        time.sleep(1.5)
+    shot("ozet")
+    text = screen_text()
+    check("özetle: metin", ok and "15.01.2027" in text and "Kopyala" in text, text[:1500])
+
+    launch()
+    ok = type_into("Aries'e yaz", "butce")
+    ok = ok and tap("Gönder", scrolls=0)
+    time.sleep(3)
+    shot("sohbet")
+    check("sohbet: mesaj gönderme", ok and alive(), screen_text()[:800])
+
+
+def monkey():
+    launch()
+    adb("logcat", "-c")
+    out = sh(f"monkey -p {PKG} -s 42 --throttle 150 --pct-syskeys 0 --pct-appswitch 3 -v 2500", timeout=900)
+    bad = [l for l in out.splitlines() if "CRASH" in l or "NOT RESPONDING" in l or l.startswith("// Short Msg")]
+    check("rastgele 2500 dokunuş", not bad, "\n".join(bad[:10]))
+
+
+def main():
+    adb("root")
+    time.sleep(3)
+    adb("wait-for-device")
+    for p in ("POST_NOTIFICATIONS", "RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION",
+              "BLUETOOTH_CONNECT", "READ_CONTACTS", "CALL_PHONE", "CAMERA"):
+        sh(f"pm grant {PKG} android.permission.{p}")
+    adb("logcat", "-G", "8M")
+    adb("logcat", "-c")
+    launch()
+    shot("acilis")
+    check("açılış", alive(), screen_text()[:800])
+    drawer()
+    flows()
+    monkey()
+    failed = [r for r in results if not r[1]]
+    print(f"\nOZET: {len(results) - len(failed)}/{len(results)} gecti")
+    for name, _, _ in failed:
+        print("  KALDI:", name)
+    for path in shots:
+        print(f"@@IMG {os.path.basename(path)}")
+        print("@@B64 " + base64.b64encode(open(path, "rb").read()).decode())
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
