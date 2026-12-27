@@ -158,6 +158,15 @@ object Reminders {
         save(ctx, list)
     }
 
+    /** Tek hatırlatmayı kayıttan ve sistem alarmından kaldırır. */
+    fun cancel(ctx: Context, id: Int) {
+        val item = load(ctx).firstOrNull { it.id == id } ?: return
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(firePending(ctx, item.id, item.text))
+        runCatching { WorkManager.getInstance(ctx).cancelUniqueWork("reminder_${item.id}") }
+        remove(ctx, id)
+    }
+
     fun cancelAll(ctx: Context) {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (item in load(ctx)) {

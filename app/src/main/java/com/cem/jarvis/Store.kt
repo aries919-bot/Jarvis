@@ -197,6 +197,11 @@ class Store(ctx: Context) {
         .put("facts", facts())
         .put("tasks", tasks())
         .put("watch", str("watch"))
+        .put("tools", JSONObject().also { o ->
+            for (k in com.cem.jarvis.tools.ToolJson.BACKUP_KEYS) {
+                prefs.getString(k, null)?.let { o.put(k, it) }
+            }
+        })
         .toString()
 
     fun importJson(text: String): Boolean {
@@ -206,12 +211,17 @@ class Store(ctx: Context) {
             if (nf.isNotBlank()) addFact(nf)
             val inc = o.optJSONArray("tasks")
             if (inc != null) {
-                val arr = tasks()
-                for (i in 0 until inc.length()) arr.put(inc.getJSONObject(i))
-                saveTasks(arr)
+                saveTasks(com.cem.jarvis.tools.ToolJson.mergeTasks(tasks(), inc))
             }
             val w = o.optString("watch", "")
             for (sym in w.split(",")) if (sym.isNotBlank()) addWatch(sym.trim())
+            // Araç verileri yalnız cihazda boşsa geri yüklenir; mevcut kayıtlar ezilmez.
+            o.optJSONObject("tools")?.let { tools ->
+                for (k in com.cem.jarvis.tools.ToolJson.BACKUP_KEYS) {
+                    val value = tools.optString(k, "")
+                    if (value.isNotBlank() && prefs.getString(k, null) == null) put(k, value)
+                }
+            }
             true
         } catch (e: Exception) {
             false
@@ -227,7 +237,8 @@ class Store(ctx: Context) {
             "bist_watch", "bist_favs"
         )) e.remove(k)
         for (k in prefs.all.keys) {
-            if (k.startsWith("finance_") ||
+            if (k.startsWith("tool_") ||
+                k.startsWith("finance_") ||
                 k.startsWith("bist_") ||
                 k.startsWith("career_") ||
                 k.startsWith("kpss_") ||

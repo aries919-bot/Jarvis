@@ -1631,6 +1631,24 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             closeSide(); startActivity(Intent(this, NewsActivity::class.java))
         })
 
+        sideList.addView(Ui.section(this, "Araçlar"))
+        for ((icon, label, target) in listOf(
+            Triple("dot", "Günlük Özet", com.cem.jarvis.tools.ToolsActivity.PAGE_TODAY),
+            Triple("check", "Ajanda, Alışkanlık ve Odak", com.cem.jarvis.tools.ToolsActivity.PAGE_AGENDA),
+            Triple("market", "Bütçe", com.cem.jarvis.tools.ToolsActivity.PAGE_BUDGET),
+            Triple("globe", "Hava Durumu", com.cem.jarvis.tools.ToolsActivity.PAGE_WEATHER),
+            Triple("career_cv", "Ön Yazı ve Mülakat", com.cem.jarvis.tools.ToolsActivity.PAGE_LETTER),
+            Triple("file", "Özetle", com.cem.jarvis.tools.ToolsActivity.PAGE_SUMMARY)
+        )) {
+            sideList.addView(drawerItem(icon, label) {
+                closeSide()
+                startActivity(
+                    Intent(this, com.cem.jarvis.tools.ToolsActivity::class.java)
+                        .putExtra(com.cem.jarvis.tools.ToolsActivity.EXTRA_PAGE, target)
+                )
+            })
+        }
+
         val divider = View(this).apply { setBackgroundColor(t.line) }
         sideList.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply {
             topMargin = dp(8)
@@ -2460,7 +2478,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                 this,
                 if (done) "check" else "circle_outline",
                 o.optString("t"),
-                if (done) "Tamamlandı" else "Yapılacak",
+                (if (done) "Tamamlandı" else "Yapılacak") +
+                    o.optString("due").let { if (it.isBlank()) "" else " · " + com.cem.jarvis.tools.Days.pretty(it) },
                 null
             ) { toggleTask(i) }
             taskBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
@@ -2481,9 +2500,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun toggleTask(i: Int) {
         val arr = store.tasks()
-        val o = arr.optJSONObject(i) ?: return
-        o.put("d", !o.optBoolean("d", false))
-        store.saveTasks(arr)
+        if (arr.optJSONObject(i) == null) return
+        store.saveTasks(com.cem.jarvis.tools.ToolJson.toggleTask(arr, i, com.cem.jarvis.tools.Days.today()))
         refreshTasks()
     }
 
