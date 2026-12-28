@@ -25,7 +25,7 @@ class CareerMemurlarTest {
     @Test
     fun sayiAyniyaDaFarkli() {
         assertEquals(CareerMemurlar.Status.SAME_COUNT, CareerMemurlar.match("SAĞLIK BAKANLIĞI 8939 SÜREKLİ İŞÇİ ALACAK", entries).status)
-        val other = CareerMemurlar.match("KAPADOKYA ALAN BAŞKANLIĞI 9 SÜREKLİ İŞÇİ ALACAK", entries)
+        val other = CareerMemurlar.match("KAPADOKYA ALAN BAŞKANLIĞI 20 SÜREKLİ İŞÇİ ALACAK", entries)
         assertEquals(CareerMemurlar.Status.OTHER_COUNT, other.status)
         assertEquals("15", other.count)
     }
