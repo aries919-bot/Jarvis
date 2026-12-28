@@ -145,6 +145,8 @@ class ToolsActivity : Activity() {
         PAGE_WEATHER -> "Hava Durumu"
         PAGE_LETTER -> "Ön Yazı ve Mülakat"
         PAGE_SUMMARY -> "Özetle"
+        PAGE_STUDY -> "Çalışma Takibi"
+        PAGE_DOSSIER -> "Başvuru Dosyam"
         else -> "Günlük Özet"
     }
 
@@ -162,6 +164,8 @@ class ToolsActivity : Activity() {
             PAGE_WEATHER -> weatherPage()
             PAGE_LETTER -> letterPage()
             PAGE_SUMMARY -> summaryPage()
+            PAGE_STUDY -> studyPage()
+            PAGE_DOSSIER -> dossierPage()
             else -> todayPage()
         }
     }
@@ -224,6 +228,146 @@ class ToolsActivity : Activity() {
     }
 
     // ---------- Günlük özet ----------
+
+    private fun store(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
+        render()
+    }
+
+    private fun deleteButton(name: String, action: () -> Unit) =
+        add(Ui.button(this, "Sil: $name") { confirm("\"$name\" silinsin mi?", action) })
+
+    private fun studyPage() {
+        chips(listOf("Çalışma", "Deneme"), tab) { tab = it; render() }
+        if (tab == 1) mockTab() else studyTab()
+    }
+
+    private fun studyTab() {
+        val all = StudyLogic.readStudy(prefs.getString(ToolJson.KEY_STUDY, null))
+        val s = StudyLogic.stats(all, Days.today())
+        card("Bugün ${s.todayMinutes} dk\nSon 7 gün ${s.weekMinutes} dk · ${s.weekQuestions} soru\nSeri ${s.streak} gün")
+        section("Yeni çalışma")
+        val topic = field("Konu")
+        val minutes = field("Süre (dakika)", number = true)
+        val correct = field("Doğru (isteğe bağlı)", number = true)
+        val wrong = field("Yanlış (isteğe bağlı)", number = true)
+        listOf(topic, minutes, correct, wrong).forEach { add(it) }
+        add(Ui.primary(this, "Kaydet") {
+            val m = minutes.text.toString().toIntOrNull() ?: 0
+            if (topic.text.isBlank() || m !in 1..1440) return@primary toast("Konu ve süre (1-1440 dk) gerekli.")
+            val entry = Study(
+                newId(), Days.today(), topic.text.toString().trim(), m,
+                correct.text.toString().toIntOrNull() ?: 0, wrong.text.toString().toIntOrNull() ?: 0
+            )
+            store(ToolJson.KEY_STUDY, StudyLogic.writeStudy(all + entry))
+        })
+        if (all.isNotEmpty()) section("Kayıtlar (silmek için dokun)")
+        all.asReversed().take(30).forEach { e ->
+            row("${e.topic} · ${e.minutes} dk", "${Days.pretty(e.dateIso)} · ${e.correct} doğru ${e.wrong} yanlış", "check") {
+                confirm("Bu kayıt silinsin mi?") { store(ToolJson.KEY_STUDY, StudyLogic.writeStudy(all.filterNot { it.id == e.id })) }
+            }
+        }
+    }
+
+    private fun mockTab() {
+        val all = StudyLogic.readMocks(prefs.getString(ToolJson.KEY_MOCKS, null))
+        if (all.isNotEmpty()) {
+            val best = all.maxOf { it.totalNet }
+            val last = all.takeLast(5).map { it.totalNet }.average()
+            card("En iyi ${StudyLogic.format(best)} net\nSon ${minOf(5, all.size)} ortalaması ${StudyLogic.format(last)} net")
+        }
+        section("Yeni deneme (her bölüm 60 soru)")
+        val inputs = listOf("GY doğru", "GY yanlış", "GK doğru", "GK yanlış").map { field(it, number = true) }
+        inputs.forEach { add(it) }
+        add(Ui.primary(this, "Neti hesapla ve kaydet") {
+            val v = inputs.map { it.text.toString().toIntOrNull() ?: 0 }
+            if (v.sum() == 0 || !StudyLogic.mockValid(v[0], v[1]) || !StudyLogic.mockValid(v[2], v[3])) {
+                return@primary toast("Her bölümde doğru + yanlış en çok 60 olabilir.")
+            }
+            store(ToolJson.KEY_MOCKS, StudyLogic.writeMocks(all + Mock(newId(), Days.today(), v[0], v[1], v[2], v[3])))
+        })
+        if (all.isNotEmpty()) section("Denemeler (silmek için dokun)")
+        all.asReversed().take(30).forEach { m ->
+            row(
+                "${StudyLogic.format(m.totalNet)} net",
+                "${Days.pretty(m.dateIso)} · GY ${StudyLogic.format(m.gyNet)} · GK ${StudyLogic.format(m.gkNet)}", "check"
+            ) {
+                confirm("Bu deneme silinsin mi?") { store(ToolJson.KEY_MOCKS, StudyLogic.writeMocks(all.filterNot { it.id == m.id })) }
+            }
+        }
+    }
+
+    private fun dossierPage() {
+        chips(listOf("Belgeler", "Kurslar", "Notlar"), tab) { tab = it; render() }
+        when (tab) {
+            1 -> coursesTab()
+            2 -> jobNotesTab()
+            else -> docsTab()
+        }
+    }
+
+    private fun docsTab() {
+        val docs = StudyLogic.readDocs(prefs.getString(ToolJson.KEY_DOCS, null))
+        fun save(list: List<Doc>) = store(ToolJson.KEY_DOCS, StudyLogic.writeDocs(list))
+        note("${docs.count { it.ready }}/${docs.size} belge hazır. Hazır olanı işaretlemek için dokun.")
+        docs.forEach { doc ->
+            row(doc.title, if (doc.ready) "Hazır" else "Eksik", if (doc.ready) "check" else "circle_outline") {
+                save(docs.map { if (it.id == doc.id) it.copy(ready = !it.ready) else it })
+            }
+            if (doc.url.isNotBlank() && !doc.ready) {
+                add(Ui.button(this, "e-Devlet / resmî sayfa") {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(doc.url))) }
+                        .onFailure { toast("Sayfayı açacak uygulama yok.") }
+                })
+            }
+        }
+        val name = field("Başka belge adı")
+        add(name)
+        add(Ui.primary(this, "Listeye ekle") {
+            val value = name.text.toString().trim()
+            if (value.isNotEmpty()) save(docs + Doc(newId(), value, "", false))
+        })
+    }
+
+    private fun coursesTab() {
+        val courses = StudyLogic.readCourses(prefs.getString(ToolJson.KEY_COURSES, null))
+        fun save(list: List<Course>) = store(ToolJson.KEY_COURSES, StudyLogic.writeCourses(list))
+        if (courses.isEmpty()) note("Henüz kurs veya sertifika yok.")
+        courses.forEach { c ->
+            row(c.title, listOf(c.provider, c.status).filter { it.isNotBlank() }.joinToString(" · "), "file") {
+                save(courses.map { if (it.id == c.id) it.copy(status = StudyLogic.nextStatus(it.status)) else it })
+            }
+            deleteButton(c.title) { save(courses.filterNot { it.id == c.id }) }
+        }
+        val name = field("Kurs veya sertifika adı")
+        val provider = field("Veren kurum (isteğe bağlı)")
+        add(name)
+        add(provider)
+        add(Ui.primary(this, "Kurs ekle") {
+            val value = name.text.toString().trim()
+            if (value.isNotEmpty()) {
+                save(courses + Course(newId(), value, provider.text.toString().trim(), StudyLogic.COURSE_STATUS[0]))
+            }
+        })
+    }
+
+    private fun jobNotesTab() {
+        val notes = StudyLogic.readNotes(prefs.getString(ToolJson.KEY_NOTES, null))
+        fun save(list: List<JobNote>) = store(ToolJson.KEY_NOTES, StudyLogic.writeNotes(list))
+        if (notes.isEmpty()) note("Kurum araştırması ve mülakat notların burada durur.")
+        notes.forEach { n ->
+            card("${n.title}\n${n.text}")
+            deleteButton(n.title) { save(notes.filterNot { it.id == n.id }) }
+        }
+        val name = field("Kurum veya mülakat")
+        val body = field("Not", lines = 4)
+        add(name)
+        add(body)
+        add(Ui.primary(this, "Notu kaydet") {
+            val value = name.text.toString().trim()
+            if (value.isNotEmpty()) save(notes + JobNote(newId(), value, body.text.toString().trim()))
+        })
+    }
 
     private fun todayPage() {
         val today = Days.today()
@@ -875,6 +1019,8 @@ class ToolsActivity : Activity() {
         const val PAGE_WEATHER = "weather"
         const val PAGE_LETTER = "letter"
         const val PAGE_SUMMARY = "summary"
+        const val PAGE_STUDY = "study"
+        const val PAGE_DOSSIER = "dossier"
         private const val REQUEST_LETTER_PDF = 41
         private const val REQUEST_SUMMARY_PDF = 42
     }

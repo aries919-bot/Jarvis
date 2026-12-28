@@ -124,7 +124,7 @@ def tool(page):
 
 def drawer():
     menu = ["Ana Sayfa", "Ara", "Günlük Özet", "İş ve Kariyer", "KPSS", "Piyasa Merkezi", "Bütçe", "Hava Durumu", "Film ve Dizi",
-            "Haberler", "Ajanda, Alışkanlık ve Odak", "Özetle", "Ön Yazı ve Mülakat", "Sohbet Geçmişi",
+            "Haberler", "Ajanda, Alışkanlık ve Odak", "Özetle", "Ön Yazı ve Mülakat", "Çalışma Takibi", "Başvuru Dosyam", "Sohbet Geçmişi",
             "Hatırlatmalar", "Favoriler", "Hakkında", "Ayarlar"]
     for i, item in enumerate(menu):
         try:
@@ -150,6 +150,26 @@ def flows():
     time.sleep(2)
     text = screen_text()
     check("genel arama: sayfaya gidiyor", ok and "Tutar" in text, text[:1500])
+
+    tool("study")
+    ok = type_into("Konu", "tarih") and type_into("Süre (dakika)", "45") and tap("Kaydet")
+    shot("calisma")
+    text = screen_text()
+    check("çalışma kaydı", ok and "45 dk" in text, text[:1500])
+    tool("study")
+    ok = tap("Deneme") and type_into("GY doğru", "40") and type_into("GY yanlış", "8") and tap("Neti hesapla ve kaydet")
+    shot("deneme")
+    text = screen_text()
+    check("deneme neti", ok and "38 net" in text, text[:1500])
+    tool("dossier")
+    ok = tap("Adli sicil kaydı")
+    time.sleep(1)
+    shot("dosya")
+    text = screen_text()
+    check("belge işaretleme", ok and "1/10 belge hazır" in text, text[:1500])
+    ok = tap("Notlar") and type_into("Kurum veya mülakat", "DSI notu") and tap("Notu kaydet")
+    text = screen_text()
+    check("kurum notu", ok and "DSI notu" in text, text[:1500])
 
     tool("budget")
     ok = type_into("Tutar", "1250") and tap("Kaydet")

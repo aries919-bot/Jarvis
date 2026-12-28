@@ -17,8 +17,15 @@ object ToolJson {
     const val KEY_FOCUS_LOG = "tool_focus_log"
     const val KEY_LETTER = "tool_letter_text"
 
+    const val KEY_STUDY = "tool_study_log"
+    const val KEY_MOCKS = "tool_study_mocks"
+    const val KEY_DOCS = "tool_docs"
+    const val KEY_COURSES = "tool_courses"
+    const val KEY_NOTES = "tool_job_notes"
+
     /** Yedeğe giren anahtarlar. */
-    val BACKUP_KEYS = listOf(KEY_TX, KEY_LIMITS, KEY_HABITS, KEY_CITY, KEY_FOCUS_LOG, KEY_LETTER)
+    val BACKUP_KEYS = listOf(KEY_TX, KEY_LIMITS, KEY_HABITS, KEY_CITY, KEY_FOCUS_LOG, KEY_LETTER,
+        KEY_STUDY, KEY_MOCKS, KEY_DOCS, KEY_COURSES, KEY_NOTES)
 
     private fun array(raw: String?): JSONArray = runCatching { JSONArray(raw ?: "[]") }.getOrDefault(JSONArray())
 

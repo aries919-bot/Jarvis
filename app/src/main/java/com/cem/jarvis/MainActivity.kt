@@ -1655,6 +1655,8 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         sideList.addView(toolItem("check", "Ajanda, Alışkanlık ve Odak", com.cem.jarvis.tools.ToolsActivity.PAGE_AGENDA))
         sideList.addView(toolItem("file", "Özetle", com.cem.jarvis.tools.ToolsActivity.PAGE_SUMMARY))
         sideList.addView(toolItem("career_cv", "Ön Yazı ve Mülakat", com.cem.jarvis.tools.ToolsActivity.PAGE_LETTER))
+        sideList.addView(toolItem("check", "Çalışma Takibi", com.cem.jarvis.tools.ToolsActivity.PAGE_STUDY))
+        sideList.addView(toolItem("file", "Başvuru Dosyam", com.cem.jarvis.tools.ToolsActivity.PAGE_DOSSIER))
         sideList.addView(drawerItem("history", "Sohbet Geçmişi") {
             closeSide()
             MainUiSheets.showChatHistorySheet(
@@ -1740,7 +1742,9 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                     GlobalSearch.Entry("Sohbetler", c.title, "${c.msgs.size} mesaj", "conv:${c.id}", c.msgs.joinToString(" ") { it.second })
                 }
                 val entries = GlobalSearch.pages() + chats + GlobalSearch.tasks(store.tasks()) +
-                    GlobalSearch.notes(store.facts()) + GlobalSearch.savedJobs(store.str("career_jobs", "[]")) + media
+                    GlobalSearch.notes(store.facts()) + GlobalSearch.savedJobs(store.str("career_jobs", "[]")) + media +
+                    com.cem.jarvis.tools.StudyLogic.readNotes(store.str(com.cem.jarvis.tools.ToolJson.KEY_NOTES, "[]"))
+                        .map { GlobalSearch.Entry("Kurum ve mülakat notları", it.title, "Not", "tool:dossier", it.text) }
                 MainUiSheets.showSearchSheet(this, entries) { goTo(it.key) }
             }
         }.start()

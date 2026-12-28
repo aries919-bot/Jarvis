@@ -47,6 +47,8 @@ object GlobalSearch {
         "Ajanda, Alışkanlık ve Odak" to ("Takvim, tekrar, Pomodoro" to "tool:agenda"),
         "Özetle" to ("Metin özeti" to "tool:summary"),
         "Ön Yazı ve Mülakat" to ("Başvuru hazırlığı" to "tool:letter"),
+        "Çalışma Takibi" to ("Süre, soru, deneme neti" to "tool:study"),
+        "Başvuru Dosyam" to ("Belgeler, kurslar, notlar" to "tool:dossier"),
         "Hatırlatmalar" to ("Görevler" to "page:2"),
         "Favoriler ve Notlar" to ("Hafızadaki notlar" to "page:5"),
         "Sesli Asistan" to ("Hey Jarvis ve dinleme" to "page:1"),

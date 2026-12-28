@@ -8,7 +8,9 @@ object ToolCommands {
         ToolsActivity.PAGE_AGENDA to listOf("ajanda", "ajandam", "alışkanlıklarım", "pomodoro"),
         ToolsActivity.PAGE_WEATHER to listOf("hava durumu"),
         ToolsActivity.PAGE_LETTER to listOf("ön yazı", "mülakat provası"),
-        ToolsActivity.PAGE_SUMMARY to listOf("metin özetle")
+        ToolsActivity.PAGE_SUMMARY to listOf("metin özetle"),
+        ToolsActivity.PAGE_STUDY to listOf("çalışma takibi", "deneme netlerim"),
+        ToolsActivity.PAGE_DOSSIER to listOf("başvuru dosyam", "belgelerim")
     )
     private val tr = java.util.Locale("tr", "TR")
 
