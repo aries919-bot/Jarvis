@@ -177,6 +177,7 @@ class CareerActivity : Activity() {
         val documentResult: ExpandedEligibilityResult?,
         val displayInstitution: String,
         val displayQuota: String?,
+        val roleHit: String? = null,
         val dayGroupLabel: String,
         val publishDayMillis: Long?,
         val recruitmentGroup: String,
@@ -1544,6 +1545,67 @@ class CareerActivity : Activity() {
             }
             requestListingsSnapshotRefresh(showDashboardSkeleton = snap == null)
         }
+        refreshMemurlarIndex()
+    }
+
+    @Volatile private var memurlarRunning = false
+
+    /** Memurlar.net listesi eskidiyse arka planda yenilenir, kartlar yeniden çizilir. */
+    private fun refreshMemurlarIndex() {
+        if (memurlarRunning || !CareerMemurlar.isStale(prefs)) return
+        memurlarRunning = true
+        ioExecutor.execute {
+            CareerMemurlar.refresh(prefs)
+            memurlarRunning = false
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && CareerMemurlar.load(prefs).entries.isNotEmpty()) {
+                    requestListingsSnapshotRefresh(showDashboardSkeleton = false)
+                }
+            }
+        }
+    }
+
+    /** İlan ayrıntısında memurlar.net karşılaştırması: eşleşen sayfa açılıp son gün de kıyaslanır. */
+    private fun memurlarCard(title: String, listingDeadline: String?): View {
+        val card = CareerUiComponents.glassPanel(this)
+        card.addView(label("Memurlar.net kontrolü", 13f, true, accentTextColor))
+        val status = label("", 12f, false, primaryText)
+        card.addView(status)
+        val index = CareerMemurlar.load(prefs)
+        val found = CareerMemurlar.match(title, index.entries)
+        val summary = when (found.status) {
+            CareerMemurlar.Status.SAME_COUNT -> "Aynı kurum, aynı kişi sayısı (${found.count}) var."
+            CareerMemurlar.Status.OTHER_COUNT -> "Aynı kurum var ama ${found.count} kişi yazıyor. Başka bir ilanı olabilir; resmî ilandan kontrol et."
+            CareerMemurlar.Status.FOUND -> "Aynı kurumun ilanı var; kişi sayısı karşılaştırılamadı."
+            CareerMemurlar.Status.NOT_FOUND -> "Okunan memurlar.net listelerinde bu kurum yok. Bu, ilanın yanlış olduğunu göstermez."
+            CareerMemurlar.Status.UNAVAILABLE ->
+                "memurlar.net okunamadı" + (index.error.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ", henüz denenmedi") + "."
+        }
+        status.text = summary
+        val entry = found.entry
+        if (entry != null) {
+            card.addView(label(entry.title, 12f, false, muted))
+            card.addView(button("memurlar.net sayfasını aç") {
+                CareerExternalLinks.open(this, entry.url) { toast(it) }
+            })
+            ioExecutor.execute {
+                val theirs = runCatching { CareerMemurlar.deadline(CareerMemurlar.fetch(entry.url)) }.getOrNull()
+                val a = theirs?.let { CareerDashboardEngine.parseTurkishDateDayMillis(it) }
+                val b = listingDeadline?.let { CareerDashboardEngine.parseTurkishDateDayMillis(it) }
+                if (theirs != null) runOnUiThread {
+                    status.text = summary + "\nSon başvuru (memurlar.net): $theirs" + when {
+                        a == null || b == null -> ""
+                        a == b -> " · ilanla aynı"
+                        else -> " · İLANDAKİNDEN FARKLI, resmî ilandan kontrol et"
+                    }
+                }
+            }
+        } else {
+            card.addView(button("Memurlar ilanlarında ara (tarayıcı)") {
+                CareerExternalLinks.open(this, CareerExternalSearch.memurlarUrl(CareerMemurlar.institutionKey(title).joinToString(" "))) { toast(it) }
+            })
+        }
+        return card
     }
 
     private fun resumeDataSignature(): String {
@@ -1722,9 +1784,10 @@ class CareerActivity : Activity() {
                 is CareerCardStructuredFields.PrivateFields -> structured.company
             }.takeIf { it != "--" }
             ?: CareerSourceCatalog.sourceName(cleanHit.url).substringBefore(" – ").trim()
-        val displayQuota = parsedMeta?.quota?.takeIf { it.isNotBlank() }
+        // Başlıkta açıkça yazan sayı, sayfadan okunan sayıdan güvenilirdir.
+        val displayQuota = CareerTitleQuota.fromTitle(cleanHit.title)
+            ?: parsedMeta?.quota?.takeIf { it.isNotBlank() }
             ?: facts.quotaText?.takeIf { it.isNotBlank() }
-            ?: CareerTitleQuota.fromTitle(cleanHit.title)
         val dayGroupLabel = CareerDashboardEngine.dayGroupLabelForHit(prefs, cleanHit, nowMillis)
         val recruitmentGroup = CareerSourceCatalog.recruitmentGroup(cleanHit.title, cleanHit.snippet, cleanHit.url)
         val isSaved = savedUrls.contains(cleanHit.url.trim().lowercase(Locale.ROOT))
@@ -1746,6 +1809,7 @@ class CareerActivity : Activity() {
             documentResult = documentResult,
             displayInstitution = displayInstitution,
             displayQuota = displayQuota,
+            roleHit = CareerSuitability.roleHit("${cleanHit.title} ${cleanHit.snippet} ${documentText.orEmpty()}", roleText),
             dayGroupLabel = dayGroupLabel,
             publishDayMillis = CareerDashboardEngine.publishDayMillisForHit(prefs, cleanHit),
             recruitmentGroup = recruitmentGroup,
@@ -4836,7 +4900,13 @@ class CareerActivity : Activity() {
         )
 
         val allCards = when (searchTab) {
-            0 -> suitablePool.filter { isSuitableCard(it) }.sortedByDescending { suitabilityLevel(it) }
+            // Mesleği geçenler, sonra uygunluk, sonra en az teyit isteyen.
+            0 -> suitablePool.filter { isSuitableCard(it) }.sortedWith(
+                compareByDescending<PreparedCardItem> { it.roleHit != null }
+                    .thenByDescending { suitabilityLevel(it) }
+                    .thenBy { card -> card.documentResult?.let { CareerSuitability.pending(it.criteria).size } ?: 9 }
+                    .thenByDescending { it.matchScore }
+            )
             2 -> baseCards.filter { isUrlSaved(it.hit.url) }
             else -> tumuCards
         }
@@ -5178,9 +5248,21 @@ class CareerActivity : Activity() {
         CareerCardChips.quota(prepared.displayQuota)?.let { chips.addView(cardChip(it)) }
         val kind = prepared.facts.workTypeText?.takeIf { it.isNotBlank() } ?: prepared.categoryLabel.takeIf { it.isNotBlank() }
         if (kind != null) chips.addView(cardChip(CareerCardChips.Chip(kind, CareerCardChips.Tone.NEUTRAL)))
-        when (suitabilityLevel(prepared)) {
-            2 -> chips.addView(cardChip(CareerCardChips.Chip("Sana uygun", CareerCardChips.Tone.GOOD)))
-            1 -> chips.addView(cardChip(CareerCardChips.Chip("Kısmen uygun", CareerCardChips.Tone.WARN)))
+        val level = suitabilityLevel(prepared)
+        val criteria = prepared.documentResult?.criteria
+        if (level == 2) chips.addView(cardChip(CareerCardChips.Chip("Sana uygun", CareerCardChips.Tone.GOOD)))
+        if (level == 1 && criteria == null) chips.addView(cardChip(CareerCardChips.Chip("Belge henüz okunmadı", CareerCardChips.Tone.NEUTRAL)))
+        if (level == 1 && criteria != null) {
+            if (CareerSuitability.coreMet(criteria)) chips.addView(cardChip(CareerCardChips.Chip("Temel şartlar tamam", CareerCardChips.Tone.GOOD)))
+            val pending = CareerSuitability.pending(criteria)
+            if (pending.isNotEmpty()) chips.addView(cardChip(CareerCardChips.Chip(CareerSuitability.pendingText(pending), CareerCardChips.Tone.WARN)))
+        }
+        if (level > 0) prepared.roleHit?.let { chips.addView(cardChip(CareerCardChips.Chip("Mesleğin: $it", CareerCardChips.Tone.GOOD))) }
+        val memurlar = CareerMemurlar.match(hit.title, CareerMemurlar.load(prefs).entries)
+        if (memurlar.status == CareerMemurlar.Status.SAME_COUNT) {
+            chips.addView(cardChip(CareerCardChips.Chip("✓ memurlar.net", CareerCardChips.Tone.GOOD)))
+        } else if (memurlar.status == CareerMemurlar.Status.OTHER_COUNT) {
+            chips.addView(cardChip(CareerCardChips.Chip("memurlar.net: ${memurlar.count} kişi", CareerCardChips.Tone.WARN)))
         }
         card.addView(chips)
 
@@ -5818,6 +5900,7 @@ class CareerActivity : Activity() {
                 }
             }
             body.addView(summaryCard, params(-1, -2, 0, 8, 0, 10))
+            body.addView(memurlarCard(hit.title, rawDeadline), params(-1, -2, 0, 0, 0, 10))
 
             // 2. ALIM YAPILACAK KADROLAR (branş dağılımı + oransal ilerleme çubuğu)
             var usedSingleFallback = false

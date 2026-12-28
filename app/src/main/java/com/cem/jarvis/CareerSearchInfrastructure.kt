@@ -607,7 +607,7 @@ data class CareerParsedListingMetadata(
 }
 
 object CareerListingDetailStore {
-    private const val PREF_KEY = "career_listing_details_v1"
+    private const val PREF_KEY = "career_listing_details_v2"
     private const val MAX_ENTRIES = 160
     private val memory = ConcurrentHashMap<String, CareerParsedListingMetadata>()
     private val loadLock = Any()
@@ -822,7 +822,14 @@ object CareerSourceAdapters {
         val out = ArrayList<SbbListEntry>()
         val seenUrls = HashSet<String>()
 
-        fun considerAnchor(anchor: org.jsoup.nodes.Element, container: org.jsoup.nodes.Element?) {
+        // Birden çok ilanı saran kutunun yazısı tek ilana mal edilmez.
+        fun wrapsSeveral(box: org.jsoup.nodes.Element): Boolean = box.select("a[href]")
+            .map { it.attr("href").lowercase(Locale.ROOT).substringBefore("#") }
+            .filter { it.contains("detay") || it.contains("ilanid=") }
+            .distinct().size > 1
+
+        fun considerAnchor(anchor: org.jsoup.nodes.Element, box: org.jsoup.nodes.Element?) {
+            val container = box?.takeUnless(::wrapsSeveral)
             val hrefRaw = anchor.absUrl("href").trim().ifBlank { anchor.attr("href").trim() }
             if (hrefRaw.isBlank() || hrefRaw.startsWith("#") || hrefRaw.startsWith("javascript:", true)) return
             val safeUrl = UrlSafety.sanitizeHttpsUrl(hrefRaw) ?: return
@@ -899,6 +906,7 @@ object CareerSourceAdapters {
 
         doc.select("table tbody tr, table tr, .card, .ilan-card, .ilan-item, .list-group-item, article, div[class*=ilan], div[class*=listing]")
             .forEach { block ->
+                if (wrapsSeveral(block)) return@forEach
                 val anchors = block.select("a[href]")
                 val bestAnchor = anchors.firstOrNull { a ->
                     val href = a.attr("href").lowercase(Locale.ROOT)
@@ -1099,7 +1107,7 @@ object CareerSourceAdapters {
         }
 
         fun findKv(vararg prefixes: String): String? =
-            kv.entries.firstOrNull { (k, _) -> prefixes.any { k == it || k.contains(it) } }?.value
+            kv.entries.firstOrNull { (k, _) -> prefixes.any { k == it || (it.length > 2 && k.contains(it)) } }?.value
 
         val headingTitle = doc.selectFirst("h1, h2, .ilan-baslik, .page-title, .card-title")?.text()
             ?.let(::cleanSbbFieldText)

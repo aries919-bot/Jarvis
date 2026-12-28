@@ -284,10 +284,35 @@ object CareerCityFilter {
         }
     }
 
-    fun extractCityOrNull(title: String, snippet: String, url: String): String? {
-        val haystack = normalizeCityToken("$title $snippet $url")
-        return provinceMatchers.firstOrNull { (_, regex) -> regex.containsMatchIn(haystack) }?.first
+    /** Adında il geçmeyen ama yeri belli kurumlar. */
+    private val placeAliases = listOf(
+        "Kocaeli" to "gebze", "Adana" to "cukurova universitesi", "Kayseri" to "erciyes universitesi",
+        "Malatya" to "inonu universitesi", "Elazığ" to "firat universitesi", "Diyarbakır" to "dicle universitesi",
+        "Şanlıurfa" to "harran universitesi", "Tunceli" to "munzur universitesi", "Bursa" to "uludag universitesi",
+        "İzmir" to "ege universitesi", "Antalya" to "akdeniz universitesi", "Ankara" to "gazi universitesi",
+        "Ankara" to "hacettepe", "Erzurum" to "ataturk universitesi", "Trabzon" to "karadeniz teknik",
+        "Konya" to "selcuk universitesi", "Denizli" to "pamukkale universitesi", "Nevşehir" to "kapadokya alan"
+    ).map { (city, word) -> city to Regex("""(?<![a-z0-9])${Regex.escape(word)}(?![a-z0-9])""") }
+
+    /** Metinde geçen iller, geçtikleri sıraya göre. */
+    private fun citiesIn(text: String): List<String> {
+        val haystack = normalizeCityToken(text)
+        if (haystack.isEmpty()) return emptyList()
+        return (provinceMatchers + placeAliases)
+            .mapNotNull { (city, regex) -> regex.find(haystack)?.let { it.range.first to city } }
+            .sortedBy { it.first }
+            .map { it.second }
+            .distinct()
     }
+
+    /**
+     * Önce başlık, sonra adres; açıklama metninde yalnız tek il geçiyorsa o alınır.
+     * Birden çok il geçen metinden tahmin yapılmaz.
+     */
+    fun extractCityOrNull(title: String, snippet: String, url: String): String? =
+        citiesIn(title).firstOrNull()
+            ?: citiesIn(url).firstOrNull()
+            ?: citiesIn(snippet).singleOrNull()
 
     fun extractMalatyaDistrictOrNull(title: String, snippet: String, url: String): String? {
         val haystack = normalizeCityToken("$title $snippet $url")
@@ -464,7 +489,7 @@ object CareerCardFieldExtractor {
         val uiCategory = CareerCategoryMapper.mapToUiCategory(title, snippet, url)
         val facts = CareerListingIntelligence.analyze(title, snippet, url, nowMillis)
         val deadline = CareerDateRules.analyzeDeadline(title, snippet, nowMillis)
-        val rawQuota = facts.quotaText?.takeIf { it.isNotBlank() }
+        val rawQuota = CareerTitleQuota.fromTitle(title) ?: facts.quotaText?.takeIf { it.isNotBlank() }
         val quota = if (rawQuota != null) {
             if (rawQuota.all { it.isDigit() || it == '.' }) "$rawQuota kadro" else rawQuota
         } else {
