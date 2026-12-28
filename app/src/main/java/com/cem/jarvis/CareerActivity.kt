@@ -1566,7 +1566,7 @@ class CareerActivity : Activity() {
     }
 
     /** İlan ayrıntısında memurlar.net karşılaştırması: eşleşen sayfa açılıp son gün de kıyaslanır. */
-    private fun memurlarCard(title: String, listingDeadline: String?): View {
+    private fun memurlarCard(title: String, listingDeadline: String?): android.view.View {
         val card = CareerUiComponents.glassPanel(this)
         card.addView(label("Memurlar.net kontrolü", 13f, true, accentTextColor))
         val status = label("", 12f, false, primaryText)
