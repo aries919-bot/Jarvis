@@ -19,13 +19,13 @@ object CareerMemurlar {
     private const val MAX_ENTRIES = 500
 
     data class Entry(val title: String, val url: String)
-    enum class Status { SAME_COUNT, FOUND, OTHER_COUNT, NOT_FOUND, UNAVAILABLE }
+    enum class Status { SAME_COUNT, FOUND, PART_OF, OTHER_COUNT, NOT_FOUND, UNAVAILABLE }
     data class Match(val status: Status, val entry: Entry? = null, val count: String? = null)
     data class Index(val entries: List<Entry>, val fetchedAtMs: Long, val failedAtMs: Long, val error: String)
 
     private val detailPath = Regex("""/ilan/(\d+)/""")
     private val headEnd = Regex("""\d|\b(?:alacak|alinacak|alim|alimi|ilan|ilani|ogretim|personel|isci|memur|surekli|daimi|sozlesmeli|kpss|kpsssiz|ekpss)\b""")
-    private val fillerWords = setOf("genel", "mudurlugu", "a", "s", "as", "t", "c", "tc", "turkiye", "rektorlugu")
+    private val fillerWords = setOf("genel", "mudurlugu", "a", "s", "as", "t", "c", "tc", "turkiye", "rektorlugu", "sinavsiz", "mulakatsiz")
     private val deadlineRegex = Regex(
         """son\s+ba[sş]vuru\s+tarih[iİ]?\s*:?\s*(\d{1,2}\s+\p{L}+\s+\d{4}|\d{1,2}[./-]\d{1,2}[./-]\d{4})""",
         RegexOption.IGNORE_CASE
@@ -70,7 +70,10 @@ object CareerMemurlar {
             ?.let { return Match(Status.SAME_COUNT, it, count) }
         val other = same.firstOrNull { CareerTitleQuota.fromTitle(it.title) != null }
             ?: return Match(Status.FOUND, same.first())
-        return Match(Status.OTHER_COUNT, other, CareerTitleQuota.fromTitle(other.title))
+        val theirs = CareerTitleQuota.fromTitle(other.title)
+        // Tek toplu ilan resmî sitede bölümlere ayrılabilir: 200 + 50 + 9 = 259.
+        val part = (count.toIntOrNull() ?: 0) < (theirs?.toIntOrNull() ?: 0)
+        return Match(if (part) Status.PART_OF else Status.OTHER_COUNT, other, theirs)
     }
 
     /** İlan sayfasındaki "Son başvuru tarihi ..." yazısı. */

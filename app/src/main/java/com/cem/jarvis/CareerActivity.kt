@@ -1575,6 +1575,7 @@ class CareerActivity : Activity() {
         val found = CareerMemurlar.match(title, index.entries)
         val summary = when (found.status) {
             CareerMemurlar.Status.SAME_COUNT -> "Aynı kurum, aynı kişi sayısı (${found.count}) var."
+            CareerMemurlar.Status.PART_OF -> "memurlar.net'te toplam ${found.count} kişilik ilan var; bu onun bir bölümü olabilir."
             CareerMemurlar.Status.OTHER_COUNT -> "Aynı kurum var ama ${found.count} kişi yazıyor. Başka bir ilanı olabilir; resmî ilandan kontrol et."
             CareerMemurlar.Status.FOUND -> "Aynı kurumun ilanı var; kişi sayısı karşılaştırılamadı."
             CareerMemurlar.Status.NOT_FOUND -> "Okunan memurlar.net listelerinde bu kurum yok. Bu, ilanın yanlış olduğunu göstermez."
@@ -1593,8 +1594,10 @@ class CareerActivity : Activity() {
                 val a = theirs?.let { CareerDashboardEngine.parseTurkishDateDayMillis(it) }
                 val b = listingDeadline?.let { CareerDashboardEngine.parseTurkishDateDayMillis(it) }
                 if (theirs != null) runOnUiThread {
+                    // Farklı ilan olabilecek eşleşmede tarih yalnız gösterilir, yorum yapılmaz.
+                    val comparable = found.status == CareerMemurlar.Status.SAME_COUNT
                     status.text = summary + "\nSon başvuru (memurlar.net): $theirs" + when {
-                        a == null || b == null -> ""
+                        !comparable || a == null || b == null -> ""
                         a == b -> " · ilanla aynı"
                         else -> " · İLANDAKİNDEN FARKLI, resmî ilandan kontrol et"
                     }
@@ -5261,6 +5264,8 @@ class CareerActivity : Activity() {
         val memurlar = CareerMemurlar.match(hit.title, CareerMemurlar.load(prefs).entries)
         if (memurlar.status == CareerMemurlar.Status.SAME_COUNT) {
             chips.addView(cardChip(CareerCardChips.Chip("✓ memurlar.net", CareerCardChips.Tone.GOOD)))
+        } else if (memurlar.status == CareerMemurlar.Status.PART_OF) {
+            chips.addView(cardChip(CareerCardChips.Chip("memurlar.net toplam: ${memurlar.count}", CareerCardChips.Tone.NEUTRAL)))
         } else if (memurlar.status == CareerMemurlar.Status.OTHER_COUNT) {
             chips.addView(cardChip(CareerCardChips.Chip("memurlar.net: ${memurlar.count} kişi", CareerCardChips.Tone.WARN)))
         }

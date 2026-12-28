@@ -36,6 +36,21 @@ class CareerMemurlarTest {
         assertEquals(CareerMemurlar.Status.UNAVAILABLE, CareerMemurlar.match("SAĞLIK BAKANLIĞI 3 İŞÇİ", emptyList()).status)
     }
 
+    /** 28 Aralık 2026'da memurlar.net'te görülen gerçek başlıklar. */
+    @Test
+    fun gercekBasliklar() {
+        val real = listOf(
+            "Türkiye Şeker Fabrikaları AŞ 259 Sürekli İşçi Alacak",
+            "Devlet Tiyatroları sınavsız 3 sözleşmeli personel alacak",
+            "Gebze Teknik Üniversitesi 6 sözleşmeli personel alacak"
+        ).mapIndexed { i, t -> CareerMemurlar.Entry(t, "https://www.memurlar.net/ilan/$i/x.html") }
+        val part = CareerMemurlar.match("TÜRKİYE ŞEKER FABRİKALARI A.Ş. GENEL MÜDÜRLÜĞÜ 50 ESKİ HÜKÜMLÜ İŞÇİ ALACAK", real)
+        assertEquals(CareerMemurlar.Status.PART_OF, part.status)
+        assertEquals("259", part.count)
+        assertEquals(CareerMemurlar.Status.SAME_COUNT, CareerMemurlar.match("DEVLET TİYATROLARI GENEL MÜDÜRLÜĞÜ 3 SÖZLEŞMELİ PERSONEL ALACAK", real).status)
+        assertEquals(CareerMemurlar.Status.SAME_COUNT, CareerMemurlar.match("GEBZE TEKNİK ÜNİVERSİTESİ 6 SÖZLEŞMELİ PERSONEL ALACAK", real).status)
+    }
+
     @Test
     fun sonBasvuruOkunur() {
         assertEquals("21 Aralık 2026", CareerMemurlar.deadline("<p>Son başvuru tarihi 21 Aralık 2026</p>"))
