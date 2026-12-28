@@ -123,7 +123,7 @@ def tool(page):
 
 
 def drawer():
-    menu = ["Ana Sayfa", "Günlük Özet", "İş ve Kariyer", "KPSS", "Piyasa Merkezi", "Bütçe", "Hava Durumu", "Film ve Dizi",
+    menu = ["Ana Sayfa", "Ara", "Günlük Özet", "İş ve Kariyer", "KPSS", "Piyasa Merkezi", "Bütçe", "Hava Durumu", "Film ve Dizi",
             "Haberler", "Ajanda, Alışkanlık ve Odak", "Özetle", "Ön Yazı ve Mülakat", "Sohbet Geçmişi",
             "Hatırlatmalar", "Favoriler", "Hakkında", "Ayarlar"]
     for i, item in enumerate(menu):
@@ -138,6 +138,19 @@ def drawer():
 
 
 def flows():
+    launch()
+    ok = tap("Menü") and tap("Ara", scrolls=3)
+    time.sleep(2)
+    ok = ok and type_into("Sayfa, sohbet, görev, not, ilan, film…", "butce")
+    time.sleep(1)
+    shot("arama")
+    text = screen_text()
+    check("genel arama: sonuç", ok and "Bütçe" in text, text[:1500])
+    ok = tap("Bütçe")
+    time.sleep(2)
+    text = screen_text()
+    check("genel arama: sayfaya gidiyor", ok and "Tutar" in text, text[:1500])
+
     tool("budget")
     ok = type_into("Tutar", "1250") and tap("Kaydet")
     shot("butce")

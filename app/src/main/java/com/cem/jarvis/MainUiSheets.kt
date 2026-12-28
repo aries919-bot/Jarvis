@@ -291,4 +291,37 @@ internal object MainUiSheets {
             }
         }
     }
+
+    fun showSearchSheet(ctx: Context, entries: List<GlobalSearch.Entry>, onPick: (GlobalSearch.Entry) -> Unit): Dialog {
+        return UiEffects.showBottomSheet(ctx, "Ara") { body, dlg ->
+            body.removeAllViews()
+            val box = Ui.input(ctx, "Sayfa, sohbet, görev, not, ilan, film…")
+            val results = Ui.column(ctx)
+            fun render(query: String) {
+                results.removeAllViews()
+                val found = GlobalSearch.filter(entries, query)
+                if (found.isEmpty()) results.addView(Ui.card(ctx, "Sonuç yok."))
+                var group = ""
+                for (e in found) {
+                    if (e.group != group) {
+                        group = e.group
+                        results.addView(Ui.section(ctx, group))
+                    }
+                    val row = Ui.listRow(ctx, "dot", e.title, e.subtitle, null) {
+                        dlg.dismiss()
+                        onPick(e)
+                    }
+                    results.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(ctx, 8) })
+                }
+            }
+            box.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = render(s?.toString().orEmpty())
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            })
+            body.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(ctx, 12) })
+            body.addView(results)
+            render("")
+        }
+    }
 }

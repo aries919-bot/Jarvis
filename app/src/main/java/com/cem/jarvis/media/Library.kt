@@ -1,5 +1,6 @@
 package com.cem.jarvis.media
 
+import kotlinx.coroutines.flow.first
 import android.app.Application
 import android.content.Context
 import android.net.Uri
@@ -102,6 +103,15 @@ data class Entry(
 
 // ---------- Depolama ----------
 private val Context.libDs by preferencesDataStore("aries_library")
+
+/** Genel arama için kütüphanedeki adlar. Diskten okur: arka planda çağrılır. */
+internal fun libraryTitles(ctx: Context): List<Pair<String, String>> = runCatching {
+    kotlinx.coroutines.runBlocking {
+        val raw = ctx.applicationContext.libDs.data.first()[KEY] ?: "[]"
+        (gson.fromJson<List<Entry>>(raw, listType) ?: emptyList())
+            .map { it.title to if (it.type == "tv") "Dizi" else "Film" }
+    }
+}.getOrDefault(emptyList())
 private val KEY = stringPreferencesKey("entries")
 private val gson = Gson()
 private val listType = object : TypeToken<List<Entry>>() {}.type

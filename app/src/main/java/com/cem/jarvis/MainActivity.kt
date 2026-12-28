@@ -1616,6 +1616,9 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         sideList.addView(drawerItem("home", "Ana Sayfa", currentPageIdx == 0) {
             closeSide(); closeChat(); showPage(0)
         })
+        sideList.addView(drawerItem("globe", "Ara") {
+            closeSide(); openSearch()
+        })
         fun toolItem(icon: String, label: String, target: String) = drawerItem(icon, label) {
             closeSide()
             startActivity(
@@ -1725,6 +1728,39 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         if (::mainContentView.isInitialized) UiEffects.clearGlassBlur(mainContentView)
         scrim.visibility = View.GONE
         sidePanel.visibility = View.GONE
+    }
+
+    private fun openSearch() {
+        Thread {
+            val media = com.cem.jarvis.media.libraryTitles(this)
+                .map { (title, type) -> GlobalSearch.Entry("Film ve Dizi", title, type, "media") }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val chats = store.convs().map { c ->
+                    GlobalSearch.Entry("Sohbetler", c.title, "${c.msgs.size} mesaj", "conv:${c.id}", c.msgs.joinToString(" ") { it.second })
+                }
+                val entries = GlobalSearch.pages() + chats + GlobalSearch.tasks(store.tasks()) +
+                    GlobalSearch.notes(store.facts()) + GlobalSearch.savedJobs(store.str("career_jobs", "[]")) + media
+                MainUiSheets.showSearchSheet(this, entries) { goTo(it.key) }
+            }
+        }.start()
+    }
+
+    private fun goTo(key: String) {
+        val tools = com.cem.jarvis.tools.ToolsActivity::class.java
+        when {
+            key == "newchat" -> newChat()
+            key.startsWith("conv:") -> store.conv(key.removePrefix("conv:"))?.let { openConv(it) }
+            key.startsWith("page:") -> { closeChat(); showPage(key.removePrefix("page:").toInt()) }
+            key.startsWith("tool:") -> startActivity(
+                Intent(this, tools).putExtra(com.cem.jarvis.tools.ToolsActivity.EXTRA_PAGE, key.removePrefix("tool:"))
+            )
+            key == "career" -> startActivity(Intent(this, CareerActivity::class.java))
+            key == "kpss" -> startActivity(Intent(this, CareerActivity::class.java).putExtra(CareerActivity.EXTRA_OPEN_KPSS, true))
+            key == "finance" -> startActivity(Intent(this, FinanceActivity::class.java))
+            key == "media" -> startActivity(Intent(this, com.cem.jarvis.media.FilmDiziActivity::class.java))
+            key == "news" -> startActivity(Intent(this, NewsActivity::class.java))
+        }
     }
 
     private fun newChat() {
