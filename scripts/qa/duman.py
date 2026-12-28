@@ -261,10 +261,10 @@ def search():
     check("ilan araması", ok and alive(), screen_text()[:1500])
     sh("input swipe 500 700 500 1900 200; input swipe 500 700 500 1900 200")
     time.sleep(2)
-    for label in ("İşe Başvuru Duyurusu", "Başvuru Duyurusu", "Personeli Alımı"):
+    for label in ("SÖZLEŞMELİ", "İŞÇİ", "İşe Başvuru Duyurusu", "Başvuru Duyurusu", "Personeli Alımı"):
         if tap(label, exact=False, scrolls=4):
             time.sleep(25)
-            for i in range(2):
+            for i in range(3):
                 shot(f"ayrinti{i}")
                 print(f"--- ayrıntı {i}:\n" + "\n".join(l for l in screen_text().splitlines() if l.strip())[:2500])
                 sh("input swipe 500 1800 500 700 400")

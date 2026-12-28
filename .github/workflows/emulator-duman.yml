@@ -2,6 +2,9 @@ name: Emülatör duman testi
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ 'is/web-aktarim' ]
+    paths: [ 'scripts/qa/**', '.github/workflows/emulator-duman.yml' ]
 
 permissions:
   contents: read
@@ -43,4 +46,4 @@ jobs:
           disable-animations: true
           script: |
             adb install -r "$(ls app/build/outputs/apk/debug/*.apk | head -1)"
-            python3 scripts/qa/duman.py
+            python3 scripts/qa/duman.py ilan
