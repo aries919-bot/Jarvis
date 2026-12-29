@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.RenderEffect
@@ -29,113 +28,50 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 
 /**
- * Sıfır-ayırımlı (zero-allocation) arka plan görünümü:
- * İki yumuşak radyal gradyan ve ince akan kavisli ışık çizgileri.
+ * AI Studio sürümündeki zemin: düz koyu renk ve üstte tek, yumuşak bir vurgu ışığı
+ * (web: radial-gradient(560px 360px at 50% 22%, glow %16, transparent %72)).
  */
 class UltraBackdropView(context: Context) : View(context) {
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glowPaint1 = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glowPaint2 = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val curve1 = Path()
-    private val curve2 = Path()
-    private val curve3 = Path()
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastSignature = ""
-    private var cx1 = 0f
-    private var cy1 = 0f
-    private var r1 = 0f
-    private var cx2 = 0f
-    private var cy2 = 0f
-    private var r2 = 0f
 
     fun refreshTheme() {
         lastSignature = ""
-        rebuildShadersIfNeeded()
         invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        rebuildPaths(w.toFloat(), h.toFloat())
         lastSignature = ""
-        rebuildShadersIfNeeded()
     }
 
-    private fun rebuildPaths(w: Float, h: Float) {
-        if (w <= 0f || h <= 0f) return
-        cx1 = w * 0.24f
-        cy1 = h * 0.16f
-        r1 = maxOf(w, h) * 0.58f
-
-        cx2 = w * 0.80f
-        cy2 = h * 0.72f
-        r2 = maxOf(w, h) * 0.62f
-
-        curve1.reset()
-        curve1.moveTo(-w * 0.1f, h * 0.26f)
-        curve1.cubicTo(w * 0.28f, h * 0.14f, w * 0.68f, h * 0.36f, w * 1.12f, h * 0.18f)
-
-        curve2.reset()
-        curve2.moveTo(-w * 0.1f, h * 0.68f)
-        curve2.cubicTo(w * 0.32f, h * 0.82f, w * 0.70f, h * 0.56f, w * 1.12f, h * 0.74f)
-
-        curve3.reset()
-        curve3.moveTo(w * 0.05f, h * 0.96f)
-        curve3.cubicTo(w * 0.35f, h * 0.78f, w * 0.75f, h * 0.90f, w * 1.08f, h * 0.62f)
-    }
-
-    private fun rebuildShadersIfNeeded() {
+    private fun rebuildShaderIfNeeded() {
         val t = ThemeManager.current
         val sig = "${width}x$height:${t.resolvedMode.id}:${t.accentChoice.id}"
         if (sig == lastSignature || width <= 0 || height <= 0) return
         lastSignature = sig
-
-        bgPaint.color = t.bg
-        val primaryGlow = t.glowPrimary
-        val secondaryGlow = t.glowSecondary
-        val alpha1 = if (t.isLight) 42 else (95 * t.glowStrength).toInt().coerceIn(30, 120)
-        val alpha2 = if (t.isLight) 34 else (80 * t.glowStrength).toInt().coerceIn(25, 110)
-
-        glowPaint1.shader = RadialGradient(
-            cx1, cy1, r1.coerceAtLeast(1f),
+        val alpha = if (t.isLight) 60 else (41 * t.glowStrength).toInt().coerceIn(18, 48)
+        glowPaint.shader = RadialGradient(
+            0f, 0f, resources.displayMetrics.density * 560f,
             intArrayOf(
-                ColorUtils.setAlphaComponent(primaryGlow, alpha1),
-                ColorUtils.setAlphaComponent(primaryGlow, 0)
+                ColorUtils.setAlphaComponent(t.glowPrimary, alpha),
+                ColorUtils.setAlphaComponent(t.glowPrimary, 0),
+                ColorUtils.setAlphaComponent(t.glowPrimary, 0)
             ),
-            floatArrayOf(0f, 1f),
+            floatArrayOf(0f, 0.72f, 1f),
             Shader.TileMode.CLAMP
-        )
-
-        glowPaint2.shader = RadialGradient(
-            cx2, cy2, r2.coerceAtLeast(1f),
-            intArrayOf(
-                ColorUtils.setAlphaComponent(secondaryGlow, alpha2),
-                ColorUtils.setAlphaComponent(secondaryGlow, 0)
-            ),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        linePaint.strokeWidth = resources.displayMetrics.density * 1.3f
-        linePaint.color = ColorUtils.setAlphaComponent(
-            t.accent,
-            if (t.isLight) 24 else (46 * t.glowStrength).toInt().coerceIn(18, 56)
         )
     }
 
     override fun onDraw(canvas: Canvas) {
-        rebuildShadersIfNeeded()
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        canvas.drawCircle(cx1, cy1, r1, glowPaint1)
-        canvas.drawCircle(cx2, cy2, r2, glowPaint2)
-        canvas.drawPath(curve1, linePaint)
-        canvas.drawPath(curve2, linePaint)
-        if (!ThemeManager.current.isLight) {
-            canvas.drawPath(curve3, linePaint)
-        }
+        rebuildShaderIfNeeded()
+        canvas.drawColor(ThemeManager.current.bg)
+        val radius = resources.displayMetrics.density * 560f
+        canvas.save()
+        canvas.translate(width / 2f, height * 0.22f)
+        canvas.scale(1f, 360f / 560f)
+        canvas.drawCircle(0f, 0f, radius, glowPaint)
+        canvas.restore()
     }
 }
 
@@ -312,9 +248,9 @@ object UiEffects {
     }
 
     fun cardGradient(tokens: ThemeTokens, radiusPx: Float, strokePx: Int): GradientDrawable {
-        val top = Color.parseColor(tokens.card2Hex)
-        val bottom = Color.parseColor(tokens.cardHex)
-        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
+        // Web sürümündeki .aries-card: düz yüzey, ince çizgi.
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(tokens.cardHex))
             cornerRadius = radiusPx
             setStroke(strokePx, tokens.line)
         }

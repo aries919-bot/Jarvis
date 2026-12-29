@@ -508,12 +508,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val top = Ui.row(this)
         top.addView(Ui.iconBtn(this, "jmenu", "Menü", 48, 22, Pal.TEXT, Pal.CARD2, Pal.LINE) { openSide() })
         val titleCol = Ui.column(this)
-        val title = Ui.text(this, "Aries", 22f, Pal.WHITE, true)
-        title.letterSpacing = 0.04f
-        title.gravity = Gravity.CENTER_HORIZONTAL
+        titleCol.setPadding(dp(8), 0, 0, 0)
+        val title = Ui.text(this, "Aries", 18f, Pal.WHITE, true)
         titleCol.addView(title, LinearLayout.LayoutParams(-1, -2))
         orbStatus = Ui.text(this, "Daima Yanında...", Tok.T_CAPTION, Pal.MUTED)
-        orbStatus.gravity = Gravity.CENTER_HORIZONTAL
         titleCol.addView(orbStatus, LinearLayout.LayoutParams(-1, -2))
         top.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(Ui.iconBtn(this, "jbt", "Bluetooth", 48, 20, Pal.TEXT) {
@@ -521,6 +519,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         })
         top.addView(Ui.iconBtn(this, "jgear", "Ayarlar", 48, 20, Pal.TEXT) { showPage(4) })
         col.addView(top, LinearLayout.LayoutParams(-1, -2))
+        col.addView(
+            View(this).apply { setBackgroundColor(ThemeManager.current.line) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8) }
+        )
 
         clockTv = Ui.text(this, "", 18f)
         dateTv = Ui.text(this, "", Tok.T_CAPTION, Pal.MUTED)
@@ -546,9 +548,9 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         attachOrbGesture()
         val greetBox = Ui.column(this)
         greetBox.gravity = Gravity.CENTER_HORIZONTAL
-        val greetMain = Ui.text(this, greeting().removeSuffix("."), 18f, Pal.WHITE, true)
+        val greetMain = Ui.text(this, greeting().removeSuffix("."), 24f, Pal.WHITE, true)
         greetMain.gravity = Gravity.CENTER_HORIZONTAL
-        val greetHint = Ui.text(this, "Sohbet için küreyi aşağı çek veya yaz", 12f, Pal.MUTED)
+        val greetHint = Ui.text(this, "Sohbet için küreyi aşağı çek veya yaz", 14f, Pal.MUTED)
         greetHint.gravity = Gravity.CENTER_HORIZONTAL
         greetBox.addView(greetMain)
         greetBox.addView(greetHint)
@@ -1562,11 +1564,11 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                 Ui.rounded(
                     if (active) Pal.ACCENT_SOFT else "#00000000",
                     if (active) Pal.ACCENT else null,
-                    dp(14).toFloat()
+                    dp(Tok.R_TAB).toFloat()
                 ),
-                14
+                Tok.R_TAB
             )
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(14), dp(10), dp(12), dp(10))
             addView(Ui.icon(this@MainActivity, ico, 20, if (active) Pal.ACCENT_TEXT else Pal.TEXT), LinearLayout.LayoutParams(dp(20), dp(20)).apply {
                 rightMargin = dp(12)
             })
@@ -1585,12 +1587,9 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     private fun buildSidebar(): LinearLayout {
         val t = ThemeManager.current
         val p = Ui.column(this)
-        val r = dp(Tok.R_SHEET).toFloat()
-        p.background = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(t.card2, t.glassSurface)
-        ).apply {
-            cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+        // Web sürümündeki çekmece: düz zemin, ince kenar çizgisi.
+        p.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(t.bg, 250))
             setStroke(dp(1), t.line)
         }
         p.elevation = dp(18).toFloat()
@@ -1606,7 +1605,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         header.addView(crest, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) })
         val headText = Ui.column(this).apply {
             addView(Ui.text(this@MainActivity, "Aries", 18f, Pal.TEXT, true))
-            addView(Ui.text(this@MainActivity, "Daima Yanında...", 12f, Pal.MUTED))
+            addView(Ui.text(this@MainActivity, "Kişisel Asistan", 12f, Pal.MUTED))
         }
         header.addView(headText, LinearLayout.LayoutParams(0, -2, 1f))
         p.addView(header)
@@ -1616,7 +1615,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         sideList.addView(drawerItem("home", "Ana Sayfa", currentPageIdx == 0) {
             closeSide(); closeChat(); showPage(0)
         })
-        sideList.addView(drawerItem("globe", "Ara") {
+        sideList.addView(drawerItem("search", "Ara") {
             closeSide(); openSearch()
         })
         fun toolItem(icon: String, label: String, target: String) = drawerItem(icon, label) {
@@ -1626,19 +1625,19 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                     .putExtra(com.cem.jarvis.tools.ToolsActivity.EXTRA_PAGE, target)
             )
         }
-        sideList.addView(toolItem("dot", "Günlük Özet", com.cem.jarvis.tools.ToolsActivity.PAGE_TODAY))
+        sideList.addView(toolItem("today", "Günlük Özet", com.cem.jarvis.tools.ToolsActivity.PAGE_TODAY))
         sideList.addView(drawerItem("career", "İş ve Kariyer") {
             closeSide(); startActivity(Intent(this, CareerActivity::class.java))
         })
-        sideList.addView(drawerItem("star", "KPSS") {
+        sideList.addView(drawerItem("kpss", "KPSS") {
             closeSide()
             startActivity(Intent(this, CareerActivity::class.java).putExtra(CareerActivity.EXTRA_OPEN_KPSS, true))
         })
         sideList.addView(drawerItem("market", "Piyasa Merkezi") {
             closeSide(); startActivity(Intent(this, FinanceActivity::class.java))
         })
-        sideList.addView(toolItem("market", "Bütçe", com.cem.jarvis.tools.ToolsActivity.PAGE_BUDGET))
-        sideList.addView(toolItem("globe", "Hava Durumu", com.cem.jarvis.tools.ToolsActivity.PAGE_WEATHER))
+        sideList.addView(toolItem("budget", "Bütçe", com.cem.jarvis.tools.ToolsActivity.PAGE_BUDGET))
+        sideList.addView(toolItem("weather", "Hava Durumu", com.cem.jarvis.tools.ToolsActivity.PAGE_WEATHER))
         sideList.addView(drawerItem("media", "Film ve Dizi") {
             closeSide(); startActivity(Intent(this, com.cem.jarvis.media.FilmDiziActivity::class.java))
         })
@@ -1652,11 +1651,11 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             bottomMargin = dp(10)
         })
 
-        sideList.addView(toolItem("check", "Ajanda, Alışkanlık ve Odak", com.cem.jarvis.tools.ToolsActivity.PAGE_AGENDA))
-        sideList.addView(toolItem("file", "Özetle", com.cem.jarvis.tools.ToolsActivity.PAGE_SUMMARY))
-        sideList.addView(toolItem("career_cv", "Ön Yazı ve Mülakat", com.cem.jarvis.tools.ToolsActivity.PAGE_LETTER))
-        sideList.addView(toolItem("check", "Çalışma Takibi", com.cem.jarvis.tools.ToolsActivity.PAGE_STUDY))
-        sideList.addView(toolItem("file", "Başvuru Dosyam", com.cem.jarvis.tools.ToolsActivity.PAGE_DOSSIER))
+        sideList.addView(toolItem("agenda", "Ajanda, Alışkanlık ve Odak", com.cem.jarvis.tools.ToolsActivity.PAGE_AGENDA))
+        sideList.addView(toolItem("summarize", "Özetle", com.cem.jarvis.tools.ToolsActivity.PAGE_SUMMARY))
+        sideList.addView(toolItem("letter", "Ön Yazı ve Mülakat", com.cem.jarvis.tools.ToolsActivity.PAGE_LETTER))
+        sideList.addView(toolItem("study", "Çalışma Takibi", com.cem.jarvis.tools.ToolsActivity.PAGE_STUDY))
+        sideList.addView(toolItem("dossier", "Başvuru Dosyam", com.cem.jarvis.tools.ToolsActivity.PAGE_DOSSIER))
         sideList.addView(drawerItem("history", "Sohbet Geçmişi") {
             closeSide()
             MainUiSheets.showChatHistorySheet(

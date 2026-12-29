@@ -49,10 +49,11 @@ object Pal {
 
 object Tok {
     const val MIN_TOUCH_DP = 48
-    const val R_CARD = 20
+    const val R_CARD = 16
     const val R_SHEET = 24
-    const val R_CONTROL = 14
+    const val R_CONTROL = 12
     const val R_PILL = 22
+    const val R_TAB = 12
     const val T_CAPTION = 12f
     const val T_BODY = 15f
     const val T_TITLE = 18f
@@ -502,9 +503,8 @@ object Ui {
         }
 
     fun section(ctx: Context, s: String): TextView =
-        text(ctx, s.uppercase(java.util.Locale("tr", "TR")), Tok.T_CAPTION, Pal.MUTED, true).apply {
-            letterSpacing = 0.08f
-            setPadding(dp(ctx, 4), dp(ctx, 12), 0, dp(ctx, 4))
+        text(ctx, s, 16f, Pal.TEXT, true).apply {
+            setPadding(dp(ctx, 2), dp(ctx, 16), 0, dp(ctx, 6))
         }
 
     fun card(ctx: Context, s: String): TextView =
@@ -547,7 +547,7 @@ object Ui {
             textSize = ThemeManager.current.scaledSp(15f)
             setTextColor(Color.parseColor(Pal.TEXT))
             setHintTextColor(Color.parseColor(Pal.MUTED))
-            background = rounded(Pal.CARD2, Pal.LINE, dp(ctx, 18).toFloat())
+            background = rounded(Pal.CARD2, Pal.LINE, dp(ctx, Tok.R_CONTROL).toFloat())
             setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12))
         }
 
@@ -563,6 +563,16 @@ object Ui {
         "jspeaker" -> R.drawable.ic_jspeaker
         "jstop" -> R.drawable.ic_jstop
         "jup" -> R.drawable.ic_jup
+        "kpss" -> R.drawable.ic_kpss
+        "today" -> R.drawable.ic_today
+        "weather" -> R.drawable.ic_weather
+        "search" -> R.drawable.ic_search
+        "agenda" -> R.drawable.ic_agenda
+        "summarize" -> R.drawable.ic_summarize
+        "budget" -> R.drawable.ic_budget
+        "study" -> R.drawable.ic_study
+        "dossier" -> R.drawable.ic_dossier
+        "letter" -> R.drawable.ic_letter
         "home" -> R.drawable.ic_home
         "career" -> R.drawable.ic_career
         "market" -> R.drawable.ic_market
@@ -636,10 +646,16 @@ object Ui {
         f.addView(iv, FrameLayout.LayoutParams(dp(ctx, iconDp), dp(ctx, iconDp), Gravity.CENTER))
         if (bg != null) {
             val g = GradientDrawable()
-            g.shape = GradientDrawable.OVAL
             g.setColor(Color.parseColor(bg))
             if (stroke != null) g.setStroke(strokePx(), Color.parseColor(stroke))
-            f.background = pressable(ctx, g, touchDp / 2)
+            // Çizgili düğmeler web'deki gibi köşeli kare; vurgu düğmesi (mikrofon) daire.
+            if (stroke == null) {
+                g.shape = GradientDrawable.OVAL
+                f.background = pressable(ctx, g, touchDp / 2)
+            } else {
+                g.cornerRadius = dp(ctx, Tok.R_TAB).toFloat()
+                f.background = pressable(ctx, android.graphics.drawable.InsetDrawable(g, dp(ctx, 4)), Tok.R_TAB)
+            }
         } else {
             f.background = pressable(ctx, GradientDrawable().apply { setColor(Color.TRANSPARENT); shape = GradientDrawable.OVAL }, touchDp / 2)
         }
@@ -672,8 +688,8 @@ object Ui {
         text(ctx, s, 14f, if (active) Pal.ON_ACCENT else Pal.TEXT, active).apply {
             background = pressable(
                 ctx,
-                rounded(if (active) Pal.ACCENT else Pal.CARD2, if (active) null else Pal.LINE, dp(ctx, Tok.R_PILL).toFloat()),
-                Tok.R_PILL
+                rounded(if (active) Pal.ACCENT else Pal.CARD2, if (active) null else Pal.LINE, dp(ctx, Tok.R_TAB).toFloat()),
+                Tok.R_TAB
             )
             gravity = Gravity.CENTER
             minHeight = dp(ctx, Tok.MIN_TOUCH_DP)

@@ -203,6 +203,7 @@ object ThemeManager {
     const val KEY_FONT_SCALE = "aries_font_scale"
     const val KEY_FOLLOW_SYSTEM = "aries_follow_system_theme"
     private const val KEY_MIGRATED = "aries_theme_migrated_v1"
+    private const val KEY_WEB_DESIGN = "aries_web_design_v2"
 
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
@@ -222,6 +223,7 @@ object ThemeManager {
     fun init(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         migrateLegacyPreferences(prefs)
+        applyWebDesignOnce(prefs)
         reload(context)
     }
 
@@ -262,6 +264,21 @@ object ThemeManager {
         }
 
         editor.putBoolean(KEY_MIGRATED, true).apply()
+    }
+
+    /**
+     * AI Studio görünümüne geçiş: koyu bir tema seçiliyse bir kez Ultra Purple'a alınır.
+     * Açık ve Sistem tercihine dokunulmaz; kullanıcı ayarlardan yine değiştirebilir.
+     */
+    fun applyWebDesignOnce(prefs: SharedPreferences) {
+        if (prefs.getBoolean(KEY_WEB_DESIGN, false)) return
+        val mode = AriesThemeMode.fromId(prefs.getString(KEY_THEME_MODE, AriesThemeMode.ULTRA_PURPLE.id))
+        val editor = prefs.edit().putBoolean(KEY_WEB_DESIGN, true)
+        if (mode == AriesThemeMode.DARK || mode == AriesThemeMode.BLUE_NIGHT) {
+            editor.putString(KEY_THEME_MODE, AriesThemeMode.ULTRA_PURPLE.id)
+                .putString(KEY_DARK_FALLBACK, AriesThemeMode.ULTRA_PURPLE.id)
+        }
+        editor.apply()
     }
 
     fun reload(context: Context) {
