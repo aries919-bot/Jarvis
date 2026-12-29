@@ -292,6 +292,29 @@ internal object MainUiSheets {
         }
     }
 
+    private fun searchIcon(key: String): String = when (key) {
+        "newchat" -> "jplus"
+        "page:0" -> "home"
+        "page:1" -> "jmic"
+        "page:2" -> "reminder"
+        "page:4" -> "jgear"
+        "page:5" -> "star"
+        "career" -> "career"
+        "kpss" -> "kpss"
+        "finance" -> "market"
+        "media" -> "media"
+        "news" -> "career_news"
+        "tool:today" -> "today"
+        "tool:budget" -> "budget"
+        "tool:weather" -> "weather"
+        "tool:agenda" -> "agenda"
+        "tool:summary" -> "summarize"
+        "tool:letter" -> "letter"
+        "tool:study" -> "study"
+        "tool:dossier" -> "dossier"
+        else -> "file"
+    }
+
     fun showSearchSheet(ctx: Context, entries: List<GlobalSearch.Entry>, onPick: (GlobalSearch.Entry) -> Unit): Dialog {
         return UiEffects.showBottomSheet(ctx, "Ara") { body, dlg ->
             body.removeAllViews()
@@ -307,7 +330,7 @@ internal object MainUiSheets {
                         group = e.group
                         results.addView(Ui.section(ctx, group))
                     }
-                    val row = Ui.listRow(ctx, "dot", e.title, e.subtitle, null) {
+                    val row = Ui.listRow(ctx, searchIcon(e.key), e.title, e.subtitle, null) {
                         dlg.dismiss()
                         onPick(e)
                     }

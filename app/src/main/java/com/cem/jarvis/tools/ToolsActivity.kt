@@ -7,6 +7,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import com.cem.jarvis.Tok
+import com.cem.jarvis.FinanceActivity
+import com.cem.jarvis.CareerActivity
 import android.net.Uri
 import android.os.Bundle
 import android.os.CountDownTimer
@@ -369,8 +372,45 @@ class ToolsActivity : Activity() {
         })
     }
 
+    /** AI Studio'daki dörtlü sayı kutuları. */
+    private fun statTiles(today: String) {
+        val reminders = runCatching { Reminders.upcoming(this).size }.getOrDefault(0)
+        val tracked = runCatching { CareerLocalStore.getListingsOrdered(this, 500).count { it.saved } }.getOrDefault(0)
+        val alerts = runCatching {
+            val a = JSONArray(prefs.getString("finance_alerts", "[]"))
+            (0 until a.length()).count { a.optJSONObject(it)?.optBoolean("fired") == false }
+        }.getOrDefault(0)
+        val focus = runCatching {
+            JSONObject(prefs.getString(ToolJson.KEY_FOCUS_LOG, "{}") ?: "{}").optInt(today)
+        }.getOrDefault(0)
+
+        fun tile(label: String, value: String, onClick: () -> Unit) = Ui.column(this).apply {
+            background = Ui.pressable(context, Ui.cardBg(context), Tok.R_CARD)
+            setPadding(Ui.dp(context, 16), Ui.dp(context, 14), Ui.dp(context, 16), Ui.dp(context, 14))
+            addView(Ui.text(context, label, 12f, Pal.MUTED))
+            addView(Ui.text(context, value, 22f, Pal.TEXT, true))
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+
+        fun pair(left: View, right: View) = add(Ui.row(this).apply {
+            addView(left, LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = Ui.dp(context, 10) })
+            addView(right, LinearLayout.LayoutParams(0, -1, 1f))
+        }, 10)
+
+        pair(
+            tile("Aktif Hatırlatma", "$reminders") { open(PAGE_AGENDA) },
+            tile("Takipteki İlan", "$tracked") { startActivity(Intent(this, CareerActivity::class.java)) }
+        )
+        pair(
+            tile("Aktif Fiyat Alarmı", "$alerts") { startActivity(Intent(this, FinanceActivity::class.java)) },
+            tile("Odak Oturumu", "$focus") { open(PAGE_AGENDA, 2) }
+        )
+    }
+
     private fun todayPage() {
         val today = Days.today()
+        statTiles(today)
         section("Bugün · ${Days.pretty(today)}")
         val events = events().filter { it.dateIso == today }
         if (events.isEmpty()) card("Bugün için kayıtlı görev, hatırlatma veya son başvuru yok.")

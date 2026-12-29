@@ -129,7 +129,11 @@ def drawer():
     for i, item in enumerate(menu):
         try:
             launch()
-            ok = tap("Menü") and (tap(item, scrolls=3) or tap(item, exact=False, scrolls=2))
+            ok = tap("Menü")
+            if i == 0:
+                time.sleep(1)
+                shot("cekmece")
+            ok = ok and (tap(item, scrolls=3) or tap(item, exact=False, scrolls=2))
             time.sleep(2)
             shot(f"menu{i}")
             check(f"menü: {item}", ok and alive(), "" if ok else "menüde bulunamadı. Ekran:\n" + screen_text()[:1500])

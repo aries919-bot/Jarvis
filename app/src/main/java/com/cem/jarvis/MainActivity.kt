@@ -619,6 +619,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             topMargin = dp(4)
             bottomMargin = dp(6)
         })
+        updateWave()
 
         val bar = Ui.row(this).apply {
             background = Ui.cardBg(this@MainActivity, Tok.R_SHEET)
@@ -699,7 +700,12 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     /** Sohbette bostayken dalga seridi gizlenir; alan mesajlara kalir. */
     private fun updateWave() {
         if (!::wave.isInitialized) return
-        wave.visibility = if (chatOpen && orbState == 0) View.GONE else View.VISIBLE
+        // Web sürümünde olduğu gibi dalga yalnız dinlerken ve konuşurken görünür.
+        wave.visibility = when {
+            orbState != 0 -> View.VISIBLE
+            chatOpen -> View.GONE
+            else -> View.INVISIBLE
+        }
     }
 
     private fun openChat() {
