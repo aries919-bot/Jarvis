@@ -39,6 +39,7 @@ import com.cem.jarvis.Store
 import com.cem.jarvis.ThemeManager
 import com.cem.jarvis.Ui
 import com.cem.jarvis.UltraBackdropView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
