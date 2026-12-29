@@ -45,7 +45,8 @@ object StudyLogic {
 
     private const val EDEVLET = "https://www.turkiye.gov.tr/"
     val DEFAULT_DOCS = listOf(
-        Doc("diploma", "Mezuniyet belgesi / diploma", EDEVLET + "meb-lise-mezuniyet-belgesi-sorgulama", false),
+        Doc("lise", "Lise mezuniyet belgesi", EDEVLET + "milli-egitim-lise-mezuniyet-belgesi-sorgulama", false),
+        Doc("universite", "Üniversite mezun belgesi", EDEVLET + "yuksekogretim-mezun-belgesi-sorgulama", false),
         Doc("kpss", "KPSS / EKPSS sonuç belgesi", "https://ais.osym.gov.tr/", false),
         Doc("adli", "Adli sicil kaydı", EDEVLET + "adli-sicil-kaydi", false),
         Doc("ikamet", "Yerleşim yeri (ikametgâh) belgesi", EDEVLET + "nvi-yerlesim-yeri-ve-diger-adres-belgesi-sorgulama", false),

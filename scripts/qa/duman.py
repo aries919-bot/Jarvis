@@ -166,7 +166,7 @@ def flows():
     time.sleep(1)
     shot("dosya")
     text = screen_text()
-    check("belge işaretleme", ok and "1/10 belge hazır" in text, text[:1500])
+    check("belge işaretleme", ok and "1/11 belge hazır" in text, text[:1500])
     ok = tap("Notlar") and type_into("Kurum veya mülakat", "DSI notu") and tap("Notu kaydet")
     text = screen_text()
     check("kurum notu", ok and "DSI notu" in text, text[:1500])
