@@ -1227,12 +1227,12 @@ class FinanceActivity : Activity() {
             "Önceki kapanış: " + (quote.previousClose?.let { formatPriceOrDash(it) } ?: "--") + "\n" +
             "Veri zamanı: " + quoteTimeLabel(quote.timestampSeconds, quote.stale) + "\n\n" +
             "Kaynak: Finnhub. Bu bilgi yatırım tavsiyesi değildir; fiyat gecikmeli olabilir."
-        AlertDialog.Builder(this).setTitle(quote.symbol).setMessage(message)
+        Ui.alert(this).setTitle(quote.symbol).setMessage(message)
             .setPositiveButton("Kapat", null).show()
     }
 
     private fun chooseAlert(key: String, title: String) {
-        AlertDialog.Builder(this).setTitle("$title fiyat alarmı")
+        Ui.alert(this).setTitle("$title fiyat alarmı")
             .setItems(arrayOf("Hedefin üzerine çıkınca", "Hedefin altına düşünce")) { _, index ->
                 enterAlertThreshold(key, title, if (index == 0) "above" else "below")
             }.setNegativeButton("Vazgeç", null).show()
@@ -1245,7 +1245,7 @@ class FinanceActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setSingleLine(true)
         }
-        AlertDialog.Builder(this).setTitle(if (direction == "above") "Üst eşik" else "Alt eşik")
+        Ui.alert(this).setTitle(if (direction == "above") "Üst eşik" else "Alt eşik")
             .setMessage("$title için fiyat sınırını gir.")
             .setView(input)
             .setPositiveButton("Alarmı kaydet") { _, _ ->

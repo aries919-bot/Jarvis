@@ -735,7 +735,7 @@ internal object CareerFeatureSheets {
                 if (provinces.isEmpty()) {
                     load()
                 } else {
-                    android.app.AlertDialog.Builder(activity)
+                    Ui.alert(activity)
                         .setTitle("Kurs ili")
                         .setItems(provinces.toTypedArray()) { _, index ->
                             prefs.edit().putString(CareerCourses.PREF_CITY, provinces[index]).apply()

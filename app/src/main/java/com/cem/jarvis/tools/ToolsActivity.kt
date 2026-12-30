@@ -209,7 +209,7 @@ class ToolsActivity : Activity() {
         add(Ui.listRow(this, icon, title, sub, null, onClick), 6)
 
     private fun confirm(message: String, action: () -> Unit) {
-        AlertDialog.Builder(this).setMessage(message)
+        Ui.alert(this).setMessage(message)
             .setPositiveButton("Evet") { _, _ -> action() }
             .setNegativeButton("Vazgeç", null).show()
     }
@@ -437,14 +437,14 @@ class ToolsActivity : Activity() {
         row(
             "Bu ay net: ${Budget.format(summary.net)}",
             "Gelir ${Budget.format(summary.income)} · Gider ${Budget.format(summary.expense)}",
-            "market"
+            "budget"
         ) { open(PAGE_BUDGET) }
         val city = city()
         val cached = cachedForecast(city)
         row(
             if (cached == null) "Hava durumu" else "${city.name}: ${cached.first.now.temp.toInt()}° ${WeatherData.describe(cached.first.now.code)}",
             if (cached == null) "Görmek için dokun" else "Ölçüm ${clock(cached.second)}",
-            "globe"
+            "weather"
         ) { open(PAGE_WEATHER) }
     }
 
@@ -505,7 +505,7 @@ class ToolsActivity : Activity() {
         var category = categories.first()
         val categoryButton = Ui.button(this, "Kategori: $category") {}
         categoryButton.setOnClickListener {
-            AlertDialog.Builder(this).setItems(categories.toTypedArray()) { _, i ->
+            Ui.alert(this).setItems(categories.toTypedArray()) { _, i ->
                 category = categories[i]
                 categoryButton.text = "Kategori: $category"
             }.show()
@@ -550,7 +550,7 @@ class ToolsActivity : Activity() {
 
     private fun askLimit(category: String, current: Long?) {
         val input = field("Aylık limit (boş: kaldır)", current?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString().replace('.', ',') }.orEmpty(), number = true)
-        AlertDialog.Builder(this).setTitle(category).setView(input)
+        Ui.alert(this).setTitle(category).setView(input)
             .setPositiveButton("Kaydet") { _, _ ->
                 val raw = input.text.toString().trim()
                 val value = Budget.parseAmount(raw)
@@ -671,7 +671,7 @@ class ToolsActivity : Activity() {
         val repeat = Ui.button(this, "Tekrar: ${rule.label}") {}
         repeat.setOnClickListener {
             val values = Recurrence.values()
-            AlertDialog.Builder(this).setItems(values.map { it.label }.toTypedArray()) { _, i ->
+            Ui.alert(this).setItems(values.map { it.label }.toTypedArray()) { _, i ->
                 rule = values[i]
                 repeat.text = "Tekrar: ${rule.label}"
             }.show()
@@ -811,7 +811,7 @@ class ToolsActivity : Activity() {
     private fun weatherPage() {
         val p = city()
         add(Ui.button(this, "İl: ${p.name} (değiştir)") {
-            AlertDialog.Builder(this).setItems(Provinces.all.map { it.name }.toTypedArray()) { _, i ->
+            Ui.alert(this).setItems(Provinces.all.map { it.name }.toTypedArray()) { _, i ->
                 prefs.edit().putString(ToolJson.KEY_CITY, Provinces.all[i].name).apply()
                 weatherStatus = ""
                 render()
@@ -828,7 +828,7 @@ class ToolsActivity : Activity() {
                 row(
                     "${Days.pretty(it.dateIso)} · ${WeatherData.describe(it.code)}",
                     "${it.min.toInt()}° / ${it.max.toInt()}° · yağış olasılığı %${it.rain}",
-                    "globe", null
+                    "weather", null
                 )
             }
         }
@@ -962,7 +962,7 @@ class ToolsActivity : Activity() {
             setPadding(dp(24), dp(12), dp(24), 0)
             textSize = 16f
         }
-        val dialog = AlertDialog.Builder(this).setTitle(q.question).setView(body)
+        val dialog = Ui.alert(this).setTitle(q.question).setView(body)
             .setPositiveButton("Kapat", null).create()
         val countdown = object : CountDownTimer(q.seconds * 1000L, 500) {
             override fun onTick(left: Long) {

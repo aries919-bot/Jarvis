@@ -233,6 +233,81 @@ def flows():
     check("sohbet: mesaj gönderme", ok and alive(), screen_text()[:800])
 
 
+PREFS = f"/data/data/{PKG}/shared_prefs/j.xml"
+
+
+def set_look(mode, scale):
+    """Tema ve yazı boyutunu tercih dosyasına yazar (dosyanın sahibi değişmesin diye üstüne yazılır)."""
+    sh(f"am force-stop {PKG}")
+    xml = sh(f"cat {PREFS}")
+    if "</map>" not in xml:
+        return False
+    xml = re.sub(r'\s*<string name="aries_(theme_mode|font_scale|accent_choice)">[^<]*</string>', "", xml)
+    extra = (f'<string name="aries_theme_mode">{mode}</string>'
+             f'<string name="aries_font_scale">{scale}</string>')
+    open("/tmp/j.xml", "w").write(xml.replace("</map>", extra + "</map>"))
+    adb("push", "/tmp/j.xml", "/data/local/tmp/j.xml")
+    sh(f"cat /data/local/tmp/j.xml > {PREFS}")
+    return True
+
+
+def look():
+    """Açık tema + çok büyük yazı: her ana ekran açılıyor mu, görüntüsü nasıl."""
+    for mode, scale, tag in (("light", "xlarge", "acik"), ("ultra_purple", "xlarge", "buyuk")):
+        adb("logcat", "-c")
+        ok = set_look(mode, scale)
+        launch()
+        shot(f"{tag}-ana")
+        tap("Menü")
+        time.sleep(1)
+        shot(f"{tag}-cekmece")
+        for page in ("today", "budget", "dossier", "agenda"):
+            tool(page)
+            shot(f"{tag}-{page}")
+        tool("weather")
+        time.sleep(3)
+        if tap("değiştir", exact=False, scrolls=0):
+            shot(f"{tag}-diyalog")
+        pages = ["CareerActivity", "FinanceActivity", "NewsActivity"] if tag == "acik" else ["CareerActivity"]
+        for name in pages:
+            activity(name)
+            time.sleep(6)
+            shot(f"{tag}-{name}")
+        check(f"görünüm: {mode} + {scale}", ok and not crashes(), crashes() or "")
+    set_look("ultra_purple", "normal")
+
+
+def rotation():
+    tool("budget")
+    type_into("Tutar", "77")
+    sh("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
+    time.sleep(3)
+    shot("yatay")
+    check("döndürme: yazılan korunuyor", alive() and "77" in screen_text(), screen_text()[:800])
+    sh("settings put system user_rotation 0")
+    time.sleep(2)
+
+
+def reminder():
+    """Sohbetten hatırlatma kurulur; bildirim gerçekten geliyor mu."""
+    launch()
+    hour, minute = (int(x) for x in sh("date +%H:%M").strip().split(":"))
+    total = (hour * 60 + minute + 2) % 1440
+    ok = type_into("Aries'e yaz", f"takvime saat {total // 60:02d}:{total % 60:02d} su ic ekle")
+    ok = ok and tap("Gönder", scrolls=0)
+    time.sleep(4)
+    launch()
+    found, start = False, time.time()
+    while ok and not found and time.time() - start < 200:
+        time.sleep(10)
+        found = "Zamanı geldi" in sh("dumpsys notification --noredact")
+    sh("cmd statusbar expand-notifications")
+    time.sleep(2)
+    shot("bildirim")
+    sh("cmd statusbar collapse")
+    check("hatırlatma: bildirim geliyor", found, sh("dumpsys alarm | grep -i jarvis | head -5"))
+
+
 def activity(name):
     sh(f"am force-stop {PKG}")
     sh(f"am start -W -n {PKG}/.{name}")
@@ -330,7 +405,11 @@ def main():
     launch()
     shot("acilis")
     check("açılış", alive(), screen_text()[:800])
-    if sys.argv[1:] == ["ilan"]:
+    if sys.argv[1:] == ["gorunum"]:
+        rotation()
+        reminder()
+        look()
+    elif sys.argv[1:] == ["ilan"]:
         search()
     else:
         drawer()
@@ -339,6 +418,9 @@ def main():
         crawl("CareerActivity", 40)
         crawl("FinanceActivity", 12)
         crawl("NewsActivity", 8)
+        rotation()
+        reminder()
+        look()
         monkey()
     failed = [r for r in results if not r[1]]
     print(f"\nOZET: {len(results) - len(failed)}/{len(results)} gecti")

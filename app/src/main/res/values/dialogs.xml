@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Ui.alert ile açılan diyaloglar. -->
+    <style name="AriesAlert" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/aries_dialog_bg</item>
+        <item name="android:textColorPrimary">#F5F3FF</item>
+        <item name="android:textColorSecondary">#B8AEDC</item>
+        <item name="android:textColorAlertDialogListItem">#F5F3FF</item>
+        <item name="android:colorAccent">#C4B5FD</item>
+    </style>
+    <style name="AriesAlertLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/aries_dialog_bg_light</item>
+        <item name="android:textColorPrimary">#0F172A</item>
+        <item name="android:textColorSecondary">#475569</item>
+        <item name="android:textColorAlertDialogListItem">#0F172A</item>
+        <item name="android:colorAccent">#6D28D9</item>
+    </style>
+    <style name="AriesDarkWidgets">
+        <item name="android:textColorPrimary">#F5F3FF</item>
+        <item name="android:textColorSecondary">#B8AEDC</item>
+        <item name="android:colorAccent">#8B5CF6</item>
+    </style>
+    <style name="AriesLightWidgets">
+        <item name="android:textColorPrimary">#0F172A</item>
+        <item name="android:textColorSecondary">#475569</item>
+        <item name="android:colorAccent">#6D28D9</item>
+    </style>
+</resources>

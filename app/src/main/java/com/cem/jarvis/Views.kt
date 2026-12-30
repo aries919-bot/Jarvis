@@ -469,6 +469,11 @@ object Ui {
         )
     }
 
+    /** Sistem diyaloğu yerine Aries renkli diyalog. */
+    fun alert(ctx: Context): android.app.AlertDialog.Builder = android.app.AlertDialog.Builder(
+        ctx, if (ThemeManager.current.isLight) R.style.AriesAlertLight else R.style.AriesAlert
+    )
+
     fun column(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
     }
@@ -852,7 +857,7 @@ object Ui {
                     setBackgroundColor(t.card)
                     addView(big)
                 }
-                android.app.AlertDialog.Builder(ctx).setView(sv).setPositiveButton("Kapat", null).show()
+                Ui.alert(ctx).setView(sv).setPositiveButton("Kapat", null).show()
             })
             if (onSpeak != null) row.addView(act("Oku") { onSpeak() })
             if (onVote != null) {
@@ -890,7 +895,7 @@ object Ui {
             if (sources.isNotEmpty()) {
                 row.addView(act("Kaynak (" + sources.size + ")") {
                     val names = sources.map { it.first }.toTypedArray()
-                    android.app.AlertDialog.Builder(ctx).setTitle("Kaynaklar").setItems(names) { _, w ->
+                    Ui.alert(ctx).setTitle("Kaynaklar").setItems(names) { _, w ->
                         ExternalLinks.openExternalHttpsUrl(ctx, sources[w].second)
                     }.show()
                 })

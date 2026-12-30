@@ -29,9 +29,7 @@ class CareerNewsVerificationUi(
         sourceUrl: String,
         collectedAtMillis: Long,
         firstSeenAtMillis: Long
-    ): Button = Button(activity).apply {
-        text = "İddia ve kanıtları incele"
-        minHeight = dp(48)
+    ): Button = Ui.button(activity, "İddia ve kanıtları incele") {}.apply {
         setOnClickListener {
             val record = store.getOrCreate(
                 headline = headline,
@@ -54,7 +52,7 @@ class CareerNewsVerificationUi(
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         val scroll = ScrollView(activity).apply { addView(body) }
-        val dialog = AlertDialog.Builder(activity)
+        val dialog = Ui.alert(activity)
             .setTitle("Haber doğrulama")
             .setView(scroll)
             .setPositiveButton("Kapat", null)
@@ -132,7 +130,7 @@ class CareerNewsVerificationUi(
 
     private fun promptNewClaim(record: CareerNewsVerificationRecord, parent: AlertDialog) {
         val input = editText("Tek bir doğrulanabilir iddia yaz", multiline = true)
-        AlertDialog.Builder(activity)
+        Ui.alert(activity)
             .setTitle("İddia ekle")
             .setMessage("Örnek: Kurum 12 teknisyen alacağını duyurdu. Birden fazla iddiayı tek cümlede birleştirme.")
             .setView(input)
@@ -174,7 +172,7 @@ class CareerNewsVerificationUi(
         fields.addView(url)
         fields.addView(excerpt)
         fields.addView(publishedAt)
-        AlertDialog.Builder(activity)
+        Ui.alert(activity)
             .setTitle("Kanıt ekle")
             .setMessage("Birincil kaynak seçilirse bağlantı kurum/işveren izin listesinde olmalı. Arama snippet'i tek başına birincil kanıt değildir.")
             .setView(fields)
@@ -212,12 +210,12 @@ class CareerNewsVerificationUi(
     ) {
         val labels = arrayOf("Destekleniyor · CONFIRM", "Çürütülüyor · REFUTE", "Sonuçsuz · INCONCLUSIVE")
         val decisions = CareerHumanReviewDecision.values()
-        AlertDialog.Builder(activity)
+        Ui.alert(activity)
             .setTitle("İnsan incelemesi")
             .setMessage("Karar gerekçe ve UTC zamanıyla saklanır. Kanıt yoksa veya birincil kaynak uygun değilse doğrulanmış sonucu oluşmaz.")
             .setItems(labels) { _, which ->
                 val note = editText("Neden bu kararı verdiğini açıkla", multiline = true)
-                AlertDialog.Builder(activity)
+                Ui.alert(activity)
                     .setTitle("İnceleme gerekçesi")
                     .setView(note)
                     .setNegativeButton("Vazgeç", null)
@@ -258,7 +256,7 @@ class CareerNewsVerificationUi(
         fields.addView(revisedText)
         fields.addView(explanation)
         fields.addView(sourceUrl)
-        AlertDialog.Builder(activity)
+        Ui.alert(activity)
             .setTitle("İddiayı düzelt")
             .setMessage("Eski metin, kanıtlar ve insan incelemesi silinmez; düzeltme geçmişine taşınır. Yeni iddia yeniden kanıt ve inceleme bekler.")
             .setView(fields)
@@ -334,18 +332,14 @@ class CareerNewsVerificationUi(
         parent.addView(TextView(activity).apply {
             text = value
             textSize = size.toFloat()
-            setTextColor(0xFF26384D.toInt())
+            setTextColor(android.graphics.Color.parseColor(Pal.TEXT))
             if (bold) setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(5), 0, dp(5))
         })
     }
 
     private fun addButton(parent: LinearLayout, title: String, action: () -> Unit) {
-        parent.addView(Button(activity).apply {
-            text = title
-            minHeight = dp(48)
-            setOnClickListener { action() }
-        }, LinearLayout.LayoutParams(
+        parent.addView(Ui.button(activity, title, action), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(3); bottomMargin = dp(3) })

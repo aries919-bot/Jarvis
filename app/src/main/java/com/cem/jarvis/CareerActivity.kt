@@ -498,7 +498,7 @@ class CareerActivity : Activity() {
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = Ui.alert(this)
             .setTitle("Konum seç")
             .setView(wrapper)
             .setNegativeButton("Vazgeç", null)
@@ -909,7 +909,7 @@ class CareerActivity : Activity() {
 
     private fun showSearchReminderDialog(item: SavedCareerSearch) {
         val choices = arrayOf("1 gün sonra kontrol hatırlat", "3 gün sonra kontrol hatırlat")
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Arama hatırlatıcısı")
             .setItems(choices) { _, which ->
                 val days = if (which == 0) 1 else 3
@@ -1275,7 +1275,7 @@ class CareerActivity : Activity() {
             params(-1, dp(48), 0, 0, 0, 4))
         if (!importedGuideText.isNullOrBlank()) {
             qualCard.addView(button("Aktarılan kılavuzu cihazdan sil") {
-                AlertDialog.Builder(this)
+                Ui.alert(this)
                     .setTitle("Kılavuz silinsin mi?")
                     .setMessage("Yalnızca Aries’in cihazda sakladığı kılavuz metni silinecek.")
                     .setNegativeButton("Vazgeç", null)
@@ -3696,7 +3696,7 @@ class CareerActivity : Activity() {
                     }, params(-1, dp(48), 0, 0, 0, 6))
                     body.addView(button("Başlangıç CV taslağını yeniden yükle") {
                         dlg.dismiss()
-                        AlertDialog.Builder(this@CareerActivity)
+                        Ui.alert(this@CareerActivity)
                             .setTitle("CV taslağını yenile")
                             .setMessage("Mevcut CV metninin yerine bilinen eğitim ve teknik bilgilerinle hazırlanmış başlangıç taslağı yazılacak. Devam edilsin mi?")
                             .setNegativeButton("Vazgeç", null)
@@ -4044,7 +4044,7 @@ class CareerActivity : Activity() {
         } else {
             "Tamamlanması gereken alanlar:\n\n" + items.joinToString("\n") { "• $it" }
         }
-        AlertDialog.Builder(this).setTitle("CV kontrolü").setMessage(message)
+        Ui.alert(this).setTitle("CV kontrolü").setMessage(message)
             .setPositiveButton("Düzenle", null).show()
     }
     private fun saveCv(showToast: Boolean = true) {
@@ -5978,7 +5978,7 @@ class CareerActivity : Activity() {
                         setText(if (!clipIsPage && clip.startsWith("https://")) clip else "")
                         setSingleLine(true)
                     }
-                    android.app.AlertDialog.Builder(this)
+                    Ui.alert(this)
                         .setTitle("Kadro tablosu eki")
                         .setMessage(
                             if (clipIsPage) "Panoda Kariyer Kapısı sayfa metni var. Boş bırakıp Oku'ya basarsan o kullanılır."
@@ -7349,7 +7349,7 @@ class CareerActivity : Activity() {
                 val summary = CareerCvSections.sections.indices.joinToString("\n") { i ->
                     "• ${CareerCvSections.sections[i].label}: ${if (values[i].isBlank()) "boş" else "dolu"}"
                 }
-                AlertDialog.Builder(this)
+                Ui.alert(this)
                     .setTitle("CV alanlara yerleştirilsin mi?")
                     .setMessage(
                         summary + "\n\nMevcut CV metninin yerine geçer (eskisi yedeklenir). Sonra bölümleri kontrol et." +
@@ -7541,7 +7541,7 @@ class CareerActivity : Activity() {
             }
             "$label · " + it.category + " · " + it.name
         }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Takip edilen kaynaklar")
+        Ui.alert(this).setTitle("Takip edilen kaynaklar")
             .setItems(names) { _, which ->
                 safeOpenUrl(sources[which].url, "Kaynak açılamadı.")
             }.setNegativeButton("Kapat", null).show()
@@ -7686,7 +7686,7 @@ class CareerActivity : Activity() {
         }, params(-1, dp(48), 0, 5, 0, 0))
         content.addView(historicScore, params(-1, -2, 0, 0, 0, 12))
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = Ui.alert(this)
             .setTitle("Kadro radarı")
             .setView(scroll)
             .setPositiveButton("Kapat", null)
@@ -7719,7 +7719,7 @@ class CareerActivity : Activity() {
             listOf("bulut", "groq", "gemini", "mistral")).distinct().filter { !keys[it].isNullOrBlank() }
         if (order.isEmpty()) { toast("AI sağlayıcısı ayarlı değil."); return }
         val outgoing = Privacy.sanitizeCloudText(request.prompt)
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Bu metin AI'a gönderilsin mi?")
             .setMessage(outgoing)
             .setNegativeButton("Vazgeç", null)
@@ -7736,7 +7736,7 @@ class CareerActivity : Activity() {
                         if (result == null || result == CareerCvSections.join(CareerCvSections.split(before))) {
                             toast("AI bir değişiklik önermedi.")
                         } else if (cv.text.toString() == before) {
-                            AlertDialog.Builder(this)
+                            Ui.alert(this)
                                 .setTitle("Yeni yerleşim")
                                 .setMessage(result)
                                 .setNegativeButton("Vazgeç", null)
@@ -7801,7 +7801,7 @@ class CareerActivity : Activity() {
     private fun confirmReview(hit: Net.Hit) {
         val classification = CareerContentClassifier.classify(hit.title, hit.snippet, hit.url)
         if (!classification.isJobListing) {
-            AlertDialog.Builder(this)
+            Ui.alert(this)
                 .setTitle("Bu kayıt iş ilanı olarak değerlendirilmeyecek")
                 .setMessage(classification.label + "\n\n" + classification.reason +
                     "\n\nBu kayıt Haberler sayfasında tutulur. CV uygunluk değerlendirmesi yalnızca iş ilanı adaylarında açılır.")
@@ -7813,7 +7813,7 @@ class CareerActivity : Activity() {
         val cvText = if (::cv.isInitialized) cv.text.toString().trim()
             else prefs.getString("career_cv", buildDefaultCvText()).orEmpty().trim()
         if (cvText.isBlank()) { toast("Önce CV metnini ekle."); renderPage(CareerTabMapper.TAB_CV); return }
-        AlertDialog.Builder(this).setTitle("İlan ve işveren araştırılsın mı?")
+        Ui.alert(this).setTitle("İlan ve işveren araştırılsın mı?")
             .setMessage(
                 "Onay verirsen kişisel iletişim bilgileri maskelenmiş CV'n, ilan metni ve bağlantısı yapılandırılmış AI sağlayıcısına (Aries Bulut veya ekli anahtarlar) gönderilir. Ayrıca ilan sayfasının açılıp açılmadığı, yönlendirme adresi, sayfadaki işveren bilgisi, şirketin web kaynakları ve bulunabilirse ticaret sicili/MERSİS arama sonuçları araştırılır.\n\n" +
                     "Arama sonuçları şirketin hukuken kayıtlı olduğunu tek başına kanıtlamaz. Eksik CV alanları kesin ret sebebi sayılmaz; bilgi yetersiz olarak gösterilir."
@@ -7851,7 +7851,7 @@ class CareerActivity : Activity() {
                 addView(label("Kaynak sayfası, işveren ve şirket bilgileri kontrol ediliyor. Ardından CV şartlarla karşılaştırılacak.", 12f, false, muted))
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        val progressDialog = AlertDialog.Builder(this)
+        val progressDialog = Ui.alert(this)
             .setTitle("Aries · derin ilan incelemesi")
             .setView(loading)
             .setCancelable(false)
@@ -7950,7 +7950,7 @@ class CareerActivity : Activity() {
             text = android.text.Html.fromHtml(markdownToHtml(markdown), android.text.Html.FROM_HTML_MODE_COMPACT)
         }
         scroll.addView(textView, android.view.ViewGroup.LayoutParams(-1, -2))
-        val dialog = AlertDialog.Builder(this)
+        val dialog = Ui.alert(this)
             .setTitle("İlan ve şirket değerlendirmesi")
             .setView(scroll)
             .setPositiveButton("Kapat", null)
@@ -8274,7 +8274,7 @@ class CareerActivity : Activity() {
     }
 
     private fun chooseJobStatus(url: String, current: String) {
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Başvuru durumunu güncelle")
             .setSingleChoiceItems(applicationStatuses.toTypedArray(), applicationStatuses.indexOf(current).coerceAtLeast(0)) { dialog, which ->
                 dialog.dismiss()
@@ -8292,7 +8292,7 @@ class CareerActivity : Activity() {
             "Tarih ve saat seç",
             "Hatırlatmayı iptal et"
         )
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Başvuru takip hatırlatması")
             .setMessage("Hatırlatmalar Android pil ve bildirim ayarlarına göre birkaç dakika gecikebilir.")
             .setItems(choices) { _, which ->
@@ -8396,7 +8396,7 @@ class CareerActivity : Activity() {
             minLines = 4
             maxLines = 10
         }
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Başvuru notu")
             .setMessage("Bu notlar yalnızca bu cihazda saklanır.\n" + title)
             .setView(noteInput)
@@ -8765,7 +8765,7 @@ class CareerActivity : Activity() {
     }
 
     private fun confirmDeleteJob(url: String, title: String) {
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("İlan takip listesinden çıkarılsın mı?")
             .setMessage(title)
             .setNegativeButton("Vazgeç", null)
@@ -9078,7 +9078,7 @@ class CareerActivity : Activity() {
                 }
             )
         }
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("CV’ye aktarılacak metni incele")
             .setView(content)
             .setNegativeButton("Vazgeç", null)
@@ -9145,7 +9145,7 @@ class CareerActivity : Activity() {
             if (warnings.isNotBlank()) append("\n\n" + warnings)
             append("\n\nPDF metni yalnızca bu cihazda saklanır. Kaynak ve nitelik kodları otomatik doğrulanmaz.")
         }
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Kılavuz metni çıkarıldı")
             .setMessage(message)
             .setNegativeButton("Vazgeç", null)
@@ -9174,7 +9174,7 @@ class CareerActivity : Activity() {
             setSingleLine(true)
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Kılavuzda nitelik kodu ara")
             .setMessage("Yalnızca aktardığın PDF metninde arama yapılır. Sonucu ilgili sayfadaki resmî tabloyla karşılaştır.")
             .setView(codeInput)
@@ -9188,7 +9188,7 @@ class CareerActivity : Activity() {
                         "Sayfa " + (item.page?.toString() ?: "?") + "\n" + item.excerpt
                     }
                 }
-                AlertDialog.Builder(this)
+                Ui.alert(this)
                     .setTitle("Nitelik kodu arama sonucu")
                     .setMessage(message)
                     .setPositiveButton("Kapat", null)

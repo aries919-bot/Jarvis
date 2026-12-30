@@ -818,7 +818,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         names.add("Bluetooth ayarlarını aç")
         acts.add { safeStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Bluetooth ayarları açılamadı.") }
         val box = android.widget.LinearLayout(this); box.orientation = android.widget.LinearLayout.VERTICAL; box.background = Ui.rounded(Pal.CARD, Pal.LINE, dp(Tok.R_CARD + 6).toFloat()); box.setPadding(dp(22), dp(18), dp(22), dp(10))
-        val dlg = android.app.AlertDialog.Builder(this).setView(box).create()
+        val dlg = Ui.alert(this).setView(box).create()
         val ttl = android.widget.TextView(this); ttl.text = "Ses çıkışı"; ttl.setTextColor(android.graphics.Color.parseColor(Pal.WHITE)); ttl.textSize = Tok.T_TITLE; ttl.setPadding(0, 0, 0, dp(6)); box.addView(ttl)
         for (i in names.indices) { val tv = android.widget.TextView(this); tv.text = names[i]; tv.setTextColor(android.graphics.Color.parseColor(Pal.TEXT)); tv.textSize = 16f; tv.minHeight = dp(Tok.MIN_TOUCH_DP); tv.gravity = Gravity.CENTER_VERTICAL; tv.setPadding(0, dp(10), 0, dp(10)); tv.setOnClickListener { dlg.dismiss(); acts[i]() }; box.addView(tv) }
         dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)); dlg.show()
@@ -859,7 +859,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     }
 
     private fun plusMenu() {
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setItems(arrayOf("Dosya ekle", "Yeni sohbet", "Hatırlatıcılar ve görevler")) { _, i ->
                 when (i) {
                     0 -> showPage(3)
@@ -1327,7 +1327,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
             val items = (teams + "Seçimi kaldır").toTypedArray()
             val cur = FootballPreferences.getFavoriteTeam(store.prefs)
             val checkedIdx = teams.indexOfFirst { it.equals(cur, ignoreCase = true) }
-            AlertDialog.Builder(this)
+            Ui.alert(this)
                 .setTitle("Tutulan takım (Süper Lig)")
                 .setSingleChoiceItems(items, checkedIdx) { dlg, which ->
                     val chosen = if (which in teams.indices) teams[which] else ""
@@ -2143,7 +2143,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
 
     private fun confirm(msg: String, onYes: () -> Unit, onNo: () -> Unit) {
         if (isFinishing || isDestroyed) return
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setMessage(msg)
             .setPositiveButton("Evet") { _, _ -> onYes() }
             .setNegativeButton("Hayır") { _, _ -> onNo() }
@@ -2450,7 +2450,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         val values = arrayOf("auto", "gemini", "groq", "mistral")
         val labels = arrayOf("Otomatik (Bulut öncelikli)", "Gemini öncelikli", "Groq öncelikli", "Mistral öncelikli")
         val current = values.indexOf(orderLabel()).coerceAtLeast(0)
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Yapay zekâ öncelik sırası")
             .setSingleChoiceItems(labels, current) { dlg, which ->
                 store.put("order", values[which])
@@ -2605,7 +2605,7 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
     private fun requestCloudMemoryConsent(raw: String) {
         if (isFinishing || isDestroyed) return
         pendingFact = raw
-        AlertDialog.Builder(this)
+        Ui.alert(this)
             .setTitle("Aries Bulut hafıza izni")
             .setMessage("Hafıza komutunun içeriği Aries Bulut'a gönderilecek ve yanıt almak için bulut hizmeti tarafından işlenecek. İzin verirsen bu onay sonraki hafıza komutlarında da geçerli olur. İzni Ayarlar'dan kaldırabilirsin. Devam edilsin mi?")
             .setPositiveButton("İzin ver") { _, _ ->

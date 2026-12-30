@@ -357,6 +357,10 @@ object ThemeManager {
     }
 
     fun syncSystemBars(window: Window, tokens: ThemeTokens = current) {
+        // Sistem bileşenleri (metin, onay kutusu, liste) seçili temanın renklerini alır.
+        window.context.theme.applyStyle(
+            if (tokens.isLight) R.style.AriesLightWidgets else R.style.AriesDarkWidgets, true
+        )
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = tokens.isLight

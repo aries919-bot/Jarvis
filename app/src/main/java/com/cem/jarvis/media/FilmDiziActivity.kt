@@ -7,6 +7,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
+import com.cem.jarvis.R
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
@@ -71,7 +77,7 @@ class FilmDiziActivity : ComponentActivity() {
                     error = Ap.Red
                 )
             }
-            MaterialTheme(colorScheme = scheme) {
+            MaterialTheme(colorScheme = scheme, typography = ariesTypography) {
                 MediaRoot(onExit = { finish() }, resumeTick = resumeTick)
             }
         }
@@ -88,4 +94,23 @@ class FilmDiziActivity : ComponentActivity() {
         super.onConfigurationChanged(newConfig)
         ThemeManager.reload(this)
     }
+}
+
+/** Uygulamanın yazı tipi (Plus Jakarta Sans) Compose ekranlarında da kullanılır. */
+private val ariesTypography: Typography by lazy {
+    val family = FontFamily(
+        Font(R.font.jakarta_regular, FontWeight.Normal),
+        Font(R.font.jakarta_medium, FontWeight.Medium),
+        Font(R.font.jakarta_semibold, FontWeight.SemiBold),
+        Font(R.font.jakarta_bold, FontWeight.Bold)
+    )
+    val d = Typography()
+    fun TextStyle.aries() = copy(fontFamily = family)
+    Typography(
+        displayLarge = d.displayLarge.aries(), displayMedium = d.displayMedium.aries(), displaySmall = d.displaySmall.aries(),
+        headlineLarge = d.headlineLarge.aries(), headlineMedium = d.headlineMedium.aries(), headlineSmall = d.headlineSmall.aries(),
+        titleLarge = d.titleLarge.aries(), titleMedium = d.titleMedium.aries(), titleSmall = d.titleSmall.aries(),
+        bodyLarge = d.bodyLarge.aries(), bodyMedium = d.bodyMedium.aries(), bodySmall = d.bodySmall.aries(),
+        labelLarge = d.labelLarge.aries(), labelMedium = d.labelMedium.aries(), labelSmall = d.labelSmall.aries()
+    )
 }
