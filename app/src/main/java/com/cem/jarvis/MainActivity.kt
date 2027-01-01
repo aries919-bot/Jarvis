@@ -1635,6 +1635,15 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
         sideList.addView(drawerItem("career", "İş ve Kariyer") {
             closeSide(); startActivity(Intent(this, CareerActivity::class.java))
         })
+        fun suitableItem(label: String, sector: CareerSector) = drawerItem("career", label) {
+            closeSide()
+            startActivity(
+                Intent(this, CareerActivity::class.java)
+                    .putExtra(CareerActivity.EXTRA_SUITABLE_SECTOR, sector.name)
+            )
+        }
+        sideList.addView(suitableItem("Sana Uygun: Kamu", CareerSector.KAMU))
+        sideList.addView(suitableItem("Sana Uygun: Özel", CareerSector.OZEL))
         sideList.addView(drawerItem("kpss", "KPSS") {
             closeSide()
             startActivity(Intent(this, CareerActivity::class.java).putExtra(CareerActivity.EXTRA_OPEN_KPSS, true))
@@ -1765,6 +1774,10 @@ Not: MIUI pil optimizasyonu nedeniyle uygulama tam kapalıyken 'Hey Jarvis' uyku
                 Intent(this, tools).putExtra(com.cem.jarvis.tools.ToolsActivity.EXTRA_PAGE, key.removePrefix("tool:"))
             )
             key == "career" -> startActivity(Intent(this, CareerActivity::class.java))
+            key.startsWith("suitable:") -> startActivity(
+                Intent(this, CareerActivity::class.java)
+                    .putExtra(CareerActivity.EXTRA_SUITABLE_SECTOR, key.removePrefix("suitable:"))
+            )
             key == "kpss" -> startActivity(Intent(this, CareerActivity::class.java).putExtra(CareerActivity.EXTRA_OPEN_KPSS, true))
             key == "finance" -> startActivity(Intent(this, FinanceActivity::class.java))
             key == "media" -> startActivity(Intent(this, com.cem.jarvis.media.FilmDiziActivity::class.java))

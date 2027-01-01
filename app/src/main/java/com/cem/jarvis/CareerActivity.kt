@@ -24,6 +24,8 @@ import java.text.SimpleDateFormat
 class CareerActivity : Activity() {
     companion object {
         const val EXTRA_OPEN_KPSS = "open_kpss"
+        /** Menüden "Sana uygun" listesini açar; değer [CareerSector] adıdır. */
+        const val EXTRA_SUITABLE_SECTOR = "suitable_sector"
         private const val REQUEST_CV_PDF = 7321
         private const val REQUEST_KPSS_GUIDE_PDF = 7322
         private const val PREF_KPSS_GUIDE_TEXT = "kpss_imported_guide_text"
@@ -94,6 +96,8 @@ class CareerActivity : Activity() {
     /** İlanlar ekranında hedef/araç/özet bölümü açık mı (varsayılan kapalı: liste öne çıkar). */
     private var toolsPanelOpen = false
     private var searchSectorFilter = 0
+    /** "Sana uygun" sekmesinde Kamu/Özel seçimi; null = hepsi (başlıklarla ayrılır). */
+    private var suitableSector: CareerSector? = null
     private var hasSearchRun = false
     private var searchDiagnostic = ""
     private var searchFailure: String? = null
@@ -271,6 +275,11 @@ class CareerActivity : Activity() {
             val mapped = CareerTabMapper.mapLegacyTab(incomingLegacy)
             currentPage = mapped.tabIndex
             applicationsSegment = mapped.applicationsSegment
+        }
+        intent?.getStringExtra(EXTRA_SUITABLE_SECTOR)?.let { name ->
+            currentPage = CareerTabMapper.TAB_LISTINGS
+            searchTab = 0
+            suitableSector = CareerSector.entries.firstOrNull { it.name == name }
         }
 
         val shell = FrameLayout(this)
@@ -4648,6 +4657,42 @@ class CareerActivity : Activity() {
         parent.addView(horizontal, params(-1, dp(52), 0, 4, 0, 4))
     }
 
+    private val sectorCache = HashMap<String, CareerSector>()
+
+    private fun sectorOf(card: PreparedCardItem): CareerSector =
+        sectorCache.getOrPut("${card.hit.url}|${card.hit.title}|${card.recruitmentGroup}") {
+            CareerSector.of(
+                card.hit.title, card.hit.snippet, card.hit.url, card.categoryLabel, card.recruitmentGroup
+            )
+        }
+
+    private fun addSuitableSectorRow(
+        parent: LinearLayout,
+        cards: List<PreparedCardItem>,
+        onSelected: (CareerSector?) -> Unit
+    ) {
+        val horizontal = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val counts = cards.groupingBy { sectorOf(it) }.eachCount()
+        fun add(title: String, sector: CareerSector?) {
+            row.addView(chipButton(title, suitableSector == sector) { onSelected(sector) },
+                LinearLayout.LayoutParams(-2, dp(48)).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) })
+        }
+        add("Hepsi ${cards.size}", null)
+        CareerSector.entries.forEach { sector ->
+            val count = counts[sector] ?: 0
+            // "Belli değil" yalnız gerçekten varsa gösterilir.
+            if (sector != CareerSector.BELIRSIZ || count > 0 || suitableSector == sector) {
+                add("${sector.label} $count", sector)
+            }
+        }
+        horizontal.addView(row)
+        parent.addView(horizontal, params(-1, dp(52), 0, 4, 0, 4))
+    }
+
     /** Öğrenim filtresi tek çip: seçili değeri gösterir, dokununca liste açılır (ekranı kalabalık etmez). */
     private fun addEducationFilterRow(parent: LinearLayout, selected: Int, onSelected: (Int) -> Unit) {
         val current = CareerEducationFilter.entries.getOrNull(selected)?.label.orEmpty()
@@ -4844,11 +4889,22 @@ class CareerActivity : Activity() {
                 results.addView(label(note, 11f, false, muted), params(-1, -2, 0, 0, 0, 4))
             }
         }
-        addSectorFilterRow(results, searchSectorFilter) { selected ->
-            searchSectorFilter = selected
-            searchPage = 0
-            searchVisibleLimit = cardBatchSize
-            renderSearchResults()
+        // "Sana uygun" hedef/sektör süzgecine bakmaz; orada Kamu/Özel ayrımı gösterilir.
+        val suitableCards = suitablePool.filter { isSuitableCard(it) }
+        if (searchTab == 0) {
+            addSuitableSectorRow(results, suitableCards) { selected ->
+                suitableSector = selected
+                searchPage = 0
+                searchVisibleLimit = cardBatchSize
+                renderSearchResults()
+            }
+        } else {
+            addSectorFilterRow(results, searchSectorFilter) { selected ->
+                searchSectorFilter = selected
+                searchPage = 0
+                searchVisibleLimit = cardBatchSize
+                renderSearchResults()
+            }
         }
         val eduFilter = CareerEducationFilter.entries.getOrElse(selectedEducationFilter) { CareerEducationFilter.ALL }
         val compactScroll = HorizontalScrollView(this).apply {
@@ -4904,14 +4960,24 @@ class CareerActivity : Activity() {
 
         val allCards = when (searchTab) {
             // Mesleği geçenler, sonra uygunluk, sonra en az teyit isteyen.
-            0 -> suitablePool.filter { isSuitableCard(it) }.sortedWith(
-                compareByDescending<PreparedCardItem> { it.roleHit != null }
+            0 -> suitableCards.filter { suitableSector == null || sectorOf(it) == suitableSector }.sortedWith(
+                compareBy<PreparedCardItem> { sectorOf(it) }
+                    .thenByDescending { it.roleHit != null }
                     .thenByDescending { suitabilityLevel(it) }
                     .thenBy { card -> card.documentResult?.let { CareerSuitability.pending(it.criteria).size } ?: 9 }
                     .thenByDescending { it.matchScore }
             )
             2 -> baseCards.filter { isUrlSaved(it.hit.url) }
             else -> tumuCards
+        }
+        // Seçilen tarafta ilan yoksa genel "uygun ilan yok" kartı yanıltır.
+        val emptySide = suitableSector?.takeIf { searchTab == 0 && suitableCards.isNotEmpty() && allCards.isEmpty() }
+        if (emptySide != null) {
+            results.addView(
+                label("${emptySide.label}: sana uygun ilan şu an yok.", 13f, false, muted),
+                params(-1, -2, 4, 8, 4, 8)
+            )
+            return
         }
         if (allCards.isEmpty() && (baseCards.isNotEmpty() || suitablePool.isNotEmpty()) && searchTab != 1) {
             val suitableTab = searchTab == 0
@@ -5034,7 +5100,21 @@ class CareerActivity : Activity() {
                 )
             }
         }
-        allCards.drop(pageStart).take(visibleCount).forEach { card -> showHitClean(card, results) }
+        var shownSector: CareerSector? = null
+        allCards.drop(pageStart).take(visibleCount).forEach { card ->
+            if (searchTab == 0) {
+                val side = sectorOf(card)
+                if (side != shownSector) {
+                    shownSector = side
+                    val count = allCards.count { sectorOf(it) == side }
+                    results.addView(
+                        label("${side.label} ($count)", 15f, true),
+                        params(-1, -2, 4, 10, 4, 4)
+                    )
+                }
+            }
+            showHitClean(card, results)
+        }
         if (pageCount > 1) {
             fun goToPage(target: Int) {
                 searchVisibleLimit = (target + 1) * cardBatchSize

@@ -38,6 +38,8 @@ object GlobalSearch {
         "Ana Sayfa" to ("Sohbet ekranı" to "page:0"),
         "Günlük Özet" to ("Kur, görev ve haber özeti" to "tool:today"),
         "İş ve Kariyer" to ("İlanlar, CV, takip" to "career"),
+        "Sana Uygun: Kamu" to ("Sana uygun kamu ilanları" to "suitable:KAMU"),
+        "Sana Uygun: Özel" to ("Sana uygun özel sektör ilanları" to "suitable:OZEL"),
         "KPSS" to ("Puan ve takvim" to "kpss"),
         "Piyasa Merkezi" to ("Döviz, altın, borsa" to "finance"),
         "Bütçe" to ("Gelir gider" to "tool:budget"),

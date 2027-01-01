@@ -123,7 +123,7 @@ def tool(page):
 
 
 def drawer():
-    menu = ["Ana Sayfa", "Ara", "Günlük Özet", "İş ve Kariyer", "KPSS", "Piyasa Merkezi", "Bütçe", "Hava Durumu", "Film ve Dizi",
+    menu = ["Ana Sayfa", "Ara", "Günlük Özet", "İş ve Kariyer", "Sana Uygun: Kamu", "Sana Uygun: Özel", "KPSS", "Piyasa Merkezi", "Bütçe", "Hava Durumu", "Film ve Dizi",
             "Haberler", "Ajanda, Alışkanlık ve Odak", "Özetle", "Ön Yazı ve Mülakat", "Çalışma Takibi", "Başvuru Dosyam", "Sohbet Geçmişi",
             "Hatırlatmalar", "Favoriler", "Hakkında", "Ayarlar"]
     for i, item in enumerate(menu):
@@ -371,8 +371,10 @@ def search():
         sh("input swipe 500 1800 500 700 400")
         time.sleep(1.5)
     check("ilan araması", ok and alive(), screen_text()[:1500])
-    sh("input swipe 500 700 500 1900 200; input swipe 500 700 500 1900 200")
-    time.sleep(2)
+    suitable_sectors()
+    launch()
+    activity("CareerActivity")
+    time.sleep(8)
     for label in ("SÖZLEŞMELİ", "İŞÇİ", "İşe Başvuru Duyurusu", "Başvuru Duyurusu", "Personeli Alımı"):
         if tap(label, exact=False, scrolls=4):
             time.sleep(25)
@@ -383,6 +385,18 @@ def search():
                 time.sleep(1.5)
             check("ilan ayrıntısı", alive())
             break
+
+
+def suitable_sectors():
+    """Menüden açılan "Sana uygun" listesinde Kamu/Özel ayrımı görünüyor mu."""
+    for i, side in enumerate(("Kamu", "Özel")):
+        launch()
+        ok = tap("Menü") and tap(f"Sana Uygun: {side}", scrolls=3)
+        time.sleep(8)
+        shot(f"sana-uygun-{i}")
+        text = screen_text()
+        print(f"--- sana uygun {side}:\n" + "\n".join(l for l in text.splitlines() if l.strip())[:2000])
+        check(f"sana uygun: {side}", ok and alive() and "Hepsi" in text and f"{side} " in text, text[:1500])
 
 
 def monkey():

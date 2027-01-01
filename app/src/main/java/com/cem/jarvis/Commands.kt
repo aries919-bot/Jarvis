@@ -131,6 +131,9 @@ object Commands {
         return true
     }
 
+    /** Takvim komutundan tarih, saat ve komut sözcüklerini atıp başlığı bırakır. */
+    internal fun calendarTitle(s: String): String = s.replace(Regex("(\\d{1,2}\\s+(?:ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık))|(\\d+\\s+gün\\s+sonra)|(\\d{1,2}\\s*[:.]\\s*\\d{2})|(saat\\s*\\d{1,2}(?:\\s*[:.]\\s*\\d{2})?(?:\\s*['’]?\\s*(?:de|da|te|ta|ye|ya)\\b)?)|(\\d{1,2}\\s*['’]?\\s*(de|da|te|ta|ye|ya)\\b)|\\b(bugün|yarın|öbür gün|ertesi gün|akşam|sabah|öğleden sonra|gece|buçuk|takvime|takvim|ekle|kaydet|oluştur|koy|ayarla|bir|etkinlik|olarak|lütfen)\\b"), " ").replace(Regex("\\s+"), " ").trim()
+
     private fun tryOne(ctx: Context, s: String, say: (String) -> Unit): Boolean {
         com.cem.jarvis.tools.ToolCommands.pageFor(s)?.let { page ->
             val i = Intent(ctx, com.cem.jarvis.tools.ToolsActivity::class.java)
@@ -188,7 +191,7 @@ object Commands {
                 cal.add(java.util.Calendar.DAY_OF_YEAR, gs.groupValues[1].toInt())
             }
             cal.set(java.util.Calendar.HOUR_OF_DAY, tt.first); cal.set(java.util.Calendar.MINUTE, tt.second); cal.set(java.util.Calendar.SECOND, 0); if (cal.timeInMillis < System.currentTimeMillis()) cal.add(if (dm != null) java.util.Calendar.YEAR else java.util.Calendar.DAY_OF_YEAR, 1)
-            var title = s.replace(Regex("(\\d{1,2}\\s+(?:ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık))|(\\d+\\s+gün\\s+sonra)|(\\d{1,2}\\s*[:.]\\s*\\d{2})|(saat\\s*\\d{1,2})|(\\d{1,2}\\s*['’]?\\s*(de|da|te|ta|ye|ya)\\b)|\\b(bugün|yarın|öbür gün|ertesi gün|akşam|sabah|öğleden sonra|gece|buçuk|takvime|takvim|ekle|kaydet|oluştur|koy|ayarla|bir|etkinlik|olarak|lütfen)\\b"), " ").replace(Regex("\\s+"), " ").trim()
+            var title = calendarTitle(s)
             if (title.isEmpty()) title = "Etkinlik"
             title = title.replaceFirstChar { it.uppercase() }
             val ci = Intent(Intent.ACTION_INSERT)
